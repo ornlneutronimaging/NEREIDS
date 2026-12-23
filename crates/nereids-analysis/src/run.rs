@@ -365,29 +365,21 @@ pub fn predict_bins(
 
 const REGION_COUNTS: &str = "Use the counts fit for paired whole counts. For shared terms, fit the region, then fix its estimates in the counts map at the same reference energy.";
 
-fn check_estimator(
-    dataset: &Dataset,
-    settings: &FitSettings,
-    map: bool,
-) -> Result<(), AnalysisError> {
-    let counts = settings.path == FitPath::Counts;
-    if !counts
-        && dataset.axis.kind == SpectrumValueKind::BinEdges
-        && let Measurement::Counts {
-            sample, open_beam, ..
-        } = &dataset.measurement
-        && nereids_io::reduce::whole_counts(sample)
-        && nereids_io::reduce::whole_counts(open_beam)
+fn check_estimator(data: &Dataset, settings: &FitSettings, map: bool) -> Result<(), AnalysisError> {
+    if settings.path == FitPath::Counts {
+        return Ok(());
+    }
+    if let Measurement::Counts {
+        sample, open_beam, ..
+    } = &data.measurement
+        && nereids_io::reduce::counts_pair(&data.axis, sample, open_beam)
     {
         return Err(AnalysisError::Input(REGION_COUNTS.into()));
     }
     if !map && settings.region_nuisance.is_some() {
-        let message = if counts {
-            REGION_COUNTS
-        } else {
-            "Run a transmission map to hold regional nuisance estimates."
-        };
-        return Err(AnalysisError::Input(message.into()));
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
     }
     Ok(())
 }

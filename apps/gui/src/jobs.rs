@@ -308,12 +308,7 @@ fn commit(
         _ => false,
     };
     if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
-        let path = w.estimator();
-        if w.panels_initialized {
-            w.set_fit_input(path);
-        } else {
-            w.fit_input = path;
-        }
+        w.select_estimator();
     }
     let notices = w.notices;
     let publish = !failed || partial;
@@ -461,8 +456,11 @@ fn commit(
                 Normalize | Calibrate | Pulse | Rebin | Uncertainty => s.unsaved = true,
                 _ => {}
             }
-            if matches!(op, Tiff | Nexus | Events | Beam | Axis | Open) {
+            let loaded = matches!(op, Tiff | Nexus | Events | Beam | Axis | Open);
+            if loaded || op == Rebin {
                 s.history = Default::default();
+            }
+            if loaded {
                 s.cached_session = None;
                 s.unsaved = op != Open;
                 if op != Open {

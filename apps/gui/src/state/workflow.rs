@@ -41,15 +41,26 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
-    pub(crate) fn panel_notice(&self) -> String {
-        let label = self.fit_label();
-        if self.fit_input == FitInput::RawCounts {
-            format!(
-                "{label} Check the Counts panel’s own temperature, fit window, isotopes and reference."
-            )
-        } else {
-            label.into()
+    pub(crate) fn select_estimator(&mut self) {
+        let path = self.estimator();
+        if !self.panels_initialized {
+            self.fit_input = path;
+        } else if self.fit_input != path {
+            self.set_fit_input(path);
+            let detail = self.panel_notice();
+            self.notices
+                .warn(self.fit_label(), detail, crate::notice::Action::Review);
         }
+    }
+
+    pub(crate) fn panel_notice(&self) -> String {
+        let mut notice = self.fit_label().to_owned();
+        if self.fit_input == FitInput::RawCounts {
+            notice.push_str(
+                " Check the Counts panel’s own temperature, fit window, isotopes and reference.",
+            );
+        }
+        notice
     }
 
     pub(crate) fn fit_label(&self) -> &'static str {
@@ -59,22 +70,20 @@ impl AppState {
             crate::quantity::FIT_DIRECT
         } else if self.axis.kind == nereids_analysis::SpectrumValueKind::BinCenters {
             "Transmission fit. The bin edges are missing."
+        } else if !self.axis.increasing_time_edges() {
+            "Transmission fit. The bin edges run backwards in time."
         } else {
             "Transmission fit. These data are not whole counts."
         }
     }
 
     pub(crate) fn estimator(&self) -> FitInput {
-        use nereids_io::reduce::whole_counts;
-        if let (Some(sample), Some(beam)) = (&self.sample_data, &self.open_beam_data)
-            && (self.axis.kind == nereids_analysis::SpectrumValueKind::BinCenters
-                || !whole_counts(sample)
-                || !whole_counts(beam))
+        if let (Some(s), Some(b)) = (&self.sample_data, &self.open_beam_data)
+            && !nereids_io::reduce::counts_pair(&self.axis, s, b)
         {
-            FitInput::NormalizedTransmission
-        } else {
-            self.input_mode.fit_input()
+            return FitInput::NormalizedTransmission;
         }
+        self.input_mode.fit_input()
     }
 }
 

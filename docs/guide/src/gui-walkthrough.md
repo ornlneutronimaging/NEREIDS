@@ -82,9 +82,9 @@ slider to check another frame. If you supplied transmission directly, use
 
 Choose **Pixel** as the fit target and click a pixel on the detector image.
 The spectrum follows your selection. **Counts** fits whole sample and open-beam counts
-together when the bin edges are known. Normalize still shows their ratio.
+together when the bin edges increase in time. Normalize still shows their ratio.
 **Transmission** fits pre-normalized data, fractional pairs and pairs with bin
-centres alone. For pairs it propagates Poisson errors from the two stacks.
+centres alone or edges in decreasing time order. For pairs it propagates Poisson errors from the two stacks.
 Earlier projects keep saved results. Check the temperature, window, isotopes and
 reference on Counts before refitting a project that changed panels.
 

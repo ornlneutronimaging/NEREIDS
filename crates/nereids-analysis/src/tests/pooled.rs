@@ -288,6 +288,29 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
     assert!(b.residuals.values[0].is_none());
     assert_eq!(&a.predicted[1..], &b.predicted[1..]);
     let mut data = d.clone();
+    let run = |input: &Dataset, settings: &FitSettings| {
+        fit(
+            input,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            settings,
+            None,
+            &progress,
+        )
+    };
+    data.axis.unit = EnergyEv;
+    data.axis.values = (1..=17).map(f64::from).collect();
+    run(&data, t).unwrap();
+    assert!(run(&data, c).is_err());
+    data.axis.values.reverse();
+    run(&data, c).unwrap();
+    assert!(
+        run(&data, t)
+            .unwrap_err()
+            .to_string()
+            .contains("counts fit")
+    );
+    data.axis = d.axis.clone();
     let mut sigma = Array3::from_elem((16, 1, 2), 0.01);
     sigma[[0, 0, 0]] = f64::INFINITY;
     data.measurement = Measurement::Transmission {

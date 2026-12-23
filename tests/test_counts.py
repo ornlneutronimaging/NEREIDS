@@ -300,13 +300,36 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     np.testing.assert_equal(observed.predicted, replay.predicted)
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
     assert cases.estimate(result.pixel(0, 0), "normalization coefficient 1").value == pytest.approx(0.4)
-    region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), [], settings)
-    shared = cases.estimate(region, "normalization coefficient 1").value
-    settings.spectrum.reference_ev = region.reference_energy_ev
-    settings.spectrum.normalization[0] = a.Param.fixed(shared)
-    held = a.map(data, [[True, True]], [], settings).pixel(0, 0, data)
+
+    groups = [(_isotope(), .00012)]
+    beam = np.full((22, 1, 2), 1000000)
+
+    def pair(sample):
+        return a.Dataset.counts(sample, beam, np.linspace(97., 108., 23), exposure_ratio=1., t0_us=0., flight_path_m=10.)
+
+    data = pair(beam)
+    settings = a.defaults.fit(data, groups)
+    settings.instrument = "None"
+    spec = settings.spectrum
+    spec.groups[0].density = a.Param.fixed(.00012)
+    spec.temperature = a.Param.fixed(300.)
+    spec.normalization[0] = a.Param.fixed(1.)
+    settings.background[0] = a.Param.fixed(.01)
+    sample = a.predict_bins(data, groups, settings, beam[:, 0, 0])[1]
+    data = pair(np.broadcast_to(np.rint(sample)[:, None, None], beam.shape))
+    spec.temperature = a.Param.free(295., 150., 450.)
+    spec.normalization[0] = a.Param.free(.95, .5, 1.5)
+    settings.background[0] = a.Param.free(.009, .005, .015)
+    region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), groups, settings)
+    assert all(region.estimates[i].standard_error > 0 for i in (1, 2, 5))
+    spec.reference_ev = region.reference_energy_ev
+    spec.temperature, spec.normalization[0], settings.background[0] = (
+        a.Param.fixed(region.estimates[i].value) for i in (1, 2, 5))
+    spec.groups[0].density = a.Param.free(.00012, 0., .001)
+    held = a.map(data, a.Selection.region([]), groups, settings).pixel(0, 0, data)
     assert held.reference_energy_ev == region.reference_energy_ev
-    assert cases.estimate(held, "normalization coefficient 1").value == shared
+    for i in (1, 2, 5):
+        assert held.estimates[i].value == region.estimates[i].value
 
     with pytest.raises(a.AnalysisError, match="proton charges.*exposure ratio"):
         a.Dataset.counts([1], [2], edges)

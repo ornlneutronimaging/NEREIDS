@@ -1,5 +1,6 @@
 use crate::error::IoError;
-use ndarray::{Array2, ArrayView3, Zip};
+use ndarray::{Array2, Array3, ArrayView3, Zip};
+use nereids_core::records::Axis;
 
 pub use nereids_core::records::Exposure;
 
@@ -51,8 +52,12 @@ fn is_count(v: f64) -> bool {
     v as u32 as f64 == v || (v > u32::MAX as f64 && v < u64::MAX as f64 && v == v.trunc())
 }
 
-/// Check whether a detector stack contains only values the counts fit can pool.
-pub fn whole_counts(cube: &ndarray::Array3<f64>) -> bool {
+/// Classify both stacks before selecting pixels or excluding time bins.
+pub fn counts_pair(axis: &Axis, sample: &Array3<f64>, beam: &Array3<f64>) -> bool {
+    axis.increasing_time_edges() && whole_counts(sample) && whole_counts(beam)
+}
+
+fn whole_counts(cube: &Array3<f64>) -> bool {
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
     use std::thread;
     let Some(data) = cube.as_slice_memory_order().filter(|d| d.len() >= 1 << 20) else {

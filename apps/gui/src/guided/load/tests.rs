@@ -234,6 +234,52 @@ fn estimator_for_pair(dir: &std::path::Path) {
         crate::jobs::start(&mut state, crate::notice::Operation::Tiff, load_all_data);
         crate::jobs::wait(&mut state);
         assert_eq!(state.fit_input, path);
+        crate::panel_settings::initialize(&mut state);
+        if value == 100.5 {
+            use crate::notice::Operation;
+            state.reference.temperature_k = Some(333.);
+            let linked = dir.join("linked.nrd.h5");
+            crate::project::on_save_project_picked(
+                &mut state,
+                linked.clone(),
+                crate::state::SaveDataMode::Linked,
+            );
+            crate::jobs::wait(&mut state);
+            let mut restored = AppState::default();
+            crate::project::load_project_from_path(&mut restored, &linked);
+            crate::jobs::wait(&mut restored);
+            assert!(restored.sample_data.is_none());
+            assert_eq!(restored.fit_input, path);
+            assert_eq!(restored.reference.temperature_k, Some(333.));
+            assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+            crate::jobs::start(&mut restored, Operation::Tiff, tiff::reload);
+            crate::jobs::wait(&mut restored);
+            assert_eq!(restored.fit_input, path);
+            crate::edits::checkpoint(&mut restored);
+            restored.rebin_factor = 2;
+            crate::guided::rebin::start(&mut restored);
+            crate::jobs::wait(&mut restored);
+            assert!(
+                restored.notices.latest.detail.contains(q::FIT_PAIRED),
+                "{}",
+                restored.notices.latest.detail
+            );
+            for redo in [false, true] {
+                crate::edits::undo(&mut restored, redo);
+                assert_eq!(restored.fit_input, RawCounts);
+            }
+            for (v, expected) in [(100., RawCounts), (100.5, NormalizedTransmission)] {
+                on_tiff_open_beam_picked(&mut state, stack("other.tif", v));
+                crate::jobs::start(&mut state, Operation::Beam, load_all_data);
+                crate::jobs::wait(&mut state);
+                assert_eq!(state.fit_input, expected);
+                assert!(
+                    state.notices.latest.detail.contains(state.fit_label()),
+                    "{}",
+                    state.notices.latest.detail
+                );
+            }
+        }
         let settings = crate::state::SessionCache::from_state(&state).unwrap();
         let restored = crate::state::resume_session(&settings);
         assert_eq!(restored.fit_input, path);
