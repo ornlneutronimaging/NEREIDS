@@ -255,6 +255,25 @@ fn estimator_for_pair(dir: &std::path::Path) {
             crate::jobs::start(&mut restored, Operation::Tiff, tiff::reload);
             crate::jobs::wait(&mut restored);
             assert_eq!(restored.fit_input, path);
+            clear_beam(&mut restored);
+            let pick = |s: &mut AppState, intent, file| {
+                s.file_dialogs.inject(intent, file);
+                crate::file_dialog::dispatch_results(s);
+                if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
+                    accept(s);
+                }
+                crate::jobs::wait(s);
+                assert_eq!(s.fit_input, path);
+                assert!(!s.notices.latest.detail.contains(q::FIT_PAIRED));
+            };
+            pick(&mut restored, DialogIntent::SpectrumFile, axis.clone());
+            assert!(restored.fit_label().starts_with("Load the sample"));
+            pick(
+                &mut restored,
+                DialogIntent::TiffOpenBeam,
+                stack("beam.tif", value),
+            );
+            assert_eq!(restored.reference.temperature_k, Some(333.));
             crate::edits::checkpoint(&mut restored);
             restored.rebin_factor = 2;
             crate::guided::rebin::start(&mut restored);
@@ -264,8 +283,12 @@ fn estimator_for_pair(dir: &std::path::Path) {
                 "{}",
                 restored.notices.latest.detail
             );
-            for redo in [false, true] {
+            let saved = restored.temperature_k;
+            crate::edits::checkpoint(&mut restored);
+            restored.temperature_k = Some(321.);
+            for (redo, temperature) in [(false, saved), (false, saved), (true, Some(321.))] {
                 crate::edits::undo(&mut restored, redo);
+                assert_eq!(restored.temperature_k, temperature);
                 assert_eq!(restored.fit_input, RawCounts);
             }
             for (v, expected) in [(100., RawCounts), (100.5, NormalizedTransmission)] {

@@ -316,20 +316,30 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     spec.normalization[0] = a.Param.fixed(1.)
     settings.background[0] = a.Param.fixed(.01)
     sample = a.predict_bins(data, groups, settings, beam[:, 0, 0])[1]
+    spec.groups[0].density = a.Param.fixed(.00015)
+    other = a.predict_bins(data, groups, settings, beam[:, 0, 0])[1]
+    spec.groups[0].density = a.Param.fixed(.00012)
     data = pair(np.broadcast_to(np.rint(sample)[:, None, None], beam.shape))
     spec.temperature = a.Param.free(295., 150., 450.)
     spec.normalization[0] = a.Param.free(.95, .5, 1.5)
     settings.background[0] = a.Param.free(.009, .005, .015)
     region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), groups, settings)
     assert all(region.estimates[i].standard_error > 0 for i in (1, 2, 5))
+    np.testing.assert_allclose([region.estimates[i].value for i in (1, 2, 5)], [300., 1., .01], rtol=2e-5)
     spec.reference_ev = region.reference_energy_ev
     spec.temperature, spec.normalization[0], settings.background[0] = (
         a.Param.fixed(region.estimates[i].value) for i in (1, 2, 5))
-    spec.groups[0].density = a.Param.free(.00012, 0., .001)
-    held = a.map(data, a.Selection.region([]), groups, settings).pixel(0, 0, data)
-    assert held.reference_energy_ev == region.reference_energy_ev
-    for i in (1, 2, 5):
-        assert held.estimates[i].value == region.estimates[i].value
+    data = pair(np.rint(np.stack([sample, other], axis=1))[:, None, :])
+    spec.groups[0].density = a.Param.free(.00010, 0., .001)
+    mapped = a.map(data, a.Selection.region([]), groups, settings)
+    assert mapped.converged.all()
+    for x, density in enumerate([.00012, .00015]):
+        held = mapped.pixel(0, x, data)
+        assert held.reference_energy_ev == region.reference_energy_ev
+        assert held.estimates[0].value == pytest.approx(density, rel=1e-6)
+        assert held.statistic < 2e-6
+        for i in (1, 2, 5):
+            assert held.estimates[i].value == region.estimates[i].value
 
     with pytest.raises(a.AnalysisError, match="proton charges.*exposure ratio"):
         a.Dataset.counts([1], [2], edges)

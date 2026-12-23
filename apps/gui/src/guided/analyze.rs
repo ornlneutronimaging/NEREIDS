@@ -184,7 +184,7 @@ fn target_name(target: Selection) -> &'static str {
 }
 
 fn fit_blocked(state: &AppState) -> Option<&'static str> {
-    if missing_pair(state) {
+    if state.missing_pair() {
         return Some(q::RELOAD_COUNTS);
     }
     super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
@@ -464,12 +464,12 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
-    if missing_pair(state) {
+    if state.missing_pair() {
         ui.label(q::RELOAD_COUNTS);
     }
     if crate::theme::control(
         ui,
-        state.job.is_none() && !state.response_missing() && complete && !missing_pair(state),
+        state.job.is_none() && !state.response_missing() && complete && !state.missing_pair(),
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()
@@ -549,11 +549,6 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             super::normalize::beamline_changed(state);
         }
     }
-}
-
-fn missing_pair(state: &AppState) -> bool {
-    state.input_mode != InputMode::TransmissionTiff
-        && (state.sample_data.is_none() || state.open_beam_data.is_none())
 }
 
 fn display_as_counts(state: &AppState) -> bool {
@@ -651,6 +646,7 @@ mod fit_input_tests {
             ..AppState::default()
         };
         assert!(display_as_counts(&state));
+        state.axis.values = vec![1., 2.];
 
         state.proton_charge_sample = Some(1.);
         state.proton_charge_ob = Some(1.);

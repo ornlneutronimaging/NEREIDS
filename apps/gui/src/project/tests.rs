@@ -286,6 +286,16 @@ fn independent_panel_settings_and_session_calibration() {
     let rescaled = IsotopeGroup::subset(26, &[56], SubsetMode::Renormalized).unwrap();
     snapshot.counts.spectrum.groups[0].subset = natural.subset_info().cloned();
     snapshot.transmission.spectrum.groups[0].subset = rescaled.subset_info().cloned();
+    let mut direct = load_project(&fixture).unwrap();
+    direct.input_mode = "transmission_tiff".into();
+    direct.fit_input = "raw_counts".into();
+    for mode in ["linked", "embedded"] {
+        direct.data_mode = mode.into();
+        assert_eq!(
+            reopen(&direct, None).fit_input,
+            FitInput::NormalizedTransmission
+        );
+    }
     snapshot.resolution_kind = "gaussian".into();
     snapshot.resolution_enabled = true;
     snapshot.delta_t_us = Some(0.);

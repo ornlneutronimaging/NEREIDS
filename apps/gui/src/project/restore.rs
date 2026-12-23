@@ -190,7 +190,8 @@ pub(super) fn state_from_snapshot(
         state.axis.values = edges;
     }
 
-    state.fit_input = if snap.data_mode == "embedded" {
+    state.fit_input = saved_input;
+    if snap.data_mode == "embedded" {
         state.sample_data = snap.sample_data.map(Arc::new);
         state.open_beam_data = snap.open_beam_data.map(Arc::new);
         if let Some(data) = snap.spectrum_values {
@@ -200,11 +201,10 @@ pub(super) fn state_from_snapshot(
             }
         }
         state.last_save_mode = SaveDataMode::Embedded;
-        state.estimator()
     } else {
         state.last_save_mode = SaveDataMode::Linked;
-        saved_input
-    };
+    }
+    state.fit_input = state.estimator();
 
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;

@@ -63,8 +63,17 @@ impl AppState {
         notice
     }
 
+    pub(crate) fn missing_pair(&self) -> bool {
+        let edge = self.axis.kind == nereids_analysis::SpectrumValueKind::BinEdges;
+        self.input_mode != InputMode::TransmissionTiff
+            && !matches!((&self.sample_data, &self.open_beam_data), (Some(s), Some(b))
+                if s.dim() == b.dim() && self.axis.values.len() == s.dim().0 + usize::from(edge))
+    }
+
     pub(crate) fn fit_label(&self) -> &'static str {
-        if self.fit_input == FitInput::RawCounts {
+        if self.missing_pair() {
+            "Load the sample, open beam and spectrum axis to choose the fit."
+        } else if self.fit_input == FitInput::RawCounts {
             crate::quantity::FIT_PAIRED
         } else if self.input_mode == InputMode::TransmissionTiff {
             crate::quantity::FIT_DIRECT
@@ -78,12 +87,16 @@ impl AppState {
     }
 
     pub(crate) fn estimator(&self) -> FitInput {
-        if let (Some(s), Some(b)) = (&self.sample_data, &self.open_beam_data)
-            && !nereids_io::reduce::counts_pair(&self.axis, s, b)
+        if self.missing_pair() {
+            self.fit_input
+        } else if self.input_mode != InputMode::TransmissionTiff
+            && let (Some(s), Some(b)) = (&self.sample_data, &self.open_beam_data)
+            && nereids_io::reduce::counts_pair(&self.axis, s, b)
         {
-            return FitInput::NormalizedTransmission;
+            FitInput::RawCounts
+        } else {
+            FitInput::NormalizedTransmission
         }
-        self.input_mode.fit_input()
     }
 }
 

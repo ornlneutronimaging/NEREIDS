@@ -25,8 +25,6 @@ pub(crate) struct SessionCache {
     pub(crate) input_mode: InputMode,
     #[serde(default, alias = "solver_method")]
     pub(crate) fit_input: FitInput,
-    #[serde(default)]
-    needs_ratios: bool,
     /// Beamline flight path (m).
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
@@ -208,8 +206,6 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
-            needs_ratios: state.fit_input == FitInput::NormalizedTransmission
-                && state.input_mode != InputMode::TransmissionTiff,
             flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
             delay_us: state.geometry.time_zero_us,
             temperature_k: state.temperature_k,
@@ -362,11 +358,8 @@ impl SessionCache {
         state.endf_library =
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
-        state.fit_input = if self.needs_ratios {
-            FitInput::NormalizedTransmission
-        } else {
-            self.input_mode.fit_input()
-        };
+        state.fit_input = self.fit_input;
+        state.fit_input = state.estimator();
         let change = (self.fit_input != state.fit_input).then(|| state.panel_notice());
         let change = change.as_deref();
 
