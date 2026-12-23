@@ -29,17 +29,12 @@ impl IsotopeEntry {
     /// to avoid propagating stale `Fetching` or `Failed` statuses.
     pub(crate) fn clone_with_normalized_status(&self) -> Self {
         Self {
-            z: self.z,
-            a: self.a,
-            symbol: self.symbol.clone(),
-            initial_density: self.initial_density,
-            resonance_data: self.resonance_data.clone(),
-            enabled: self.enabled,
             endf_status: if self.resonance_data.is_some() {
                 EndfStatus::Loaded
             } else {
                 EndfStatus::Pending
             },
+            ..self.clone()
         }
     }
 }

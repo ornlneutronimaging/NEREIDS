@@ -465,16 +465,13 @@ impl AppState {
         notice
     }
 
-    /// Cancel pending work and clear selections, normalization and results.
-    pub(crate) fn invalidate_results(&mut self) {
-        crate::jobs::cancel(self);
+    pub(crate) fn clear_loaded_results(&mut self) {
         self.selected_pixel = None;
         self.rois.clear();
         self.selected_roi = None;
         self.map_cursor = None;
         self.pixel_fit_result = None;
         self.counts_pixel = None;
-        self.map_inputs = None;
         self.spatial_result = None;
         self.counts_spatial = None;
         self.last_fit_feedback = None;
@@ -488,6 +485,13 @@ impl AppState {
         self.detected_total = None;
         self.axis.values.clear();
         self.tile_display.clear();
+    }
+
+    /// Cancel pending work and clear selections, normalization and results.
+    pub(crate) fn invalidate_results(&mut self) {
+        crate::jobs::cancel(self);
+        self.clear_loaded_results();
+        self.map_inputs = None;
         self.rebin_applied = false;
         self.rebin_factor = 1;
         self.analyze_tof_slice_index = 0;
