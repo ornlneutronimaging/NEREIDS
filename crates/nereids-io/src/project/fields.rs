@@ -69,7 +69,10 @@ pub(super) fn values<T: H5Type>(g: &Group, name: &str, data: &[T]) -> Result<(),
 
 pub(super) fn data<T: H5Type>(g: &Group, name: &str) -> Result<Vec<T>, IoError> {
     let ds = g.dataset(name).map_err(|e| hdf5_err(name, e))?;
-    ds.read_raw().map_err(|e| hdf5_err(&ds.name(), e))
+    ds.read_raw().map_err(|e| match name {
+        "values" | "present" => hdf5_err(name, e),
+        _ => hdf5_err(&ds.name(), e),
+    })
 }
 
 fn write_seq(g: &Group, seq: &[Value]) -> Result<&'static str, IoError> {

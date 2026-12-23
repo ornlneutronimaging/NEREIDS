@@ -87,16 +87,9 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             *slot = Some(load(name)?);
         }
     }
-    for (key, labels, slot) in [
-        (
-            "background",
-            ["back_a", "back_b", "back_c"],
-            &mut snap.background_maps,
-        ),
-        ("baseline", ["b0", "b1", "b2"], &mut snap.baseline_maps),
-    ] {
+    let planes = |key: &str, [a, b, c]: [&str; 3]| {
         if !results.link_exists(key) {
-            continue;
+            return Ok(None);
         }
         let group = results.group(key).map_err(|e| hdf5_err(key, e))?;
         let load = |label: &str| {
@@ -113,13 +106,13 @@ pub(super) fn read_results(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Res
             Array2::from_shape_vec((rows, cols), data)
                 .map_err(|e| hdf5_err(&format!("{path} reshape"), e))
         };
-        let [a, b, c] = labels;
-        *slot = Some([load(a)?, load(b)?, load(c)?]);
-    }
-
+        Ok::<_, IoError>(Some([load(a)?, load(b)?, load(c)?]))
+    };
+    snap.background_maps = planes("background", ["back_a", "back_b", "back_c"])?;
     if results.link_exists("baseline_global") {
         snap.baseline_global = Some(triple(&results, "baseline_global")?);
     }
+    snap.baseline_maps = planes("baseline", ["b0", "b1", "b2"])?;
     snap.baseline_e_ref_ev = optional_attr(&results, "baseline_e_ref_ev", read_attr::<f64>)?;
 
     if (snap.baseline_global.is_some() || snap.baseline_maps.is_some())

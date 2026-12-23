@@ -207,9 +207,9 @@ pub(super) fn read_provenance_into(
     {
         return Ok(());
     }
-    let timestamps = fields::strings(&prov, "timestamps")?;
-    let kinds = fields::strings(&prov, "kinds")?;
-    let messages = fields::strings(&prov, "messages")?;
+    let timestamps = fields::strings(file, "provenance/timestamps")?;
+    let kinds = fields::strings(file, "/provenance/kinds")?;
+    let messages = fields::strings(file, "/provenance/messages")?;
     if kinds.len() != timestamps.len() || messages.len() != timestamps.len() {
         return Err(hdf5_err("provenance", "inconsistent column lengths"));
     }

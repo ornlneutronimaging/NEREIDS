@@ -52,7 +52,6 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
 }
 
 pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
-    validate(snap)?;
     let r = &snap.reports;
     super::reports::validate(r)?;
     super::write_str_attr(file, "temperature_model", &snap.temperature_model)?;
@@ -83,7 +82,6 @@ pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
         },
     )?;
     if let Some(edges) = &snap.measured_edges_us {
-        validate_edges(edges)?;
         file.new_dataset_builder()
             .with_data(edges)
             .create("data/bin_edges_us")
@@ -198,7 +196,7 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
     validate(snap)
 }
 
-fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
     for settings in [&snap.transmission, &snap.counts] {
         settings
             .validate()

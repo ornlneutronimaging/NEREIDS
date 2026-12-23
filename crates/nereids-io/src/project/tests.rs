@@ -596,6 +596,20 @@ fn test_roundtrip_isotope_config() {
     assert_eq!(loaded.isotope_symbol, vec!["W-182", "Fe-56"]);
     assert!((loaded.isotope_density[0] - 0.001).abs() < 1e-10);
     assert_eq!(loaded.isotope_enabled, vec![true, false]);
+    snap.provenance
+        .push(("now".into(), "event".into(), "saved".into()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("partial.nrd.h5");
+    for key in [
+        "/config/isotopes/z",
+        "/provenance/kinds",
+        "provenance/timestamps",
+    ] {
+        save_project(&path, &snap).unwrap();
+        hdf5::File::open_rw(&path).unwrap().unlink(key).unwrap();
+        let error = read_project(&path, |_| unreachable!()).unwrap_err();
+        assert!(error.to_string().contains(key), "{error}");
+    }
 }
 
 #[test]

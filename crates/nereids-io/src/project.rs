@@ -461,6 +461,7 @@ pub fn save_project_with_data(
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded)?;
+    settings::validate(snap)?;
     write_intermediate(&file, snap)?;
     write_results(&file, snap)?;
     settings::write_document(&file, snap)?;

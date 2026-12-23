@@ -293,6 +293,16 @@ fn test_malformed_baseline_fails_closed() {
         "got: {err}"
     );
 
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .create_group("results/baseline")
+        .unwrap();
+    let err = read_project(&path, |_| unreachable!()).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("/results/baseline_global: expected 3 coefficients")
+    );
+
     let path = dir.path().join("no_eref.nrd.h5");
     save_project(&path, &minimal_snapshot()).unwrap();
     {

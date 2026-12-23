@@ -1,11 +1,8 @@
 use super::*;
 use fields::{data, strings};
 
-fn enabled(g: &hdf5::Group) -> Result<Vec<bool>, IoError> {
-    Ok(data::<u8>(g, "enabled")?
-        .into_iter()
-        .map(|v| v != 0)
-        .collect())
+fn enabled(g: &hdf5::Group, name: &str) -> Result<Vec<bool>, IoError> {
+    Ok(data::<u8>(g, name)?.into_iter().map(|v| v != 0).collect())
 }
 
 pub(super) fn read_meta(file: &hdf5::File) -> Result<ProjectSnapshot, IoError> {
@@ -56,11 +53,11 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
         .map_err(|e| hdf5_err("isotopes", e))?
         .is_empty()
     {
-        snap.isotope_z = data(&iso, "z")?;
-        snap.isotope_a = data(&iso, "a")?;
-        snap.isotope_symbol = strings(&iso, "symbol")?;
-        snap.isotope_density = data(&iso, "density")?;
-        snap.isotope_enabled = enabled(&iso)?;
+        snap.isotope_z = data(file, "/config/isotopes/z")?;
+        snap.isotope_a = data(file, "/config/isotopes/a")?;
+        snap.isotope_symbol = strings(file, "/config/isotopes/symbol")?;
+        snap.isotope_density = data(file, "/config/isotopes/density")?;
+        snap.isotope_enabled = enabled(file, "/config/isotopes/enabled")?;
     }
 
     let solver = config
@@ -116,7 +113,7 @@ pub(super) fn read_config(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Resu
             snap.isotope_group_density = data(&ig, "density")?;
         }
         if ig.link_exists("enabled") {
-            snap.isotope_group_enabled = enabled(&ig)?;
+            snap.isotope_group_enabled = enabled(&ig, "enabled")?;
         }
     }
 
