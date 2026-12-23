@@ -245,10 +245,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         if table.shape[1] > 2:
             arrays["uncertainty"] = table[:, int(meta.get("uncertainty_column", 2))]
         kind = "transmission"
-    if path and path.suffix == ".npz" and kind not in {"nexus", "nexus_histogram", "transmission_tiff", "tiff"}:
-        keys = ["mask_key", "edges_key"]
-        if kind not in {"counts", "counts_npz"}:
-            keys.append("uncertainty_key")
+    if path and path.suffix == ".npz":
+        keys = ["mask_key"] if kind.startswith("nexus") else ["mask_key", "edges_key"]
         _require_npz_keys(arrays, [meta[k] for k in keys if k in meta], context="data")
     else:
         meta.pop("mask_key", None)
@@ -297,7 +295,8 @@ def _inputs(base, manifest, spatial, max_pixels=None):
             other = nereids.load_tiff_stack(str(sigma_path), pixel_policy="allow") if sigma_path else None
         else:
             key = meta.get("transmission_key", "transmission")
-            _require_npz_keys(arrays, [key], context="transmission")
+            keys = [key, meta["uncertainty_key"]] if "uncertainty_key" in meta else [key]
+            _require_npz_keys(arrays, keys, context="transmission")
             values = arrays[key]
             other = arrays.get(meta.get("uncertainty_key", "uncertainty"))
         if other is None and "uncertainty" in meta:

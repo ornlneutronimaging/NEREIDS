@@ -399,12 +399,16 @@ pub(super) fn state_from_snapshot(
         })
     };
     state.beam_dead_pixels = restore_mask("open-beam", snap.beam_dead_pixels);
-    state.file_dead_pixels = if state.beam_dead_pixels.is_some() {
-        restore_mask("sample", snap.sample_dead_pixels)
-    } else {
-        restore_mask("declared", snap.dead_pixels)
-    };
+    state.file_dead_pixels = restore_mask("sample", snap.sample_dead_pixels);
+    let combined = restore_mask("declared", snap.dead_pixels);
     let detected = restore_mask("detected", snap.detected_dead_pixels);
+    if state.beam_dead_pixels.is_none() {
+        state.file_dead_pixels = combined;
+    } else if state.declared_pixels().0 != combined {
+        mask_notices.push("File masks disagree. Using the saved combined pixel mask.".into());
+        state.beam_dead_pixels = None;
+        state.file_dead_pixels = combined;
+    }
     if let Some(notice) = state.set_detected_dead_pixels(detected) {
         mask_notices.push(notice);
     }

@@ -358,6 +358,10 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 invalid = dict(config, data=config["data"] | {key: "misspelled"})
                 path.write_text("---\n" + json.dumps(invalid) + "\n---\n")
                 _check_refusal(path, "misspelled")
+            np.savetxt(tmp_path / "spec.txt", [[51., .8], [50., .9]])
+            data = config["data"] | dict(path="spec.txt", uncertainty_key="missing_sigma", uncertainty=.1)
+            path.write_text("---\n" + json.dumps(dict(config, data=data)) + "\n---\n")
+            _check_refusal(path, "missing_sigma")
             del fit["temperature_k"]
             path.write_text("---\n" + json.dumps({"tool": "nereids", "analysis": config}) + "\n---\n")
             assert "temperature" in server.validate_resonance_dataset(str(path))["errors"][0]
@@ -549,7 +553,11 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             args, *_ = workflow._inputs(tmp_path, manifest, spatial)
             np.testing.assert_array_equal(args[0].pixel_mask, [[True, True, True, False]])
         del meta[key]
-    for fault in (dict(mask_path="missing-mask.npy"), dict(dead_pixels=user.tolist(), pixel_mask=[[False] * 4]),
+    np.savez(tmp_path / "extra.npz", custom=user, dead_pixels=np.zeros_like(user))
+    meta.update(path="extra.npz", mask_key="custom")
+    args, *_ = workflow._inputs(tmp_path, manifest, True)
+    np.testing.assert_array_equal(args[0].pixel_mask, [[True, True, True, False]])
+    for fault in (dict(mask_key="missing_mask"), dict(mask_path="missing-mask.npy"), dict(dead_pixels=user.tolist(), pixel_mask=[[False] * 4]),
                   dict(pixel_mask=[["false"] * 4]), dict(detected_dead_pixels=[[2] * 4]),
                   dict(dead_pixels=[[1.5] * 4]), dict(pixel_mask=[[float("nan")] * 4])):
         config["data"] = meta | fault
