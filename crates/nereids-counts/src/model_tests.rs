@@ -108,7 +108,11 @@ fn density_gain_and_log_transmission_variance() {
     let fit = fit_counts(&d, &c, &cfg).unwrap();
     close(fit.densities[0], -0.4_f64.ln() / 2., 1e-7);
     for (i, &mu) in fit.expected_open.iter().enumerate() {
-        close(mu, if d.included(i) { 100. } else { 0. }, 1e-5);
+        if d.included(i) {
+            close(mu, 100., 1e-5);
+        } else {
+            assert!(mu.is_nan() && fit.expected_sample[i].is_nan() && fit.transmission[i].is_nan());
+        }
     }
 }
 

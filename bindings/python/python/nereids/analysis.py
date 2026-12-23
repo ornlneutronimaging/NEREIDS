@@ -557,8 +557,7 @@ def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=
     """Predict binned transmission or paired open and sample counts in acquisition order.
 
     Supply expected open counts before background for counts predictions. Grid levels range from
-    zero to three for counts and zero to five for transmission. In excluded bins, counts
-    are zero in both rows and transmission is NaN.
+    zero to three for counts and zero to five for transmission. Excluded bins are NaN in every prediction row.
     """
     if settings is None:
         isotopes = list(isotopes)

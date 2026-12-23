@@ -39,7 +39,7 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
         settings.background_scales = [engine.Param.free(2., 0., 3.), engine.Param.free(3., 0., 4.)]
         counts = engine.predict_bins(data, groups, settings, beam)
         assert counts.shape == (2, n)
-        np.testing.assert_array_equal(counts[:, 1], [0., 0.])
+        assert np.isnan(counts[:, 1]).all()
         assert counts[0, 0] == 102. and counts[1, 0] > 3.
 
     fits = np.array([[nereids.TransmissionFit()]], dtype=object)
@@ -467,6 +467,8 @@ def test_grouped_fixed_density_has_held_covariance():
                              normalization=[(1., .1, 2.), 0., 0.]))
     assert cases.estimate(fit, "normalization coefficient 1").value == pytest.approx(.8)
     assert fit.statistic == pytest.approx(0., abs=1e-10)
+    for predicted in (fit.predicted, fit.counts.expected_sample, fit.counts.expected_open):
+        np.testing.assert_array_equal(np.isnan(predicted), np.isin(np.arange(8), [0, 2, 7]))
     trend = np.arange(-7, 8, 2)
     beam = np.stack((100 + trend, 50 - trend), axis=-1)[:, None, :]
     mapped = engine.map(*(detector := cases.counts("map", beam, beam, edges, **settings)))

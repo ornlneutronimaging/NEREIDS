@@ -302,28 +302,23 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     == show_counts
         })
     });
-    let fit_line = if show_counts {
-        let fitted = fit_result_for_overlay
-            .as_ref()
-            .and_then(|s| s.report.as_ref()?.counts.as_ref())
-            .or(observed);
-        fitted.map(|fit| {
-            Line::new(
-                q::Series::Fit.name(),
-                x_values
-                    .iter()
-                    .zip(&fit.expected_sample)
-                    .map(|(&x, &s)| [x, s])
-                    .collect::<PlotPoints>(),
-            )
-            .color(palette.fit)
-            .width(1.8_f32)
-        })
+    let report = fit_result_for_overlay
+        .as_ref()
+        .and_then(|fit| fit.report.as_deref());
+    let fitted = if show_counts {
+        report
+            .and_then(|r| r.counts.as_ref())
+            .or(observed)
+            .map(|c| &c.expected_sample)
     } else {
-        fit_result_for_overlay
-            .as_ref()
-            .and_then(|result| design::build_fit_line(palette.fit, result, &x_values, n_plot))
+        report.map(|r| &r.predicted)
     };
+    let fit_lines = design::build_fit_lines(
+        palette.fit,
+        &x_values[..n_plot],
+        fitted.map_or(&[], Vec::as_slice),
+        if show_counts { 1.8 } else { 1.25 },
+    );
 
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
@@ -397,7 +392,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.separator();
         }
         design::key(ui, palette.measured, q::Series::Measured);
-        if fit_line.is_some() {
+        if !fit_lines.is_empty() {
             design::key(ui, palette.fit, q::Series::Fit);
         }
         if ob_line.is_some() {
@@ -425,7 +420,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 if let Some(ob) = ob_line {
                     plot_ui.line(ob);
                 }
-                if let Some(fit) = fit_line {
+                for fit in fit_lines {
                     plot_ui.line(fit);
                 }
 

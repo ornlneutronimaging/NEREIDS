@@ -351,7 +351,7 @@ fn group_plans(config: &CountsConfig) -> Result<Vec<GroupPlan<'_>>, CountsError>
         .collect()
 }
 
-/// Computes the paired count means for a calibration grid level.
+/// Predict paired count means at a calibration grid level, with NaN in excluded bins.
 ///
 /// Supply expected open counts before background in detector order. Open bins precede sample bins.
 pub fn predict_counts_at_level(
@@ -407,10 +407,8 @@ pub fn predict_counts_with_support(
         Some(&sources),
     )?;
     let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
-    let p = model.fit_start();
-    let (ratios, _) = model.evaluate(&p, false)?;
     let (mut open, sample): (Vec<_>, Vec<_>) = model
-        .pairs(&p, &ratios, Some(beam))?
+        .prediction_pairs(&model.fit_start(), Some(beam))?
         .iter()
         .map(|pair| pair.means())
         .unzip();

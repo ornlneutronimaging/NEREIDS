@@ -679,13 +679,29 @@ impl<'a> CountsModel<'a> {
         Ok(pairs)
     }
 
-    pub(crate) fn spectra(&self, p: &[f64]) -> Result<crate::CountPrediction, CountsError> {
+    pub(crate) fn prediction_pairs(
+        &self,
+        p: &[f64],
+        beam: Option<&[f64]>,
+    ) -> Result<Vec<crate::profile::Pair>, CountsError> {
         let (ratios, _) = self.evaluate(p, false)?;
+        let mut pairs = self.pairs(p, &ratios, beam)?;
+        // Only reported predictions have gaps. The solver needs finite working values.
+        for (i, pair) in pairs.iter_mut().enumerate() {
+            if !self.data.included(i) {
+                pair.b = f64::NAN;
+                pair.r = f64::NAN;
+            }
+        }
+        Ok(pairs)
+    }
+
+    pub(crate) fn spectra(&self, p: &[f64]) -> Result<crate::CountPrediction, CountsError> {
         let mut out = crate::CountPrediction {
             minimum_energy_ev: self.minimum_energy_ev(),
             ..Default::default()
         };
-        for (i, pair) in self.pairs(p, &ratios, None)?.iter().enumerate() {
+        for (i, pair) in self.prediction_pairs(p, None)?.iter().enumerate() {
             let (o, s) = pair.means();
             out.open.push(o);
             out.sample.push(s);

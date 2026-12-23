@@ -2,7 +2,7 @@ use crate::quantity as q;
 use crate::state::{EndfFetchResult, EndfStatus, FetchTarget, ResolutionMode, SpectrumAxis};
 use crate::theme::ThemeColors;
 use egui::{Color32, CornerRadius, Margin, Response, RichText, Shadow, Stroke, Ui};
-use egui_plot::{Line, PlotPoints, VLine};
+use egui_plot::{Line, VLine};
 use nereids_core::types::Isotope;
 use nereids_io::endf::EndfLibrary;
 use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};

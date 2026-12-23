@@ -73,6 +73,8 @@ def _check_calibrated_export(root):
     manifest = root / "analysis.json"
     expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
     for mode, first in [("single_spectrum", np.nan), ("density_map", 80.), ("density_map", np.nan)]:
+        if mode == "density_map":
+            config["fit"]["keep_map_spectra"] = True
         if mode == "density_map" and np.isnan(first):
             config["data"]["detect_pixels"] = False
         manifest.write_text(json.dumps(dict(config, mode=mode)))
@@ -99,6 +101,9 @@ def _check_calibrated_export(root):
                 assert np.isfinite(archive["uncertainty"][1:]).all()
             else:
                 assert saved["n_converged"] == 1
+                for key in ("expected_open", "expected_sample"):
+                    assert np.isnan(archive[key][0]).all() and np.isfinite(archive[key][1:]).all()
+    del config["fit"]["keep_map_spectra"]
     del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
     config["fit"].update(excluded=[False, True, False, False, False], fit_energy_range=[1., 350.])

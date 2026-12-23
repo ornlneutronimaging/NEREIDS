@@ -158,7 +158,7 @@ For a linearly interpolated relative rate on the detector clock, pass
 Quadrature levels range from 0 to 5.
 
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
-open beam first and sample second. Both rows are zero in excluded bins. Supply one nonnegative expected open count per bin before background.
+open beam first and sample second. Both rows are NaN in excluded bins. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
 Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
