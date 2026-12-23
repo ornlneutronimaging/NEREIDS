@@ -18,72 +18,22 @@ const T129G: Deck = [
     "tape135_9543_2",
     "rgg.plt",
 ];
-const T168A: Deck = [
-    "tr168_fe56_transmission_pup",
-    "t168a.inp",
-    "t168a.par",
-    "raa.plt",
-];
+const T168A: Deck = deck!("tr168_fe56_transmission_pup", "t168a");
 const T168C: Deck = [
     "tr168_fe56_transmission_pup",
     "t168c.inp",
     "t168b.par",
     "rcc.plt",
 ];
-const T132AA: Deck = [
-    "tr132_al_dummy_fitting",
-    "t132aa.inp",
-    "t132aa.par",
-    "raa.plt",
-];
-const T135A: Deck = [
-    "tr135_si28_multi_nuclide_total_xs",
-    "t135a.inp",
-    "t135a.par",
-    "raa.plt",
-];
-const T144A: Deck = [
-    "tr144_al27_transmission_multi_channel",
-    "t144a.inp",
-    "t144a.par",
-    "raa.plt",
-];
-const T151A: Deck = [
-    "tr151_ni58_transmission_uncertainty",
-    "t151a.inp",
-    "t151a.par",
-    "raa.plt",
-];
-const T157A: Deck = [
-    "tr157_u238_transmission_broadening_options",
-    "t157a.inp",
-    "t157a.par",
-    "raa.plt",
-];
-const T162A: Deck = [
-    "tr162_rh103_total_xs_t0_l0",
-    "t162a.inp",
-    "t162a.par",
-    "raa.plt",
-];
-const T165A: Deck = [
-    "tr165_pseudo_al_total_xs",
-    "t165a.inp",
-    "t165a.par",
-    "raa.plt",
-];
-const T166A: Deck = [
-    "tr166_al27_total_xs_no_cutoff",
-    "t166a.inp",
-    "t166a.par",
-    "raa.plt",
-];
-const T179A: Deck = [
-    "tr179_pu240_total_xs_fission",
-    "t179a.inp",
-    "t179a.par",
-    "raa.plt",
-];
+const T132AA: Deck = deck!("tr132_al_dummy_fitting", "t132aa");
+const T135A: Deck = deck!("tr135_si28_multi_nuclide_total_xs", "t135a");
+const T144A: Deck = deck!("tr144_al27_transmission_multi_channel", "t144a");
+const T151A: Deck = deck!("tr151_ni58_transmission_uncertainty", "t151a");
+const T157A: Deck = deck!("tr157_u238_transmission_broadening_options", "t157a");
+const T162A: Deck = deck!("tr162_rh103_total_xs_t0_l0", "t162a");
+const T165A: Deck = deck!("tr165_pseudo_al_total_xs", "t165a");
+const T166A: Deck = deck!("tr166_al27_total_xs_no_cutoff", "t166a");
+const T179A: Deck = deck!("tr179_pu240_total_xs_fission", "t179a");
 
 #[test]
 #[ignore = "open: Pu total exceeds listing precision at 300 K"]
@@ -167,15 +117,13 @@ fn test_tr168a_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr168a_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T168A);
-    validate_curve(&inp, &par, &plt, false, 0.1, f64::INFINITY);
+    compare_case(T168A, 0.1, f64::INFINITY);
 }
 
 #[test]
 #[ignore = "slow"]
 fn test_tr168c_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T168C);
-    validate_curve(&inp, &par, &plt, false, 0.05, f64::INFINITY);
+    compare_case(T168C, 0.05, f64::INFINITY);
 }
 
 #[test]
@@ -190,8 +138,7 @@ fn test_tr132_al_parse() {
 #[test]
 #[ignore = "open: Al Doppler curve exceeds listing precision"]
 fn test_tr132_al_broadened() {
-    let (inp, par, plt) = load_samtry_case(T132AA);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T132AA, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -209,8 +156,7 @@ fn test_tr135_si28_parse() {
 #[test]
 #[ignore = "open: normalized Si and O total exceeds listing precision"]
 fn test_tr135_si28_broadened() {
-    let (inp, par, plt) = load_samtry_case(T135A);
-    validate_curve(&inp, &par, &plt, false, 2.0, f64::INFINITY);
+    compare_case(T135A, 2.0, f64::INFINITY);
 }
 
 #[test]
@@ -225,8 +171,7 @@ fn test_tr144_al27_parse() {
 #[test]
 #[ignore = "open: coupled neutron entrance widths and channel radii require LRF=7"]
 fn test_tr144_al27_broadened() {
-    let (inp, par, plt) = load_samtry_case(T144A);
-    validate_curve(&inp, &par, &plt, false, 0.1, f64::INFINITY);
+    compare_case(T144A, 0.1, f64::INFINITY);
 }
 
 #[test]
@@ -241,8 +186,7 @@ fn test_tr151_ni58_parse() {
 #[test]
 #[ignore = "open: transmission with constant background exceeds listing precision"]
 fn test_tr151_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T151A);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T151A, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -257,8 +201,7 @@ fn test_tr157_u238_parse() {
 #[test]
 #[ignore = "open: requires distinct channel radii in keyword format"]
 fn test_tr157_u238_broadened() {
-    let (inp, par, plt) = load_samtry_case(T157A);
-    validate_curve(&inp, &par, &plt, false, 1.0, f64::INFINITY);
+    compare_case(T157A, 1.0, f64::INFINITY);
 }
 
 #[test]
@@ -276,8 +219,7 @@ fn test_tr162_rh103_parse() {
 #[test]
 #[ignore = "open: calibrated Rh shoulders exceed listing precision"]
 fn test_tr162_rh103_broadened() {
-    let (inp, par, plt) = load_samtry_case(T162A);
-    validate_curve(&inp, &par, &plt, false, 0.55, f64::INFINITY);
+    compare_case(T162A, 0.55, f64::INFINITY);
 }
 
 #[test]
@@ -295,8 +237,7 @@ fn test_tr165_pseudo_al_parse() {
 #[test]
 #[ignore = "open: pseudo-Al curve exceeds listing precision"]
 fn test_tr165_pseudo_al_broadened() {
-    let (inp, par, plt) = load_samtry_case(T165A);
-    validate_curve(&inp, &par, &plt, false, 0.002, 0.015);
+    compare_case(T165A, 0.002, 0.015);
 }
 
 #[test]
@@ -311,8 +252,7 @@ fn test_tr166_al27_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr166_al27_broadened() {
-    let (inp, par, plt) = load_samtry_case(T166A);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T166A, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -330,6 +270,5 @@ fn test_tr179_pu240_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr179_pu240_broadened() {
-    let (inp, par, plt) = load_samtry_case(T179A);
-    validate_curve(&inp, &par, &plt, false, 0.0003, f64::INFINITY);
+    compare_case(T179A, 0.0003, f64::INFINITY);
 }

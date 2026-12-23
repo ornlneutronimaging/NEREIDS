@@ -1,29 +1,9 @@
 use super::*;
 
-const T047A: Deck = [
-    "tr047_fe56_transmission_cooled",
-    "t047a.inp",
-    "t047a.par",
-    "raa.plt",
-];
-const T055A: Deck = [
-    "tr055_natfe_total_xs_multi_isotope",
-    "t055a.inp",
-    "t055a.par",
-    "raa.plt",
-];
-const T101A: Deck = [
-    "tr101_al27_total_xs_new_format",
-    "t101a.inp",
-    "t101a.par",
-    "raa.plt",
-];
-const T122A: Deck = [
-    "tr122_fe56_transmission_new_spingroup",
-    "t122a.inp",
-    "t122a.par",
-    "raa.plt",
-];
+const T047A: Deck = deck!("tr047_fe56_transmission_cooled", "t047a");
+const T055A: Deck = deck!("tr055_natfe_total_xs_multi_isotope", "t055a");
+const T101A: Deck = deck!("tr101_al27_total_xs_new_format", "t101a");
+const T122A: Deck = deck!("tr122_fe56_transmission_new_spingroup", "t122a");
 const T050A: Deck = [
     "tr050_co59_transmission_endf",
     "t050a.inp",
@@ -36,18 +16,8 @@ const T067A: Deck = [
     "t006a.par",
     "raa.plt",
 ];
-const T098A: Deck = [
-    "tr098_u238_transmission_clm",
-    "t098a.inp",
-    "t098a.par",
-    "raa.plt",
-];
-const T117A: Deck = [
-    "tr117_ni58_transmission_orr_pup",
-    "t117a.inp",
-    "t117a.par",
-    "raa.plt",
-];
+const T098A: Deck = deck!("tr098_u238_transmission_clm", "t098a");
+const T117A: Deck = deck!("tr117_ni58_transmission_orr_pup", "t117a");
 
 #[test]
 #[ignore = "slow"]
@@ -63,8 +33,7 @@ fn test_tr047_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr047_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T047A);
-    validate_curve(&inp, &par, &plt, false, 0.03, f64::INFINITY);
+    compare_case(T047A, 0.03, f64::INFINITY);
 }
 
 #[test]
@@ -196,9 +165,7 @@ fn test_tr101_al27_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr101_al27_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(T101A);
-
-    validate_curve(&inp, &par, &plt, false, 0.0003, f64::INFINITY);
+    compare_case(T101A, 0.0003, f64::INFINITY);
 }
 
 #[test]
@@ -227,9 +194,7 @@ fn test_tr122_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr122_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T122A);
-
-    validate_curve(&inp, &par, &plt, false, 0.05, f64::INFINITY);
+    compare_case(T122A, 0.05, f64::INFINITY);
 }
 
 #[test]
@@ -275,8 +240,7 @@ fn test_tr067_ni60_parse() {
 #[test]
 #[ignore = "open: Ni transmission exceeds listing precision"]
 fn test_tr067_ni60_broadened() {
-    let (inp, par, plt) = load_samtry_case(T067A);
-    validate_curve(&inp, &par, &plt, false, 0.005, f64::INFINITY);
+    compare_case(T067A, 0.005, f64::INFINITY);
 }
 
 #[test]
@@ -300,6 +264,5 @@ fn test_tr117_ni58_parse() {
 #[test]
 #[ignore = "open: requires the ORELA resolution function"]
 fn test_tr117_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T117A);
-    validate_curve(&inp, &par, &plt, false, 0.08, f64::INFINITY);
+    compare_case(T117A, 0.08, f64::INFINITY);
 }
