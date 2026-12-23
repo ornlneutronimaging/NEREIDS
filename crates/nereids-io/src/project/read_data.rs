@@ -14,6 +14,7 @@ pub(super) fn read_data_links(
         .group("links")
         .map_err(|e| hdf5_err("open /data/links", e))?;
     snap.sample_path = optional_attr(&links, "sample_path", read_str_attr)?;
+    snap.calibration_source = optional_attr(&links, "calibration_source", read_str_attr)?;
     snap.open_beam_path = optional_attr(&links, "open_beam_path", read_str_attr)?;
     snap.spectrum_path = optional_attr(&links, "spectrum_path", read_str_attr)?;
     snap.hdf5_path = optional_attr(&links, "hdf5_path", read_str_attr)?;
@@ -21,6 +22,8 @@ pub(super) fn read_data_links(
 
     if snap.data_mode == "embedded" {
         read_embedded_data(&data, snap)?;
+    } else if data.link_exists("spectrum") {
+        snap.spectrum_values = Some(fields::data(&data, "spectrum")?);
     }
 
     Ok(())

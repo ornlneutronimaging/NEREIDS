@@ -288,6 +288,7 @@ fn capture(s: &AppState) -> Change {
         geometry,
         file_geometry,
         before_calibration,
+        calibration_source,
         calibration,
         calibration_report,
         fit_input,

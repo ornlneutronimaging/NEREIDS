@@ -151,6 +151,7 @@ macro_rules! session {
                 reference_groups,
                 exposure_beam,
                 reference_source,
+                calibration_source,
                 counts_max_iterations,
                 calibration_report,
                 calibration,
@@ -357,6 +358,7 @@ fn commit(
                 dirty_from,
                 preparation_error,
                 calibration,
+                calibration_source,
                 calibration_report,
                 before_calibration,
                 pixel_changed,
@@ -378,6 +380,7 @@ fn commit(
                 uncertainty_is_estimated,
                 geometry,
                 calibration,
+                calibration_source,
                 calibration_report,
                 before_calibration
             ),

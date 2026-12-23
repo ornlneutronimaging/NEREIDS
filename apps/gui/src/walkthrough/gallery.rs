@@ -3,6 +3,10 @@ use std::path::Path;
 use tiff::encoder::{TiffEncoder, colortype::Gray32Float};
 
 pub(super) fn transmission(root: &Path, gui: &Gui) {
+    write_transmission(root, gui, false);
+}
+
+pub(super) fn write_transmission(root: &Path, gui: &Gui, reverse: bool) {
     let norm = gui.state().state.normalized.as_ref().unwrap();
     for (name, data) in [
         ("transmission.tif", &norm.transmission),
@@ -12,7 +16,12 @@ pub(super) fn transmission(root: &Path, gui: &Gui) {
             std::fs::File::create(root.join(name)).unwrap(),
         ))
         .unwrap();
-        for frame in data.outer_iter() {
+        let mut frames = data.outer_iter();
+        while let Some(frame) = if reverse {
+            frames.next_back()
+        } else {
+            frames.next()
+        } {
             let pixels: Vec<f32> = frame.iter().map(|v| *v as f32).collect();
             out.write_image::<Gray32Float>(frame.ncols() as u32, frame.nrows() as u32, &pixels)
                 .unwrap();

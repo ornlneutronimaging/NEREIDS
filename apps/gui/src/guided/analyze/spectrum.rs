@@ -165,8 +165,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
         spectrum_unit: state.axis.unit,
         spectrum_kind: state.axis.kind,
-        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
-        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
+        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
+        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
         if let Some(reason) = state.fit_path_requirement() {

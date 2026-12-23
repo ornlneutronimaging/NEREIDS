@@ -1,3 +1,4 @@
+mod calibrated_axis;
 use super::*;
 use crate::quantity as q;
 use crate::state::FitInput;
@@ -464,6 +465,7 @@ fn checkbox(gui: &mut Gui, label: &str, checked: bool) {
 #[test]
 #[ignore = "slow: two constrained reference fits and calibrated count and transmission fits"]
 fn reference_calibration_in_both_panels() {
+    calibrated_axis::compare();
     use nereids_physics::calibration::CalibrationRole;
     let (mut gui, dir) = ready();
     replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");

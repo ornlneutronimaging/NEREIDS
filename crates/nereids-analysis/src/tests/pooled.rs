@@ -185,6 +185,31 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
     assert!(plotted[0].is_nan() && result.residuals.values[0].is_none());
     let time = p.axis.values[1].midpoint(p.axis.values[2]);
     assert_eq!(plotted[1], cal.energy_scale.energy_ev(time));
+    let nominal = energy_scale(shifted.geometry, true).unwrap();
+    shifted.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
+    shifted.axis.values.pop();
+    for unit in [
+        nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
+        nereids_io::spectrum::SpectrumUnit::EnergyEv,
+    ] {
+        shifted.axis.unit = unit;
+        if unit == nereids_io::spectrum::SpectrumUnit::EnergyEv {
+            for t in &mut shifted.axis.values {
+                *t = nominal.energy_ev(*t);
+            }
+        }
+        let fit = fit(
+            &shifted,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &settings,
+            Some(&cal),
+            &|_, _, _| false,
+        )
+        .unwrap();
+        assert!(fit.residuals.values[0].is_none());
+        assert_eq!(fit.provenance.light_time_note, p.light_time_note);
+    }
 
     let mut d = d.clone();
     let limit =

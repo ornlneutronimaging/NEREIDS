@@ -106,6 +106,7 @@ pub(super) fn state_from_snapshot(
         state.geometry.flight_path_m = (snap.flight_path_m > 0.).then_some(snap.flight_path_m);
         state.geometry.time_zero_us = snap.delay_us.is_finite().then_some(snap.delay_us);
         state.apply_calibration(c);
+        state.calibration_source = snap.calibration_source.map(Into::into);
     }
     let geometry_changed = state.calibration.is_none()
         && (length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits());
@@ -192,19 +193,17 @@ pub(super) fn state_from_snapshot(
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
     };
-    if let Some(edges) = snap.measured_edges_us {
-        state.axis.values = edges;
-    }
+    state.axis.values = snap
+        .spectrum_values
+        .or(snap.measured_edges_us)
+        .unwrap_or_default();
 
     state.fit_input = saved_input;
     if snap.data_mode == "embedded" {
         state.sample_data = snap.sample_data.map(Arc::new);
         state.open_beam_data = snap.open_beam_data.map(Arc::new);
-        if let Some(data) = snap.spectrum_values {
-            state.axis.values = data;
-            if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
-                state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
-            }
+        if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
+            state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
         }
         state.last_save_mode = SaveDataMode::Embedded;
     } else {
@@ -379,8 +378,8 @@ pub(super) fn state_from_snapshot(
         energies.reverse();
     }
 
-    if geometry_changed
-        && state.axis.unit == SpectrumUnit::TofMicroseconds
+    if (geometry_changed && state.axis.unit == SpectrumUnit::TofMicroseconds
+        || state.calibration.is_some() && state.axis.unit == SpectrumUnit::EnergyEv)
         && state.spectrum_values().is_some()
         && let Some(norm) = &state.normalized
     {

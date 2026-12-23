@@ -310,8 +310,8 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
         spectrum_unit: state.axis.unit,
         spectrum_kind: state.axis.kind,
-        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
-        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
+        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
+        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
         return;
@@ -604,10 +604,14 @@ pub(crate) fn compute_energies(
         })?;
     }
     let scale = nereids_analysis::energy_scale(
-        state.geometry,
-        state.axis.unit == SpectrumUnit::TofMicroseconds,
+        state.fit_geometry(),
+        state.axis.unit == SpectrumUnit::TofMicroseconds || state.calibration.is_some(),
     )?;
-    let energies = nereids_analysis::display_energies(&state.axis, scale)?;
+    let energies = if let Some(c) = &state.calibration {
+        nereids_analysis::calibrated_energies(&state.axis, scale, c.energy_scale)?
+    } else {
+        nereids_analysis::display_energies(&state.axis, scale)?
+    };
     if energies.len() != n_tof {
         return Err(crate::notice::operation::invalid_bin_count(
             energies.len(),

@@ -123,6 +123,7 @@ pub struct ProjectSnapshot {
     /// Linked or embedded acquisition data.
     pub data_mode: String,
     pub sample_path: Option<String>,
+    pub calibration_source: Option<String>,
     pub open_beam_path: Option<String>,
     pub spectrum_path: Option<String>,
     pub hdf5_path: Option<String>,
@@ -329,6 +330,7 @@ impl Default for ProjectSnapshot {
             endf_library: String::new(),
             data_mode: String::new(),
             sample_path: None,
+            calibration_source: None,
             open_beam_path: None,
             spectrum_path: None,
             hdf5_path: None,

@@ -115,6 +115,7 @@ impl AppState {
         self.geometry.time_zero_us = Some(c.energy_scale.t0_us);
         self.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
         self.calibration = Some(c);
+        self.calibration_source = self.reference_source.as_ref().map(|(_, p)| p.clone());
         crate::guided::normalize::beamline_changed(self);
     }
 
@@ -122,6 +123,7 @@ impl AppState {
         self.geometry = self.acquisition_geometry();
         self.before_calibration = None;
         self.calibration = None;
+        self.calibration_source = None;
         self.calibration_report = None;
         self.notices
             .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));

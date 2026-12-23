@@ -1,0 +1,148 @@
+use super::*;
+use nereids_core::units::EnergyScale;
+
+fn load(gui: &mut Gui, root: &Path, energy: bool) {
+    let sample = root.join("transmission.tif");
+    step(gui, GuidedStep::Load);
+    pick(gui, "Choose sample", &sample);
+    press(gui, "Replace");
+    pick(gui, "Spectrum file", &root.join("edges.txt"));
+    pick(gui, "Supply uncertainties", &root.join("uncertainty.tif"));
+    if energy {
+        activate(gui, Role::RadioButton, "Energy (eV)");
+    }
+    step(gui, GuidedStep::Configure);
+    if gui.state().state.calibration.is_none() || energy {
+        if gui.state().state.calibration.is_some() {
+            gui.get_by_label("Geometry used for the file’s energies");
+        }
+        number(gui, "Flight path", 24.9);
+        number(gui, "Time origin", fixture::T0_US);
+    }
+    step(gui, GuidedStep::Normalize);
+    press(gui, "Prepare transmission");
+    step(gui, GuidedStep::Analyze);
+    set_temperature(gui, fixture::TEMPERATURE_K);
+}
+
+fn measure(energy: bool) -> (f64, Vec<f64>) {
+    let (mut gui, dir) = ready();
+    let scale = EnergyScale {
+        flight_path_m: 24.9,
+        t0_us: fixture::T0_US,
+    };
+    let write = |name: &str, gui: &Gui| {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        gallery::write_transmission(&root, gui, energy);
+        let edges = (0..=fixture::BINS)
+            .map(|i| {
+                let v = if energy {
+                    scale.energy_ev(fixture::edge(fixture::BINS - i))
+                } else {
+                    fixture::edge(i)
+                };
+                format!("{v}\n")
+            })
+            .collect::<String>();
+        std::fs::write(root.join("edges.txt"), edges).unwrap();
+        root
+    };
+    let sample = write("sample", &gui);
+    replace_pair(&mut gui, dir.path(), "reference.tif", "reference-open.tif");
+    let foil = write("foil", &gui);
+    load(&mut gui, &foil, energy);
+    reference(&mut gui);
+    checkbox(&mut gui, "Calibrate time origin", false);
+    checkbox(&mut gui, "Calibrate flight path", true);
+    check_calibration_status(&mut gui, "chi-square");
+    let calibrated = gui.state().state.geometry.flight_path_m.unwrap();
+    if energy {
+        number(&mut gui, "Flight path", 24.8);
+        assert!(gui.state().state.calibration.is_none());
+        number(&mut gui, "Flight path", 24.9);
+        check_calibration_status(&mut gui, "chi-square");
+    }
+    load(&mut gui, &sample, energy);
+    assert_eq!(gui.state().state.geometry.flight_path_m, Some(calibrated));
+    let axis = gui.state().state.axis.clone();
+    checkbox(&mut gui, "Limit fit window", true);
+    press(&mut gui, "Fit pixel");
+    let densities = pixel_fit(&gui).densities.clone();
+    let saved = dir.path().join("calibrated.nrd.h5");
+    for reopen in [false, true] {
+        if reopen {
+            press(&mut gui, "Save");
+            activate(
+                &mut gui,
+                Role::RadioButton,
+                "Link to source files (recommended)",
+            );
+            pick(&mut gui, "Save project", &saved);
+            feedback::settle(&mut gui);
+            gui = start();
+            pick(&mut gui, "Open project", &saved);
+        }
+        let state = &gui.state().state;
+        let r = pixel_fit(&gui).report.as_ref().unwrap();
+        assert_eq!(state.axis, axis);
+        assert_eq!(r.provenance.axis, axis);
+        assert_eq!(
+            state.energies.as_deref().unwrap(),
+            nereids_analysis::result_energies(&r.provenance).unwrap()
+        );
+        assert_eq!(
+            state.fit_energy_range,
+            nereids_analysis::defaults::full_window(state.energies.as_ref().unwrap())
+        );
+        assert_eq!(r.residuals.values.iter().flatten().count(), fixture::BINS);
+        assert_eq!(pixel_fit(&gui).densities, densities);
+        gui.get_by_label("Residuals").click_accesskit();
+        gui.run_steps(3);
+        gui.get_by_label_contains("Root mean square residual");
+    }
+    step(&mut gui, GuidedStep::Analyze);
+    let prior = pixel_fit(&gui).report.clone().unwrap();
+    press(&mut gui, "Fit pixel");
+    assert!(!std::sync::Arc::ptr_eq(
+        &prior,
+        pixel_fit(&gui).report.as_ref().unwrap()
+    ));
+    assert_eq!(pixel_fit(&gui).densities, densities);
+    assert!(pixel_fit(&gui).report.as_ref().unwrap().grid.bin_averaged);
+    if energy {
+        step(&mut gui, GuidedStep::Analyze);
+        launch_map(&mut gui);
+        feedback::settle_for(&mut gui, Duration::from_secs(20));
+        assert!(gui.state().state.spatial_result.is_some());
+        shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::S);
+        feedback::settle(&mut gui);
+        gui = start();
+        pick(&mut gui, "Open project", &saved);
+        step(&mut gui, GuidedStep::Configure);
+        if gui.query_by_label("Clear reference calibration").is_none() {
+            gui.get_by_label("Calibrate from a reference sample")
+                .click_accesskit();
+            gui.run_steps(12);
+        }
+        press(&mut gui, "Clear reference calibration");
+        let s = &mut gui.state_mut().state;
+        crate::guided::analyze::run::inspect(s, 0, 1).unwrap();
+        let replay = crate::guided::analyze::run::map_pixel(s, 0, 1).unwrap();
+        assert_eq!(replay.provenance.axis, axis);
+        assert_eq!(
+            replay.residuals.values.iter().flatten().count(),
+            fixture::BINS
+        );
+    }
+    (calibrated, densities)
+}
+
+pub(super) fn compare() {
+    let (path, time) = measure(false);
+    let (corrected, energy) = measure(true);
+    assert!((path - corrected).abs() < 1e-7, "{path} {corrected}");
+    for (a, b) in time.into_iter().zip(energy) {
+        assert!((a - b).abs() < a * 1e-6, "{a} {b}");
+    }
+}
