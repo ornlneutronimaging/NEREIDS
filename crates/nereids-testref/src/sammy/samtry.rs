@@ -399,6 +399,22 @@ fn validate_endf(
     );
 }
 
+macro_rules! deck {
+    ($dir:literal, $stem:literal) => {
+        [
+            $dir,
+            concat!($stem, ".inp"),
+            concat!($stem, ".par"),
+            "raa.plt",
+        ]
+    };
+}
+
+fn compare_case(deck: Deck, mean_limit: f64, max_limit: f64) {
+    let (inp, par, plt) = load_samtry_case(deck);
+    validate_curve(&inp, &par, &plt, false, mean_limit, max_limit);
+}
+
 mod cases_004_019;
 
 mod cases_022_041;

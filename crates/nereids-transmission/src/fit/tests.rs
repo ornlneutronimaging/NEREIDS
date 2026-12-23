@@ -1,49 +1,20 @@
 mod geometry;
 
 use super::*;
-use crate::{Instrument, Normalization, detectability::*};
+use crate::{Instrument, detectability::*};
 use Parameter::{Fixed, Free};
 use nereids_core::types::Isotope;
-use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange, Tab1};
+use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
 
 fn material(points: Vec<(f64, f64)>) -> ResonanceData {
-    ResonanceData {
-        evaluation: Default::default(),
-        isotope: Isotope::new(26, 56).unwrap(),
-        za: 26056,
-        awr: 55.42,
-        ranges: vec![],
-        smooth: [(
-            1,
-            Tab1 {
-                boundaries: vec![points.len()],
-                interp_codes: vec![2],
-                points,
-            },
-        )]
-        .into_iter()
-        .collect(),
-    }
+    crate::fixture::iron(55.42, points)
+}
+fn layout() -> Layout {
+    crate::fixture::layout(0.1, 10.)
 }
 
 fn flat(s: f64) -> ResonanceData {
     material(vec![(0.01, s), (2000., s)])
-}
-
-fn layout() -> Layout {
-    Layout {
-        density_scales: vec![],
-        densities: vec![Parameter::density(0.1)],
-        temperature_k: Fixed(0.),
-        normalization: Normalization {
-            reference_ev: 10.,
-            coefficients: [Fixed(1.), Fixed(0.), Fixed(0.)],
-        },
-        background: [Fixed(0.); 5],
-        time_zero_us: Fixed(0.),
-        path_m: Fixed(25.),
-        instrument: Instrument::Gaussian([Fixed(0.); 3]),
-    }
 }
 
 fn spectrum<'a>(times: &'a [f64], y: &'a [f64], s: &'a [f64]) -> TransmissionData<'a> {

@@ -37,7 +37,6 @@ fn forward_and_trace_tools() {
             "forward {v}, expected {expected}"
         );
     }
-    eprintln!("Forward transmission = {}", curve[0]);
     let group = crate::state::IsotopeGroupEntry {
         subset: None,
         z: 26,

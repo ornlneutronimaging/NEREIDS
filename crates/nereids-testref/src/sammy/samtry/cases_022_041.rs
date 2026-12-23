@@ -1,41 +1,16 @@
 use super::*;
 
-const T029A: Deck = [
-    "tr029_ni58_transmission_abundance_var",
-    "t029a.inp",
-    "t029a.par",
-    "raa.plt",
-];
-const T030A: Deck = [
-    "tr030_ni58_transmission_spin_removal",
-    "t030a.inp",
-    "t030a.par",
-    "raa.plt",
-];
-const T028A: Deck = [
-    "tr028_pu241_total_xs_no_broadening",
-    "t028a.inp",
-    "t028a.par",
-    "raa.plt",
-];
+const T029A: Deck = deck!("tr029_ni58_transmission_abundance_var", "t029a");
+const T030A: Deck = deck!("tr030_ni58_transmission_spin_removal", "t030a");
+const T028A: Deck = deck!("tr028_pu241_total_xs_no_broadening", "t028a");
 const T034C: Deck = [
     "tr034_cu_transmission_dual_isotope",
     "t034c.inp",
     "t034c.par",
     "rcc.plt",
 ];
-const T024A: Deck = [
-    "tr024_natfe_transmission_multi_isotope",
-    "t024a.inp",
-    "t024a.par",
-    "raa.plt",
-];
-const T022A: Deck = [
-    "tr022_fe56_transmission_exp_tail",
-    "t022a.inp",
-    "t022a.par",
-    "raa.plt",
-];
+const T024A: Deck = deck!("tr024_natfe_transmission_multi_isotope", "t024a");
+const T022A: Deck = deck!("tr022_fe56_transmission_exp_tail", "t022a");
 const T025CTD: Deck = [
     "tr025_fe56_transmission_mlbw_compare",
     "t025ctd.inp",
@@ -48,18 +23,8 @@ const T037X06: Deck = [
     "t006a.par",
     "r06.plt",
 ];
-const T040A: Deck = [
-    "tr040_fe54_transmission_gaussian",
-    "t040a.inp",
-    "t040a.par",
-    "raa.plt",
-];
-const T041A: Deck = [
-    "tr041_ni58_transmission_ipq",
-    "t041a.inp",
-    "t041a.par",
-    "raa.plt",
-];
+const T040A: Deck = deck!("tr040_fe54_transmission_gaussian", "t040a");
+const T041A: Deck = deck!("tr041_ni58_transmission_ipq", "t041a");
 
 #[test]
 #[ignore = "slow"]
@@ -74,8 +39,7 @@ fn test_tr029_ni58_parse() {
 #[test]
 #[ignore = "open: 18 u water component cannot be represented as a nuclide"]
 fn test_tr029_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T029A);
-    validate_curve(&inp, &par, &plt, false, 0.01, f64::INFINITY);
+    compare_case(T029A, 0.01, f64::INFINITY);
 }
 
 #[test]
@@ -91,8 +55,7 @@ fn test_tr030_ni58_parse() {
 #[test]
 #[ignore = "open: transmission exceeds the exponential-tail budget"]
 fn test_tr030_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T030A);
-    validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
+    compare_case(T030A, 0.04, f64::INFINITY);
 }
 
 #[test]
@@ -108,8 +71,7 @@ fn test_tr028_pu241_parse() {
 #[test]
 #[ignore = "open: above-cutoff broadened curve exceeds listing precision"]
 fn test_tr028_pu241_broadened() {
-    let (inp, par, plt) = load_samtry_case(T028A);
-    validate_curve(&inp, &par, &plt, false, 0.0005, 0.002);
+    compare_case(T028A, 0.0005, 0.002);
 }
 
 #[test]
@@ -185,9 +147,7 @@ fn test_tr034_cu_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr034_cu_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(T034C);
-
-    validate_curve(&inp, &par, &plt, false, 0.0002, f64::INFINITY);
+    compare_case(T034C, 0.0002, f64::INFINITY);
 }
 
 #[test]
@@ -229,9 +189,7 @@ fn test_tr024_natfe_parse() {
 #[test]
 #[ignore = "open: natural Fe transmission exceeds listing precision"]
 fn test_tr024_natfe_broadened() {
-    let (inp, par, plt) = load_samtry_case(T024A);
-
-    validate_curve(&inp, &par, &plt, false, 0.0001, f64::INFINITY);
+    compare_case(T024A, 0.0001, f64::INFINITY);
 }
 
 #[test]
@@ -248,8 +206,7 @@ fn test_tr022_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr022_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T022A);
-    validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
+    compare_case(T022A, 0.02, f64::INFINITY);
 }
 
 #[test]
@@ -266,8 +223,7 @@ fn test_tr025_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr025_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T025CTD);
-    validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
+    compare_case(T025CTD, 0.02, f64::INFINITY);
 }
 
 #[test]
@@ -312,8 +268,7 @@ fn test_tr040_fe54_parse() {
 #[test]
 #[ignore = "open: Fe-group mixture differs beyond listing precision"]
 fn test_tr040_fe54_broadened() {
-    let (inp, par, plt) = load_samtry_case(T040A);
-    validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
+    compare_case(T040A, 0.02, f64::INFINITY);
 }
 
 #[test]
@@ -330,6 +285,5 @@ fn test_tr041_ni58_parse() {
 #[test]
 #[ignore = "open: broadened transmission exceeds listing precision"]
 fn test_tr041_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T041A);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T041A, 0.001, f64::INFINITY);
 }

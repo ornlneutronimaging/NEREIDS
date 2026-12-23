@@ -1,83 +1,23 @@
 use super::*;
 
-const T007A: Deck = [
-    "tr007_fe56_transmission_doppler_resolution",
-    "t007a.inp",
-    "t007a.par",
-    "raa.plt",
-];
-const T008A: Deck = [
-    "tr008_ni58_transmission_hega",
-    "t008a.inp",
-    "t008a.par",
-    "raa.plt",
-];
-const T006A: Deck = [
-    "tr006_ni60_transmission_gaussian_print",
-    "t006a.inp",
-    "t006a.par",
-    "raa.plt",
-];
-const T004A: Deck = [
-    "tr004_ni60_transmission_gaussian",
-    "t004a.inp",
-    "t004a.par",
-    "raa.plt",
-];
-const T015A: Deck = [
-    "tr015_ni58_transmission_energy_unc",
-    "t015a.inp",
-    "t015a.par",
-    "raa.plt",
-];
-const T016A: Deck = [
-    "tr016_ni58_transmission_partial_deriv",
-    "t016a.inp",
-    "t016a.par",
-    "raa.plt",
-];
-const T019A: Deck = [
-    "tr019_u235_transmission_fission",
-    "t019a.inp",
-    "t019a.par",
-    "raa.plt",
-];
-const T012A: Deck = [
-    "tr012_ni58_transmission_hega",
-    "t012a.inp",
-    "t012a.par",
-    "raa.plt",
-];
+const T007A: Deck = deck!("tr007_fe56_transmission_doppler_resolution", "t007a");
+const T008A: Deck = deck!("tr008_ni58_transmission_hega", "t008a");
+const T006A: Deck = deck!("tr006_ni60_transmission_gaussian_print", "t006a");
+const T004A: Deck = deck!("tr004_ni60_transmission_gaussian", "t004a");
+const T015A: Deck = deck!("tr015_ni58_transmission_energy_unc", "t015a");
+const T016A: Deck = deck!("tr016_ni58_transmission_partial_deriv", "t016a");
+const T019A: Deck = deck!("tr019_u235_transmission_fission", "t019a");
+const T012A: Deck = deck!("tr012_ni58_transmission_hega", "t012a");
 const T018TRA: Deck = [
     "tr018_u235_transmission_no_broadening",
     "t018tra.inp",
     "t018a.par",
     "rtra.plt",
 ];
-const T010A: Deck = [
-    "tr010_zr_multi_isotope_transmission",
-    "t010a.inp",
-    "t010a.par",
-    "raa.plt",
-];
-const T009A: Deck = [
-    "tr009_pu239_fission_hega",
-    "t009a.inp",
-    "t009a.par",
-    "raa.plt",
-];
-const T005A: Deck = [
-    "tr005_am241_fission_hega",
-    "t005a.inp",
-    "t005a.par",
-    "raa.plt",
-];
-const T011A: Deck = [
-    "tr011_fe54_transmission_long_run",
-    "t011a.inp",
-    "t011a.par",
-    "raa.plt",
-];
+const T010A: Deck = deck!("tr010_zr_multi_isotope_transmission", "t010a");
+const T009A: Deck = deck!("tr009_pu239_fission_hega", "t009a");
+const T005A: Deck = deck!("tr005_am241_fission_hega", "t005a");
+const T011A: Deck = deck!("tr011_fe54_transmission_long_run", "t011a");
 
 #[test]
 fn test_tr007_fe56_parse() {
@@ -103,9 +43,7 @@ fn test_tr007_fe56_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr007_fe56_broadened() {
-    let (inp, par, plt) = load_samtry_case(T007A);
-
-    validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
+    compare_case(T007A, 0.04, f64::INFINITY);
 }
 
 #[test]
@@ -122,9 +60,7 @@ fn test_tr008_ni58_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr008_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T008A);
-
-    validate_curve(&inp, &par, &plt, false, 0.03, f64::INFINITY);
+    compare_case(T008A, 0.03, f64::INFINITY);
 }
 
 #[test]
@@ -141,9 +77,7 @@ fn test_tr006_ni60_parse() {
 #[test]
 #[ignore = "open: HEGA transmission differs beyond listing precision"]
 fn test_tr006_ni60_broadened() {
-    let (inp, par, plt) = load_samtry_case(T006A);
-
-    validate_curve(&inp, &par, &plt, false, 0.006, f64::INFINITY);
+    compare_case(T006A, 0.006, f64::INFINITY);
 }
 
 #[test]
@@ -160,9 +94,7 @@ fn test_tr004_ni60_parse() {
 #[test]
 #[ignore = "open: Gaussian resolution differs beyond listing precision"]
 fn test_tr004_ni60_broadened() {
-    let (inp, par, plt) = load_samtry_case(T004A);
-
-    validate_curve(&inp, &par, &plt, false, 0.04, f64::INFINITY);
+    compare_case(T004A, 0.04, f64::INFINITY);
 }
 
 #[test]
@@ -194,8 +126,7 @@ fn test_tr015_ni58_parse() {
 #[test]
 #[ignore = "open: transmission with constant background exceeds listing precision"]
 fn test_tr015_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T015A);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T015A, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -211,8 +142,7 @@ fn test_tr016_ni58_parse() {
 #[test]
 #[ignore = "open: transmission differs beyond listing precision"]
 fn test_tr016_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T016A);
-    validate_curve(&inp, &par, &plt, false, 0.001, f64::INFINITY);
+    compare_case(T016A, 0.001, f64::INFINITY);
 }
 
 #[test]
@@ -248,9 +178,7 @@ fn test_tr019_u235_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr019_u235_broadened() {
-    let (inp, par, plt) = load_samtry_case(T019A);
-
-    validate_curve(&inp, &par, &plt, false, 0.02, f64::INFINITY);
+    compare_case(T019A, 0.02, f64::INFINITY);
 }
 
 #[test]
@@ -268,8 +196,7 @@ fn test_tr012_ni58_parse() {
 #[test]
 #[ignore = "open: HEGA broadened curve exceeds listing precision"]
 fn test_tr012_ni58_broadened() {
-    let (inp, par, plt) = load_samtry_case(T012A);
-    validate_curve(&inp, &par, &plt, false, 0.0012, f64::INFINITY);
+    compare_case(T012A, 0.0012, f64::INFINITY);
 }
 
 #[test]
@@ -294,8 +221,7 @@ fn test_tr018_u235_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr018_u235_unbroadened() {
-    let (inp, par, plt) = load_samtry_case(T018TRA);
-    validate_curve(&inp, &par, &plt, false, 0.0001, f64::INFINITY);
+    compare_case(T018TRA, 0.0001, f64::INFINITY);
 }
 
 #[test]
@@ -313,8 +239,7 @@ fn test_tr010_zr_parse() {
 #[test]
 #[ignore = "slow"]
 fn test_tr010_zr_broadened() {
-    let (inp, par, plt) = load_samtry_case(T010A);
-    validate_curve(&inp, &par, &plt, false, 0.008, f64::INFINITY);
+    compare_case(T010A, 0.008, f64::INFINITY);
 }
 
 #[test]
@@ -352,9 +277,7 @@ fn test_tr009_pu239_parse() {
 #[test]
 #[ignore = "open: HEGA fission differs beyond listing precision"]
 fn test_tr009_pu239_fission_broadened() {
-    let (inp, par, plt) = load_samtry_case(T009A);
-
-    validate_curve(&inp, &par, &plt, false, 0.003, f64::INFINITY);
+    compare_case(T009A, 0.003, f64::INFINITY);
 }
 
 #[test]
@@ -391,9 +314,7 @@ fn test_tr005_am241_parse() {
 #[test]
 #[ignore = "open: HEGA fission differs beyond listing precision"]
 fn test_tr005_am241_fission_broadened() {
-    let (inp, par, plt) = load_samtry_case(T005A);
-
-    validate_curve(&inp, &par, &plt, false, 0.03, f64::INFINITY);
+    compare_case(T005A, 0.03, f64::INFINITY);
 }
 
 #[test]
@@ -408,6 +329,5 @@ fn test_tr011_fe54_parse() {
 #[test]
 #[ignore = "open: Fe-group mixture differs beyond listing precision"]
 fn test_tr011_fe54_broadened() {
-    let (inp, par, plt) = load_samtry_case(T011A);
-    validate_curve(&inp, &par, &plt, false, 0.5, f64::INFINITY);
+    compare_case(T011A, 0.5, f64::INFINITY);
 }

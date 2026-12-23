@@ -80,10 +80,7 @@ pub(super) fn contracts() {
     for reduced in [false, true] {
         gui.state_mut().state.display.reduced_motion = reduced;
         gui.run_steps(8);
-        assert_eq!(
-            gui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
-            Duration::MAX
-        );
+        assert_idle(&gui);
     }
     gui.key_press(egui::Key::Tab);
     gui.run_steps(2);
@@ -421,6 +418,10 @@ fn spectrum_labels(gui: &Gui) {
 pub(super) fn idle(gui: &mut Gui) {
     gui.remove_cursor();
     gui.run_steps(10);
+    assert_idle(gui);
+}
+
+fn assert_idle(gui: &Gui) {
     assert!(gui.state().state.job.is_none());
     assert_eq!(
         gui.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay,

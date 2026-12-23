@@ -1,6 +1,6 @@
 use super::*;
 
-struct Model<F, J>(bool, F, J);
+pub(super) struct Model<F, J>(pub(super) bool, pub(super) F, pub(super) J);
 
 impl<F: Fn(&[f64]) -> Vec<f64>, J: Fn(&[f64]) -> Vec<Vec<f64>>> PoissonModel for Model<F, J> {
     fn trust_region(&self) -> bool {
