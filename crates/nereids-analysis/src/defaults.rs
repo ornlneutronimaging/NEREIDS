@@ -346,7 +346,7 @@ pub fn markdown() -> String {
     let baseline = fit.background[0];
     let policy = policy();
     let uncertainty_rule = if policy.explicit_unweighted {
-        "must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual variance and labelled so"
+        "must be supplied, or the user chooses \"unweighted\", in which case reported errors are scaled by the residual standard deviation and labelled so"
     } else {
         "must be supplied"
     };

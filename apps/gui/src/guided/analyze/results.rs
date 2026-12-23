@@ -378,7 +378,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         ui.label(if r.degrees_of_freedom == 0 {
             "No scaled errors are available with zero degrees of freedom."
         } else {
-            "Standard errors scaled by the residual variance"
+            "Standard errors scaled by the residual standard deviation"
         });
     }
     if state.expert {

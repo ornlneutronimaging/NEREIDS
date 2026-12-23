@@ -278,13 +278,10 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     let mut restored = crate::state::AppState::default();
     crate::project::load_project_from_path(&mut restored, &file);
     crate::jobs::wait(&mut restored);
-    assert!(
-        restored
-            .notices
-            .latest
-            .summary
-            .contains("could not determine the time origin")
-    );
+    let mut page = Harness::builder().build_ui(|ui| crate::notice::present(ui, &mut restored));
+    page.run_steps(3);
+    page.get_by_label_contains("The calibration could not determine the time origin.");
+    drop(page);
     let cal = restored.calibration.unwrap();
     assert_eq!(
         cal.active_bounds,

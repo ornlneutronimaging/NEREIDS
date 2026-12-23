@@ -509,6 +509,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     gui.state_mut().state.uncertainty_is_estimated = true;
     std::fs::write(&saved, b"earlier document").unwrap();
     for (name, key) in [
+        ("pixel", Some(egui::Key::Enter)),
         ("pixel.h5", Some(egui::Key::Enter)),
         ("pixel.h5", Some(egui::Key::Escape)),
         ("pixel.hdf5", None),
@@ -521,6 +522,20 @@ fn both_panels_fit_and_restore_a_pixel() {
             gui.get(By::new().role(Role::Button).label("Cancel"))
                 .is_focused()
         );
+        if name == "pixel" {
+            gui.get_by_label("Replace").focus();
+            gui.step();
+            assert!(gui.get_by_label("Replace").is_focused());
+            gui.input_mut()
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(egui::ViewportEvent::Close);
+            gui.run_steps(3);
+            gui.get_by_label("Close project?");
+            assert!(gui.get_by_label("Cancel").is_focused());
+        }
         if let Some(key) = key {
             gui.key_press(key);
             gui.run_steps(3);

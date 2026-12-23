@@ -270,7 +270,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     if ui
                         .checkbox(
                             &mut state.unweighted,
-                            "Unweighted (scale errors by residual variance)",
+                            "Unweighted (scale errors by residual standard deviation)",
                         )
                         .changed()
                     {

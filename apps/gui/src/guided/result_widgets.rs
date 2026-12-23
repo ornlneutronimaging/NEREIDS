@@ -38,7 +38,7 @@ pub(crate) fn summary_card(
                 if uncertainty_is_estimated && counts.is_none() {
                     ui.label(
                         egui::RichText::new(
-                            "Unweighted · standard errors scaled by the residual variance",
+                            "Unweighted · standard errors scaled by the residual standard deviation",
                         )
                         .small()
                         .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),

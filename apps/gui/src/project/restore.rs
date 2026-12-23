@@ -696,6 +696,7 @@ pub(super) fn state_from_snapshot(
         || !snap.endf_cache_notices.is_empty()
         || snap.load_notice.is_some()
         || detected_drift.is_some();
+    state.notices.source = state.guided_step;
     if warning {
         state.notices.warn(
             (!calibration_notice.is_empty())

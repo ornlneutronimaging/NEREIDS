@@ -32,7 +32,7 @@ If a file has moved, the report explains why the load stopped. Use
 
 For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
-fit. Unweighted fits scale the reported errors by the residual variance.
+fit. Unweighted fits scale the reported errors by the residual standard deviation.
 
 ## Set up
 

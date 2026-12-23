@@ -696,7 +696,11 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
     gui.get_by_label_contains("load transmission.tif?");
     press(gui, "Replace");
     pick(gui, "Spectrum file", &axis);
-    checkbox(gui, "Unweighted (scale errors by residual variance)", true);
+    checkbox(
+        gui,
+        "Unweighted (scale errors by residual standard deviation)",
+        true,
+    );
     press(gui, "Continue to Set up");
     assert!(
         gui.state()

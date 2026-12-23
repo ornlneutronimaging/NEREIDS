@@ -148,6 +148,7 @@ pub fn export_labeled_maps_hdf5(
         }
     }
 
+    // The statistic identifies the weighting. Only an unweighted fit reports residual variance.
     if let Some((metric, _)) = statistics.iter().find(|(name, _)| {
         matches!(
             *name,
