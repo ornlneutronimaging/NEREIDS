@@ -1,8 +1,8 @@
 #[path = "../apps/gui/src/walkthrough/fixture.rs"]
 mod fixture;
 use nereids_analysis::{
-    Axis, Dataset, FitGroup, FitPath, FitReport, FitSettings, Geometry, Isotopes, Measurement,
-    Param, Rect, Selection, Statistic, fit,
+    Axis, Dataset, FitGroup, FitPath, FitSettings, Geometry, Isotopes, Measurement, Param, Rect,
+    Selection, Statistic, fit,
 };
 use nereids_core::units::EnergyScale;
 use nereids_counts as counts;
@@ -54,7 +54,6 @@ fn compare(
     selection: &Selection,
     isotopes: &Isotopes,
     config: &FitSettings,
-    actual: &FitReport,
     reference: bool,
 ) {
     let scale = EnergyScale {
@@ -114,6 +113,21 @@ fn compare(
         .unzip();
     match config.path {
         FitPath::Transmission => {
+            // Supply the pooled ratio and its error, as for a measured spectrum.
+            let observed = nereids_analysis::spectrum(dataset, selection).unwrap();
+            let cube =
+                |v| Arc::new(ndarray::Array3::from_shape_vec((values.len(), 1, 1), v).unwrap());
+            let data = Dataset {
+                measurement: Measurement::Transmission {
+                    values: cube(observed.values),
+                    uncertainty: nereids_analysis::Uncertainty::Supplied(cube(
+                        observed.uncertainty,
+                    )),
+                },
+                ..dataset.clone()
+            };
+            let pixel = Selection::Pixel(0, 0);
+            let actual = fit(&data, &pixel, isotopes, config, None, &|_, _, _| false).unwrap();
             let groups = [
                 vec![(isotopes[&(26, 56)].as_ref(), 1.)],
                 vec![(isotopes[&(9, 19)].as_ref(), 1.)],
@@ -194,7 +208,7 @@ fn compare(
                     &direct,
                 )
                 .unwrap();
-                compare_calibration(dataset, selection, isotopes, config, expected);
+                compare_calibration(&data, &pixel, isotopes, config, expected);
             }
             assert_eq!(actual.estimates.len(), expected.parameters.len());
             for (report, parameter) in actual.estimates.iter().zip(expected.parameters) {
@@ -206,6 +220,7 @@ fn compare(
             assert_eq!(actual.predicted, expected.predicted);
         }
         FitPath::Counts => {
+            let actual = fit(dataset, selection, isotopes, config, None, &|_, _, _| false).unwrap();
             let input = counts::CountsData {
                 bin_edges_us: edges.clone().into(),
                 sample,
@@ -392,14 +407,11 @@ fn seeded_walkthrough_fits() {
                         density: nereids_analysis::defaults::density(v),
                     })
                     .collect();
-                let report =
-                    fit(&d, &selection, &isotopes, &config, None, &|_, _, _| false).unwrap();
                 compare(
                     &d,
                     &selection,
                     &isotopes,
                     &config,
-                    &report,
                     reference && matches!(selection, Selection::Pixel(..)),
                 );
             }

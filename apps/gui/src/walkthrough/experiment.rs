@@ -504,6 +504,7 @@ fn reference_calibration_in_both_panels() {
         let calibrated = crate::project_calibration::save(calibration);
         replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
         let mut tx = open_transmission(&gui);
+        advanced(&mut tx);
         for gui in [&mut tx, &mut gui] {
             assert_eq!(
                 crate::project_calibration::save(gui.state().state.calibration.as_ref().unwrap()),
