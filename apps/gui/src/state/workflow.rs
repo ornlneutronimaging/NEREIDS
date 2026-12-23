@@ -40,14 +40,45 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
-impl InputMode {
-    pub(crate) fn fit_label(self) -> &'static str {
-        match self.fit_input() {
-            FitInput::RawCounts => crate::quantity::FIT_PAIRED,
-            FitInput::NormalizedTransmission => crate::quantity::FIT_DIRECT,
+impl AppState {
+    pub(crate) fn panel_notice(&self) -> String {
+        let label = self.fit_label();
+        if self.fit_input == FitInput::RawCounts {
+            format!(
+                "{label} Check the Counts panel’s own temperature, fit window, isotopes and reference."
+            )
+        } else {
+            label.into()
         }
     }
 
+    pub(crate) fn fit_label(&self) -> &'static str {
+        if self.fit_input == FitInput::RawCounts {
+            crate::quantity::FIT_PAIRED
+        } else if self.input_mode == InputMode::TransmissionTiff {
+            crate::quantity::FIT_DIRECT
+        } else if self.axis.kind == nereids_analysis::SpectrumValueKind::BinCenters {
+            "Transmission fit. The bin edges are missing."
+        } else {
+            "Transmission fit. These data are not whole counts."
+        }
+    }
+
+    pub(crate) fn estimator(&self) -> FitInput {
+        use nereids_io::reduce::whole_counts;
+        if let (Some(sample), Some(beam)) = (&self.sample_data, &self.open_beam_data)
+            && (self.axis.kind == nereids_analysis::SpectrumValueKind::BinCenters
+                || !whole_counts(sample)
+                || !whole_counts(beam))
+        {
+            FitInput::NormalizedTransmission
+        } else {
+            self.input_mode.fit_input()
+        }
+    }
+}
+
+impl InputMode {
     pub(crate) fn fit_input(self) -> FitInput {
         if self == Self::TransmissionTiff {
             FitInput::NormalizedTransmission

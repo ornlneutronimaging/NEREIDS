@@ -297,9 +297,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
                   uncertainty=np.full(shape, .01), sample_counts=np.full(shape, 80),
                   open_beam_counts=np.full(shape, 100), tof_edges_us=edges_us)
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
-    if is_transmission:
-        del arrays["sample_counts"], arrays["open_beam_counts"]
-    else:
+    if not is_transmission:
         arrays["pc_ratio"] = 1.
     if case == "counts_map":
         fit["keep_map_spectra"] = True
@@ -346,11 +344,6 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert validation["mode"] == mode
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
-        if not is_transmission:
-            mixed = dict(config, data=config["data"] | {"kind": "transmission"})
-            path.write_text("---\n" + json.dumps(mixed) + "\n---\n")
-            _check_refusal(path, "counts fit")
-            assert "counts fit" in server.process_resonance_dataset(str(path))["error"]
         if case == "counts_map":
             fit["isotopes"] = []
             path.write_text("---\n" + json.dumps(config) + "\n---\n")

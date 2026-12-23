@@ -287,9 +287,6 @@ def _inputs(base, manifest, spatial, max_pixels=None):
         if all(v is not None for v in charges):
             options.setdefault("proton_charges", tuple(float(v) for v in charges))
     elif kind in {"transmission_npz", "transmission", "spectrum", "transmission_tiff", "tiff"}:
-        if any(key in arrays for key in ("sample_counts", "open_beam_counts",
-                                        meta.get("sample_key"), meta.get("open_beam_key"))):
-            raise ValueError("Use the counts fit for an archive containing sample or open-beam counts.")
         input_kind = "transmission"
         tiff = kind in {"transmission_tiff", "tiff"}
         if tiff:

@@ -263,26 +263,29 @@ def test_density_map_and_cancellation():
     excluded[1, 0, 0] = True
     excluded[2, 0, :] = True
     mask = np.ones((1, 3), bool)
+    edges = np.linspace(97., 108., len(times) + 1)
+    def pair(raw):
+        return a.Dataset.counts(raw, beam, edges, exposure_ratio=2., t0_us=0., flight_path_m=10., detect_pixels=False)
+    whole = pair(sample)
     for call, selection in ((a.fit, a.Selection.pixel(0, 0)), (a.fit, a.Selection.region([(0, 1, 0, 2)])),
                             (a.calibrate, a.Selection.pixel(0, 0)), (a.map, mask)):
         with pytest.raises(a.AnalysisError, match="counts fit") as error:
-            call(counts, selection, isotope, settings)
+            call(whole, selection, isotope, settings)
         assert error.value.kind == "Input"
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(whole, mask, isotope, settings, excluded=np.zeros_like(excluded))
+    assert a.map(whole, mask, isotope, settings, excluded=excluded).region_fit is not None
+    assert a.map(pair(sample + .5), mask, isotope, settings).region_fit is not None
+    mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
+    restored = a.FitSettings.from_dict(settings.as_dict())
+    assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
+    with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
+        a.map(counts, mask, isotope, restored, excluded=excluded[:, :, :1])
+    assert error.value.kind == "Input"
+    pooled = mapped.region_fit
     total = np.full(len(times), 9.)
     total[1] = 7.
     weight = 144. / (total + total**2 / 6.)
-    values = np.broadcast_to((total / 12.)[:, None, None], flat.shape).copy()
-    errors = np.broadcast_to(np.sqrt(2. / weight)[:, None, None], flat.shape).copy()
-    values[1, 0, 0] = 20.
-    errors[1, 0, 1] = 1. / np.sqrt(weight[1])
-    data = a.Dataset.transmission(values, errors, times_us=times, t0_us=0., flight_path_m=10.)
-    mapped = a.map(data, mask, isotope, settings, excluded=excluded)
-    restored = a.FitSettings.from_dict(settings.as_dict())
-    assert mapped.statistic.tobytes() == a.map(data, mask, isotope, restored, excluded=excluded).statistic.tobytes()
-    with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
-        a.map(data, mask, isotope, restored, excluded=excluded[:, :, :1])
-    assert error.value.kind == "Input"
-    pooled = mapped.region_fit
     weight[2] = 0.
     expected = np.average(total / 12., weights=weight)
     assert pooled.estimates[2].value == pytest.approx(expected)
@@ -290,8 +293,8 @@ def test_density_map_and_cancellation():
     np.testing.assert_allclose(mapped.estimates["normalization coefficient 1"].value[0, 1:], expected)
     assert np.isnan(pooled.residuals.values[2])
     assert pooled.residuals.values[1] == pytest.approx(7. / 12. - expected)
+    assert pooled.region_warning is None
     warning = region.region_fit.region_warning
-    assert pooled.region_warning == warning
     assert "low-count bias" in warning and "cannot be checked" in warning
     assert region.region_warning == warning
     roi = a.Selection.region([(0, 1, 0, 2)])

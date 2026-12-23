@@ -94,15 +94,13 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         omitted[(5, y, x)] = true;
     }
     let mask = Array2::from_elem((2, 2), true);
-    // Reconstruct a legacy paired map to check that saved pixels still replay.
-    let input = crate::run::Inputs::new(&data, isotopes, &settings, None).unwrap();
-    let coords = crate::dataset::selected_pixels(&data, &Selection::Map(mask.clone())).unwrap();
-    let mut legacy = crate::report::empty_map(&input, &coords);
-    let regional = crate::transmission::map(
-        &input,
-        &coords,
+    let (legacy, regional) = map_with_region(
+        &data,
+        &mask,
+        isotopes,
+        &settings,
+        None,
         &|_, _, _| false,
-        &mut legacy,
         Some(&omitted),
     )
     .unwrap();

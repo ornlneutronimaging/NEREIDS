@@ -216,7 +216,7 @@ record = report.as_dict()
 
 For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` to `Dataset`, `Dataset.counts` or `Dataset.transmission` when you know the source. A loaded evaluation keeps its own library. Reports list distinct known libraries in sorted order, separated by commas, and use `None` when the source is unknown.
 
-Region spectra sum the selected sample and open-beam
+Region spectra and regional nuisance fits sum the selected sample and open-beam
 counts in each bin before normalizing and propagating Poisson uncertainty.
 Both arms use the same exclusions. A pixel with zero open counts can still
 contribute sample counts. A zero summed open beam drops the bin.
@@ -229,7 +229,9 @@ be checked. On a transmission map,
 
 For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. A pixel inclusion mask alone gives independent fits in `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
 
-Use the counts fit for paired data, including calibration and maps. To share a normalization across a counts map, fit the region, then hold its estimate fixed at the same reference energy. With counts settings and a free first normalization coefficient:
+Use the counts fit for whole, nonnegative sample and open-beam counts with measured bin edges, including calibration and maps. Fitting their ratio can bias the density at low counts. Transmission remains available for fractional pairs, bin centres alone and maps where the per-pixel mask excludes a bin. Paired ratios use propagated Poisson errors. For other errors, supply transmission and its uncertainties directly.
+
+To share a normalization across a counts map, fit the region, then hold its estimate fixed at the same reference energy. With counts settings and a free first normalization coefficient:
 
 ```python
 region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), materials, settings)

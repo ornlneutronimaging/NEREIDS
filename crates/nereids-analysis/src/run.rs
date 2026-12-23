@@ -156,9 +156,7 @@ impl<'a> Inputs<'a> {
                 ));
             }
             if settings.region_nuisance.is_some() {
-                return Err(AnalysisError::Input(
-                    "Use the transmission path for a regional nuisance fit.".into(),
-                ));
+                return Err(AnalysisError::Input(REGION_COUNTS.into()));
             }
             if !calibrating
                 && [settings.time_zero_us, settings.flight_path_m]
@@ -365,13 +363,31 @@ pub fn predict_bins(
     })
 }
 
-fn check_estimator(dataset: &Dataset, settings: &FitSettings) -> Result<(), AnalysisError> {
-    if settings.path == FitPath::Transmission
-        && matches!(dataset.measurement, Measurement::Counts { .. })
+const REGION_COUNTS: &str = "Use the counts fit for paired whole counts. For shared terms, fit the region, then fix its estimates in the counts map at the same reference energy.";
+
+fn check_estimator(
+    dataset: &Dataset,
+    settings: &FitSettings,
+    map: bool,
+) -> Result<(), AnalysisError> {
+    let counts = settings.path == FitPath::Counts;
+    if !counts
+        && dataset.axis.kind == SpectrumValueKind::BinEdges
+        && let Measurement::Counts {
+            sample, open_beam, ..
+        } = &dataset.measurement
+        && nereids_io::reduce::whole_counts(sample)
+        && nereids_io::reduce::whole_counts(open_beam)
     {
-        return Err(AnalysisError::Input(
-            "Use the counts fit for paired sample and open-beam counts. For shared parameters, fit the region first, then fix its estimates in the counts map.".into(),
-        ));
+        return Err(AnalysisError::Input(REGION_COUNTS.into()));
+    }
+    if !map && settings.region_nuisance.is_some() {
+        let message = if counts {
+            REGION_COUNTS
+        } else {
+            "Run a transmission map to hold regional nuisance estimates."
+        };
+        return Err(AnalysisError::Input(message.into()));
     }
     Ok(())
 }
@@ -384,12 +400,7 @@ pub fn fit(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
-    check_estimator(dataset, settings)?;
-    if settings.region_nuisance.is_some() {
-        return Err(AnalysisError::Input(
-            "Run a transmission map to hold regional nuisance estimates.".into(),
-        ));
-    }
+    check_estimator(dataset, settings, false)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = settings.control(&notify);
@@ -432,12 +443,7 @@ pub fn calibrate(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
-    check_estimator(dataset, settings)?;
-    if settings.region_nuisance.is_some() {
-        return Err(AnalysisError::Input(
-            "Run a transmission map to hold regional nuisance estimates.".into(),
-        ));
-    }
+    check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
     if calibration.is_some() {
         settings.instrument = None;
@@ -546,8 +552,6 @@ pub fn map_with_region(
     progress: &Progress<'_>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
-    check_estimator(dataset, settings)?;
-    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
     {
@@ -555,6 +559,10 @@ pub fn map_with_region(
             "Match the exclusion mask to the transmission cube.".into(),
         ));
     }
+    if !excluded.is_some_and(|mask| mask.iter().any(|&v| v)) {
+        check_estimator(dataset, settings, true)?;
+    }
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
     let mut out = crate::report::empty_map(&inputs, &coords);
     let mut region = RegionalFit::default();

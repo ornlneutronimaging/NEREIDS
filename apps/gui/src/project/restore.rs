@@ -177,7 +177,16 @@ pub(super) fn state_from_snapshot(
         "normalized_transmission" => FitInput::NormalizedTransmission,
         _ => FitInput::RawCounts,
     };
-    state.fit_input = state.input_mode.fit_input();
+    state.axis.kind = match snap.spectrum_kind.as_str() {
+        "bin_centers" => SpectrumValueKind::BinCenters,
+        _ => SpectrumValueKind::BinEdges,
+    };
+
+    if snap.data_mode == "embedded" {
+        state.sample_data = snap.sample_data.map(Arc::new);
+        state.open_beam_data = snap.open_beam_data.map(Arc::new);
+    }
+    state.fit_input = state.estimator();
     state.counts_max_iterations = snap.max_iter as usize;
     state.temperature_k = snap.temperature_k;
     state.fit_temperature = snap.fit_temperature;
@@ -207,7 +216,7 @@ pub(super) fn state_from_snapshot(
     );
     let mut geometry_notices = Vec::new();
     if saved_input != state.fit_input {
-        geometry_notices.push(state.input_mode.fit_label().into());
+        geometry_notices.push(state.panel_notice());
     }
     if missing_reference {
         geometry_notices.push(AppState::REFERENCE_REQUIRED.into());
@@ -309,11 +318,6 @@ pub(super) fn state_from_snapshot(
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
     };
-    state.axis.kind = match snap.spectrum_kind.as_str() {
-        "bin_centers" => SpectrumValueKind::BinCenters,
-        _ => SpectrumValueKind::BinEdges,
-    };
-
     if let Some(edges) = snap.measured_edges_us {
         state.axis.values = edges;
     }
@@ -336,8 +340,6 @@ pub(super) fn state_from_snapshot(
     state.hdf5_ob_path = snap.hdf5_ob_path.map(&mut linked);
 
     if snap.data_mode == "embedded" {
-        state.sample_data = snap.sample_data.map(Arc::new);
-        state.open_beam_data = snap.open_beam_data.map(Arc::new);
         if let Some(data) = snap.spectrum_values {
             state.axis.values = data;
             if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {

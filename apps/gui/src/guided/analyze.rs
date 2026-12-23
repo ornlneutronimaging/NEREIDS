@@ -155,7 +155,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         fit_controls(ui, state);
-        ui.label(state.input_mode.fit_label());
+        ui.label(state.fit_label());
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
         }
@@ -184,7 +184,7 @@ fn target_name(target: Selection) -> &'static str {
 }
 
 fn fit_blocked(state: &AppState) -> Option<&'static str> {
-    if state.fit_input == FitInput::RawCounts && !display_as_counts(state) {
+    if missing_pair(state) {
         return Some(q::RELOAD_COUNTS);
     }
     super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
@@ -410,7 +410,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         });
     }
     crate::panel_settings::initialize(state);
-    ui.label(state.input_mode.fit_label());
+    ui.label(state.fit_label());
     let panel = if state.fit_input == FitInput::RawCounts {
         &state.counts_settings
     } else {
@@ -464,12 +464,12 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
+    if missing_pair(state) {
+        ui.label(q::RELOAD_COUNTS);
+    }
     if crate::theme::control(
         ui,
-        state.job.is_none()
-            && !state.response_missing()
-            && complete
-            && (state.fit_input != FitInput::RawCounts || display_as_counts(state)),
+        state.job.is_none() && !state.response_missing() && complete && !missing_pair(state),
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()
@@ -551,8 +551,14 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
+fn missing_pair(state: &AppState) -> bool {
+    state.input_mode != InputMode::TransmissionTiff
+        && (state.sample_data.is_none() || state.open_beam_data.is_none())
+}
+
 fn display_as_counts(state: &AppState) -> bool {
-    state.sample_data.is_some()
+    state.fit_input == FitInput::RawCounts
+        && state.sample_data.is_some()
         && state.open_beam_data.is_some()
         && !matches!(state.input_mode, InputMode::TransmissionTiff)
 }

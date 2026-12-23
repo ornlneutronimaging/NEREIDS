@@ -70,7 +70,7 @@ pub(crate) const SUMMED: &str = "Preview (summed counts)";
 pub(crate) const FIT_DIRECT: &str =
     "Transmission fit. The counts fit needs sample and open-beam counts.";
 pub(crate) const FIT_PAIRED: &str =
-    "Counts fit. Transmission is only available for pre-normalized data.";
+    "Counts fit. Paired whole counts with bin edges use the counts likelihood.";
 pub(crate) const CHI_SQUARE: &str = "chi-square";
 pub(crate) const DEVIANCE: &str = "deviance";
 pub(crate) const INCIDENT: &str = "Incident counts";

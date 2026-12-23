@@ -4,6 +4,7 @@ use super::*;
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
+    estimator_for_pair(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
@@ -204,4 +205,38 @@ fn reference_measurement(dir: &std::path::Path) {
     load_hdf5_histogram(&mut resumed);
     assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
     assert_eq!(resumed.reference, Default::default());
+}
+
+fn estimator_for_pair(dir: &std::path::Path) {
+    use crate::state::FitInput::*;
+    let axis = dir.join("times.txt");
+    let stack = |name: &str, value: f32| {
+        let file = dir.join(name);
+        let mut out =
+            ::tiff::encoder::TiffEncoder::new(std::fs::File::create(&file).unwrap()).unwrap();
+        for _ in 0..2 {
+            out.write_image::<::tiff::encoder::colortype::Gray32Float>(1, 1, &[value])
+                .unwrap();
+        }
+        file
+    };
+    let sample = stack("sample.tif", 80.);
+    let mut state = AppState::default();
+    recognize(&mut state, sample);
+    for (value, times, path) in [
+        (100.5, "1\n2\n3", NormalizedTransmission),
+        (100., "1\n2\n3", RawCounts),
+        (100., "1\n2", NormalizedTransmission),
+    ] {
+        std::fs::write(&axis, times).unwrap();
+        on_tiff_open_beam_picked(&mut state, stack("beam.tif", value));
+        on_spectrum_picked(&mut state, axis.clone());
+        crate::jobs::start(&mut state, crate::notice::Operation::Tiff, load_all_data);
+        crate::jobs::wait(&mut state);
+        assert_eq!(state.fit_input, path);
+        let settings = crate::state::SessionCache::from_state(&state).unwrap();
+        let restored = crate::state::resume_session(&settings);
+        assert_eq!(restored.fit_input, path);
+        assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+    }
 }

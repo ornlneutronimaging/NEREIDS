@@ -300,6 +300,13 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     np.testing.assert_equal(observed.predicted, replay.predicted)
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
     assert cases.estimate(result.pixel(0, 0), "normalization coefficient 1").value == pytest.approx(0.4)
+    region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), [], settings)
+    shared = cases.estimate(region, "normalization coefficient 1").value
+    settings.spectrum.reference_ev = region.reference_energy_ev
+    settings.spectrum.normalization[0] = a.Param.fixed(shared)
+    held = a.map(data, [[True, True]], [], settings).pixel(0, 0, data)
+    assert held.reference_energy_ev == region.reference_energy_ev
+    assert cases.estimate(held, "normalization coefficient 1").value == shared
 
     with pytest.raises(a.AnalysisError, match="proton charges.*exposure ratio"):
         a.Dataset.counts([1], [2], edges)

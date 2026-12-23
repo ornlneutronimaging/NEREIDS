@@ -307,6 +307,14 @@ fn commit(
         Fetch => true,
         _ => false,
     };
+    if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
+        let path = w.estimator();
+        if w.panels_initialized {
+            w.set_fit_input(path);
+        } else {
+            w.fit_input = path;
+        }
+    }
     let notices = w.notices;
     let publish = !failed || partial;
     let update: Apply = if !publish {

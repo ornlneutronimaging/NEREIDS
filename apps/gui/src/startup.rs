@@ -322,7 +322,13 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     let mut old = nereids_analysis::load_project(fixture).unwrap();
     old.exposure_entered = Some(true);
     old.counts_charge_ratio_override = Some(1.);
-    let expected = state.pixel_fit_result.as_ref().unwrap().densities.clone();
+    let expected = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .clone()
+        .unwrap();
     run(state, Selection::Map);
     crate::jobs::wait(state);
     let mut snapshot = crate::project::snapshot_from_state(state);
@@ -354,7 +360,8 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
         pixel.provenance.settings.path,
         nereids_analysis::FitPath::Transmission
     );
-    assert_eq!(pixel.estimates[0].value, expected[0]);
+    assert_eq!(pixel.estimates[0].value, expected.estimates[0].value);
+    assert_eq!(pixel.predicted, expected.predicted);
     let dir = tempfile::tempdir().unwrap();
     reopened.export_directory = Some(dir.path().to_owned());
     crate::jobs::start(
@@ -363,9 +370,26 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
         crate::guided::result_widgets::run_export,
     );
     crate::jobs::wait(&mut reopened);
+    for (name, value) in [
+        ("Fe-56_density", pixel.estimates[0].value),
+        ("temperature", pixel.estimates[1].value),
+    ] {
+        let file = dir.path().join(format!("{name}.tiff"));
+        let (image, _) = nereids_io::tiff::load(&file, None, &Default::default()).unwrap();
+        assert_eq!(image[[0, 0, 0]] as f32, value as f32);
+    }
+    old.sample_data.as_mut().unwrap()[[0, 0, 0]] += 0.5;
+    old.transmission.spectrum.energy_range_ev = Some((1., 100.));
+    nereids_io::project::save_project(&path, &old).unwrap();
+    crate::project::load_project_from_path(&mut reopened, &path);
+    crate::jobs::wait(&mut reopened);
+    assert_eq!(reopened.fit_input, FitInput::NormalizedTransmission);
+    assert_eq!(reopened.fit_energy_range, Some((1., 100.)));
     assert!(
-        dir.path().read_dir().unwrap().next().is_some(),
-        "{}",
-        reopened.notices.latest.detail
+        !reopened
+            .notices
+            .latest
+            .detail
+            .contains(crate::quantity::FIT_PAIRED)
     );
 }
