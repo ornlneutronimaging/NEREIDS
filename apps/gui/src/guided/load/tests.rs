@@ -291,7 +291,38 @@ fn estimator_for_pair(dir: &std::path::Path) {
                 assert_eq!(restored.temperature_k, temperature);
                 assert_eq!(restored.fit_input, RawCounts);
             }
-            for (v, expected, reference) in [
+            let reference = |s: &mut AppState| {
+                let mut card = egui_kittest::Harness::builder().build_ui(|ui| {
+                    crate::guided::analyze::reference(ui, s);
+                });
+                card.run_steps(2);
+            };
+            let set = |s: &mut AppState, symbol: &str, z, a, density| {
+                s.isotope_entries.push(crate::state::IsotopeEntry {
+                    z,
+                    a,
+                    symbol: symbol.into(),
+                    initial_density: 0.1,
+                    resonance_data: None,
+                    enabled: true,
+                    endf_status: crate::state::EndfStatus::Pending,
+                });
+                reference(s);
+                s.reference.densities[0] = Some(density);
+            };
+            let check = |state: &AppState, expected| {
+                let (panel, name, density) = match expected {
+                    RawCounts => (crate::panel_settings::counts(state), "Ta-181", 0.7),
+                    NormalizedTransmission => {
+                        (crate::panel_settings::transmission(state), "Fe-56", 0.4)
+                    }
+                };
+                assert_eq!(panel.spectrum.groups.len(), 1);
+                assert_eq!(panel.spectrum.groups[0].name, name);
+                assert_eq!(state.reference_for(&panel).densities, [Some(density)]);
+            };
+            set(&mut state, "Fe-56", 26, 56, 0.4);
+            for (v, expected, temperature) in [
                 (100., RawCounts, None),
                 (100.5, NormalizedTransmission, Some(333.)),
                 (100., RawCounts, Some(290.)),
@@ -299,15 +330,26 @@ fn estimator_for_pair(dir: &std::path::Path) {
             ] {
                 if expected == NormalizedTransmission && state.reference.temperature_k.is_none() {
                     state.reference.temperature_k = Some(290.);
+                    set(&mut state, "Ta-181", 73, 181, 0.7);
                     clear_beam(&mut state);
                     assert_eq!(state.reference.temperature_k, Some(290.));
                     assert_eq!(state.fit_input, RawCounts);
+                    recognize(&mut state, dir.join("sample.tif"));
+                    on_spectrum_picked(&mut state, axis.clone());
+                    on_tiff_open_beam_picked(&mut state, stack("whole.tif", 100.));
+                    crate::jobs::start(&mut state, Operation::Tiff, load_all_data);
+                    crate::jobs::wait(&mut state);
+                    reference(&mut state);
+                    check(&state, RawCounts);
                 }
                 on_tiff_open_beam_picked(&mut state, stack("other.tif", v));
                 crate::jobs::start(&mut state, Operation::Beam, load_all_data);
                 crate::jobs::wait(&mut state);
                 assert_eq!(state.fit_input, expected);
-                assert_eq!(state.reference.temperature_k, reference);
+                assert_eq!(state.reference.temperature_k, temperature);
+                if temperature.is_some() {
+                    check(&state, expected);
+                }
                 assert!(
                     state.notices.latest.detail.contains(state.fit_label()),
                     "{}",
