@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Excluded bins now appear as gaps in fitted spectra. Predicted counts use
+  NaN in arrays and null in JSON. Repeat the fit to replace zeros stored by
+  earlier development builds.
+
 - Removed support for opening project files with schema 1.0 or 2.0. The project reader and writer use schema 2.1.
 
 - Removed the keyword Python fitting, mapping, calibration and binned prediction API, including `fit_transmission` and `fit_counts`. Use `nereids.analysis` with a dataset, selection and settings. Read fitted parameters from `report.estimates`.
