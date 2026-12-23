@@ -650,13 +650,22 @@ pub(crate) fn acquisition_changes(
     let cache = crate::state::SessionCache::from_state(&transfer).unwrap();
     let mut resumed = crate::state::resume_session(&cache);
     assert!(resumed.calibration.is_none());
+    let reminder = "The reference calibration is not kept. Calibrate again.";
+    assert_eq!(resumed.notices.latest.summary, reminder);
     assert!(
         resumed
             .notices
-            .latest
-            .detail
-            .contains("reference calibration, repeat it")
+            .active
+            .iter()
+            .any(|n| n.step == GuidedStep::Load && n.summary == reminder)
     );
+    let mut old = serde_json::to_value(&cache).unwrap();
+    assert_eq!(
+        old.as_object_mut().unwrap().remove("calibrated"),
+        Some(true.into())
+    );
+    let older = crate::state::resume_session(&serde_json::from_value(old).unwrap());
+    assert!(!older.notices.latest.detail.contains(reminder));
     assert_eq!(resumed.geometry, typed);
     pick(&mut resumed, DialogIntent::OpenData, &histogram);
     assert_eq!(resumed.geometry, typed);
@@ -668,6 +677,14 @@ pub(crate) fn acquisition_changes(
     assert_eq!(transfer.geometry, calibrated.geometry);
     transfer.clear_calibration();
     assert_eq!(transfer.geometry, typed);
+    let cache = crate::state::SessionCache::from_state(&transfer).unwrap();
+    assert!(
+        !crate::state::resume_session(&cache)
+            .notices
+            .latest
+            .detail
+            .contains(reminder)
+    );
 
     let mut fresh = AppState::default();
     fresh.isotope_entries = replaced.isotope_entries.clone();

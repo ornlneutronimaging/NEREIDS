@@ -25,6 +25,8 @@ pub(crate) struct SessionCache {
     pub(crate) input_mode: InputMode,
     #[serde(default, alias = "solver_method")]
     pub(crate) fit_input: FitInput,
+    #[serde(default)]
+    calibrated: bool,
     /// Beamline flight path (m).
     pub(crate) flight_path_m: f64,
     /// Beamline delay (μs).
@@ -221,6 +223,7 @@ impl SessionCache {
             data_type: state.data_type,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
+            calibrated: state.calibration.is_some(),
             flight_path_m: geometry.flight_path_m.unwrap_or_default(),
             delay_us: geometry.time_zero_us,
             temperature_k: state.temperature_k,
@@ -422,17 +425,16 @@ impl SessionCache {
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
-        let notices = [response, exposure, temperature, reference, change];
-        let repeat = "If you used a reference calibration, repeat it.";
+        let repeat = self
+            .calibrated
+            .then_some("The reference calibration is not kept. Calibrate again.");
+        let notices = [repeat, response, exposure, temperature, reference, change];
         if let Some(summary) = notices.into_iter().flatten().next() {
             let detail = notices.into_iter().flatten().collect::<Vec<_>>().join("\n");
-            state.notices.warn(
-                summary,
-                format!("{detail}\n{repeat}"),
-                crate::notice::Action::Review,
-            );
-        } else {
-            state.notices.info(repeat.into());
+            state.notices.source = GuidedStep::Load;
+            state
+                .notices
+                .warn(summary, detail, crate::notice::Action::Review);
         }
         state.fit_energy_scale = self.fit_energy_scale;
         state.fit_energy_range = self.fit_energy_range;
