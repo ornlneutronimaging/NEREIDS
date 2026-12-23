@@ -46,10 +46,12 @@ pub(crate) fn summary_card(
                 }
             }
 
-            if let Some(mean_t) = result
-                .temperature_plane()
-                .and_then(|m| nereids_analysis::map_mean(m, &result.converged_map))
-            {
+            for note in result.limit_notes() {
+                ui.label(note);
+            }
+            if let Some(mean_t) = result.mean_temperature.or_else(|| {
+                nereids_analysis::map_mean(result.temperature_map.as_ref()?, &result.converged_map)
+            }) {
                 ui.label(format!(
                     "Mean {} {}",
                     q::TEMPERATURE.name,
@@ -405,7 +407,13 @@ fn export_fit(
     progress: &crate::jobs::Progress,
 ) -> std::io::Result<String> {
     let file = stage.join(name);
-    let data = serde_json::to_vec_pretty(report)?;
+    let data = if report.provenance.calibration.is_some() {
+        let mut fields = serde_json::to_value(report)?;
+        fields["calibration_note"] = nereids_analysis::CALIBRATION_NOTE.into();
+        serde_json::to_vec_pretty(&fields)?
+    } else {
+        serde_json::to_vec_pretty(report)?
+    };
     std::fs::write(&file, data)?;
     progress.publish().map_err(std::io::Error::other)?;
     publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
@@ -470,15 +478,27 @@ fn write_export(
                 maps.n_converged,
                 maps.n_total,
                 &state.provenance_log,
-            )?
+            )?;
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(stage.join("nereids_report.md"))
+                .map_err(FileError::Destination)?;
+            for note in maps.limit_notes() {
+                writeln!(file, "\n{note}").map_err(FileError::Destination)?;
+            }
         }
     }
     if let Some(report) = &maps.report {
-        let mut settings = serde_json::to_value(&report.provenance)
+        let mut fields = serde_json::to_value(&report.provenance)
             .map_err(|e| IoError::WriteError(e.to_string()))?;
-        settings["unweighted"] = report.unweighted.into();
+        fields["unweighted"] = report.unweighted.into();
+        fields["limit_counts"] = serde_json::json!(maps.limit_counts);
+        if report.provenance.calibration.is_some() {
+            fields["calibration_note"] = nereids_analysis::CALIBRATION_NOTE.into();
+        }
         let data =
-            serde_json::to_vec_pretty(&settings).map_err(|e| IoError::WriteError(e.to_string()))?;
+            serde_json::to_vec_pretty(&fields).map_err(|e| IoError::WriteError(e.to_string()))?;
         std::fs::write(stage.join("fit-settings.json"), data).map_err(FileError::Destination)?;
     }
     let entries = std::fs::read_dir(stage)
@@ -623,6 +643,17 @@ fn export_hdf5(
         vec![(name, &maps.chi_squared_map)]
     };
     stats.push(("degrees_of_freedom", &dof));
+    let mut flags = Vec::new();
+    if let Some(report) = &maps.report {
+        for (name, count) in &maps.limit_counts {
+            if *count > 0 {
+                let plane = report.at_limit(&report.estimates[name]);
+                let key = name.replace('%', "%25").replace('/', "%2F");
+                flags.push((format!("at_limit_{key}"), plane.mapv(f64::from)));
+            }
+        }
+    }
+    stats.extend(flags.iter().map(|(key, plane)| (key.as_str(), plane)));
     if model == nereids_analysis::TEMPERATURE_MODEL {
         return nereids_io::export::export_fit_maps_hdf5(
             &path,

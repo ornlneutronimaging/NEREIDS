@@ -253,6 +253,7 @@ fn fits_embedded_project_in_both_panels() {
     assert_eq!(map.rois, [region]);
     let report = map.report.as_ref().unwrap();
     check_statistics(report);
+    check_limits(report);
     assert_eq!(report.threads_used, Some(1));
     assert_eq!(report.provenance.settings.threads, None);
     assert_eq!(crate::edits::stale(state), Some("Nuclear data library"));
@@ -635,4 +636,33 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
             .detail
             .contains(crate::quantity::FIT_PAIRED)
     );
+}
+
+fn check_limits(report: &nereids_analysis::MapReport) {
+    let mut map = report.clone();
+    map.estimates.get_mut("temperature").unwrap().bound[[0, 0]] = 2;
+    let (view, counts) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
+    assert_eq!(view.limit_counts["temperature"], 1);
+    assert!(view.mean_temperature.is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = crate::state::AppState {
+        spatial_result: Some(std::sync::Arc::new(view)),
+        counts_spatial: counts,
+        export_directory: Some(dir.path().to_owned()),
+        export_format: crate::state::ExportFormat::Hdf5,
+        ..Default::default()
+    };
+    crate::guided::result_widgets::run_export(&mut state);
+    let file = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
+    assert_eq!(
+        file.dataset("at_limit_temperature")
+            .unwrap()
+            .read_raw::<f64>()
+            .unwrap(),
+        [1.]
+    );
+    let settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("fit-settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["limit_counts"]["temperature"], 1);
 }

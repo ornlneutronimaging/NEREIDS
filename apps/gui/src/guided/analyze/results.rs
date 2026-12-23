@@ -363,6 +363,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                 }
             }
         });
+    if report.is_some_and(|r| r.provenance.calibration.is_some()) {
+        ui.label(nereids_analysis::CALIBRATION_NOTE);
+    }
     if let Some(r) = report
         && r.errors_conditional()
     {

@@ -196,29 +196,15 @@ fn dispatch_resolution_file_bad_file_sets_error() {
 fn spatial_result_with(labels: &[&str], with_temperature: bool) -> crate::fit_display::MapDisplay {
     let map = || ndarray::Array2::from_shape_fn((2, 2), |(y, x)| (y * 2 + x) as f64);
     crate::fit_display::MapDisplay {
-        rois: Vec::new(),
-        report: None,
         density_maps: labels.iter().map(|_| map()).collect(),
         uncertainty_maps: labels.iter().map(|_| map()).collect(),
         chi_squared_map: map(),
-
         converged_map: ndarray::Array2::from_elem((2, 2), true),
-        grid: Default::default(),
-        termination_map: Default::default(),
         temperature_map: with_temperature.then(map),
-        temperature_uncertainty_map: None,
         isotope_labels: labels.iter().map(|s| s.to_string()).collect(),
-        anorm_map: None,
-        background_maps: None,
-
-        energy_scale_flight_path_m: None,
-        baseline_global: None,
-        baseline_e_ref_ev: None,
-        baseline_maps: None,
-        warnings: Vec::new(),
         n_converged: 4,
         n_total: 4,
-        n_failed: 0,
+        ..Default::default()
     }
 }
 

@@ -92,6 +92,10 @@ def _check_calibrated_export(root):
         assert run["success"], run
         saved = json.loads(Path(run["summary_json"]).read_text())["results"]
         assert "1 detector bin" in saved["provenance"]["light_time_note"]
+        assert "uncertainty in the reference calibration" in saved["calibration_note"]
+        if mode == "single_spectrum":
+            assert saved["standard_errors"]["normalization coefficient 1"] > 0
+            assert saved["missing_error_reasons"]["temperature"] == "held"
         np.testing.assert_allclose(saved["energy_range_ev"], [expected[-1], expected[0]])
         with np.load(run["results"]["output_npz"]) as archive:
             np.testing.assert_allclose(archive["energies_ev"], np.r_[np.nan, expected])
@@ -103,6 +107,16 @@ def _check_calibrated_export(root):
                 assert saved["n_converged"] == 1
                 for key in ("expected_open", "expected_sample"):
                     assert np.isnan(archive[key][0]).all() and np.isfinite(archive[key][1:]).all()
+    config["fit"]["normalization"][0] = [1., .9, 2.]
+    manifest.write_text(json.dumps(dict(config, mode="density_map")))
+    limited = server.process_resonance_dataset(str(manifest))["results"]
+    name = "normalization coefficient 1"
+    assert limited["limit_counts"][name] == 1 and limited["limit_counts"]["temperature"] == 0
+    with np.load(limited["output_npz"]) as archive:
+        i = archive["parameter_names"].tolist().index(name)
+        assert archive["at_limit"][i, 0, 0] and np.isnan(archive["standard_errors"][i, 0, 0])
+        assert archive["error_status_labels"][archive["error_status"][i, 0, 0]] == "lower limit"
+    config["fit"]["normalization"][0] = [1., .1, 2.]
     del config["fit"]["keep_map_spectra"]
     del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
@@ -582,6 +596,7 @@ def _check_reference_density():
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
         expected = tool(*args, reference, config)
+        assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
         options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)
         assert tool(*args, reference, options) == expected
         if tool is server.calibrate_counts:

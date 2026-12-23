@@ -31,6 +31,8 @@ pub(crate) struct SpectrumDisplay {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
+    pub(crate) limit_counts: std::collections::BTreeMap<String, usize>,
+    pub(crate) mean_temperature: Option<f64>,
     pub(crate) rois: Vec<crate::state::RoiSelection>,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
@@ -161,6 +163,27 @@ impl MapDisplay {
         .get(index)
     }
 
+    pub(crate) fn limit_notes(&self) -> impl Iterator<Item = String> + '_ {
+        self.limit_counts
+            .iter()
+            .filter(|(_, n)| **n != 0)
+            .map(|(name, n)| {
+                let note = if name == &E::Temperature.name() {
+                    " (excluded from mean temperature)"
+                } else {
+                    ""
+                };
+                let unit = if *n == 1 { "pixel" } else { "pixels" };
+                format!("{name} at a limit in {n} {unit}{note}")
+            })
+            .chain(
+                self.report
+                    .iter()
+                    .filter(|r| r.provenance.calibration.is_some())
+                    .map(|_| nereids_analysis::CALIBRATION_NOTE.to_owned()),
+            )
+    }
+
     pub(crate) fn temperature_plane(&self) -> Option<&Array2<f64>> {
         match &self.report {
             Some(map) => map.estimate(E::Temperature).map(|e| &e.value),
@@ -194,7 +217,22 @@ impl MapDisplay {
         let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
+        let mut mean_temperature = None;
+        let limit_counts = map
+            .estimates
+            .iter()
+            .map(|(name, estimate)| {
+                let limited = map.at_limit(estimate);
+                if name == &E::Temperature.name() {
+                    mean_temperature =
+                        nereids_analysis::map_mean(&estimate.value, &(&converged_map & !&limited));
+                }
+                (name.clone(), limited.iter().filter(|&&b| b).count())
+            })
+            .collect();
         let view = Self {
+            limit_counts,
+            mean_temperature,
             chi_squared_map: map.reduced_statistics(),
             converged_map,
             warnings: (roundoff > 0)

@@ -107,6 +107,13 @@ pub mod pixel_status {
 }
 
 impl MapReport {
+    /// Mark pixels where a fitted parameter reached its lower or upper limit.
+    pub fn at_limit(&self, plane: &EstimateMap) -> Array2<bool> {
+        ndarray::Zip::from(&self.status)
+            .and(&plane.bound)
+            .map_collect(|&s, &b| s == pixel_status::FITTED && matches!(b, 1 | 2))
+    }
+
     pub fn pixel(&self, row: usize, column: usize) -> Option<Result<Vec<Estimate>, PixelFailure>> {
         let p = (row, column);
         let status = *self.status.get(p)?;

@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 import nereids
-from nereids.analysis import SpectrumData, _json, defaults, fit, map as fit_map
+from nereids.analysis import SpectrumData, _json, _policy, defaults, fit, map as fit_map
 from .._adapters import _role
 from .settings import detector_selection, inputs
 
@@ -161,6 +161,21 @@ def _safe_npz_key(name: str) -> str:
     return key or "isotope"
 
 
+def _errors(rows):
+    errors, reasons = {}, {}
+    for name, value, state in rows:
+        errors[name] = None if value is None else _finite_float_or_none(value)
+        if errors[name] is None:
+            reasons[name] = {"Lower": "lower limit", "Upper": "upper limit", "Fixed": "held",
+                             "Undetermined": "not determined"}.get(state, "unavailable")
+    return dict(standard_errors=errors, missing_error_reasons=reasons)
+
+
+def _fit_errors(result):
+    return _errors((e.name, e.standard_error, "Undetermined" if e.name in result.undetermined else e.bound)
+                   for e in result.estimates)
+
+
 def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     groups = result.provenance.settings.spectrum.groups
     estimates = {_role(e.name, groups): e.value for e in result.estimates}
@@ -177,9 +192,11 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     provenance = result.provenance.as_dict()
     summary: dict[str, Any] = {
         "density_fits": entries,
+        **_fit_errors(result),
         "bound_parameters": result.bound_parameters,
         "errors_conditional": result.errors_conditional,
         "provenance": provenance,
+        **({"calibration_note": _policy["calibration_note"]} if result.provenance.calibration is not None else {}),
         "scattering_limit": provenance["scattering_limit"],
         **({"stop_message": result.stop_message} if getattr(result, "stop_message", None) else {}),
         "termination": termination,
@@ -438,12 +455,24 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             roles[p] = [k for k, v in planes.items() if not v.determined[p]]
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
     region = args[1].Region[0]
+    if result.estimates:
+        estimates = list(result.estimates.values())
+        arrays_to_save.update(parameter_names=np.array(list(result.estimates)),
+                              standard_errors=np.stack([e.standard_error for e in estimates]),
+                              at_limit=np.stack([e.at_limit for e in estimates]),
+                              error_status_labels=np.array(["available", "lower limit", "upper limit", "held",
+                                                            "not determined", "unavailable", "not fitted"]),
+                              error_status=np.stack([np.select(
+                                  [~result.fitted, np.isfinite(e.standard_error), e.bound != 0, e.determined == 0],
+                                  [6, 0, e.bound.astype(int), 4], default=5).astype(np.uint8) for e in estimates]))
+
     def crop_plane(plane):
         return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
 
     for key, plane in arrays_to_save.items():
         if isinstance(plane, np.ndarray) and plane.ndim >= 2:
             arrays_to_save[key] = crop_plane(plane)
+    limit_counts = {name: int(crop_plane(e.at_limit).sum()) for name, e in result.estimates.items()}
     density_stats = []
     for name, density_map, uncertainty_map in zip(
         names, stack("Density", len(groups)), stack("Density", len(groups), "standard_error")
@@ -474,6 +503,14 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             array = crop_plane(np.stack(stack(key.title(), size)) if size else estimate(role))
             arrays_to_save[key + "_map"] = array
             fit_param_stats[key] = _array_stats(array)
+    if "Temperature" in planes and ("temperature_map" in arrays_to_save or "temperature_k_map" in arrays_to_save):
+        t = crop_plane(estimate("Temperature"))
+        limited = crop_plane(planes["Temperature"].at_limit)
+        measured = t[np.isfinite(t) & ~limited]
+        stats = fit_param_stats.setdefault("temperature_k", _array_stats(t))
+        stats["excluded_at_limit"] = int(limited.sum())
+        stats["mean"] = float(measured.mean()) if measured.size else None
+        stats["std"] = float(measured.std()) if measured.size else None
     status = arrays_to_save["status"]
     counts = result.status_counts.as_dict()
     counts["masked"] -= result.status.size - status.size
@@ -483,6 +520,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
     summary: dict[str, Any] = {
         "mode": "density_map",
         "provenance": provenance,
+        **({"calibration_note": _policy["calibration_note"]} if result.provenance.calibration is not None else {}),
         "scattering_limit": provenance["scattering_limit"],
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
@@ -500,11 +538,14 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         "n_total": int(result.fitted.sum() + result.failed.sum()),
         "n_failed": int(result.failed.sum()),
         "density_maps": density_stats,
+        "limit_counts": limit_counts,
         "crop": crop,
     }
     if input_kind == "counts":
         summary["provenance"]["flux_weighting"] = result.provenance.flux_weighting
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins))
+    if result.region_fit is not None:
+        summary["region_fit"] = _fit_errors(result.region_fit)
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary
