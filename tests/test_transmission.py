@@ -264,8 +264,9 @@ def test_density_map_and_cancellation():
     excluded[2, 0, :] = True
     mask = np.ones((1, 3), bool)
     edges = np.linspace(97., 108., len(times) + 1)
-    def pair(raw):
-        return a.Dataset.counts(raw, beam, edges, exposure_ratio=2., t0_us=0., flight_path_m=10., detect_pixels=False)
+    def pair(raw, pixel_mask=None):
+        return a.Dataset.counts(raw, beam, edges, exposure_ratio=2., t0_us=0., flight_path_m=10.,
+                                detect_pixels=False, pixel_mask=pixel_mask)
     whole = pair(sample)
     for call, selection in ((a.fit, a.Selection.pixel(0, 0)), (a.fit, a.Selection.region([(0, 1, 0, 2)])),
                             (a.calibrate, a.Selection.pixel(0, 0)), (a.map, mask)):
@@ -274,6 +275,12 @@ def test_density_map_and_cancellation():
         assert error.value.kind == "Input"
     with pytest.raises(a.AnalysisError, match="counts fit"):
         a.map(whole, mask, isotope, settings, excluded=np.zeros_like(excluded))
+    outside = np.zeros_like(excluded)
+    outside[1, 0, 2] = True
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(whole, [[True, True, False]], isotope, settings, excluded=outside)
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(pair(sample, [[False, False, True]]), mask, isotope, settings, excluded=outside)
     assert a.map(whole, mask, isotope, settings, excluded=excluded).region_fit is not None
     assert a.map(pair(sample + .5), mask, isotope, settings).region_fit is not None
     mapped = a.map(counts, mask, isotope, settings, excluded=excluded)

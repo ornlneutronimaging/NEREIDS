@@ -291,11 +291,23 @@ fn estimator_for_pair(dir: &std::path::Path) {
                 assert_eq!(restored.temperature_k, temperature);
                 assert_eq!(restored.fit_input, RawCounts);
             }
-            for (v, expected) in [(100., RawCounts), (100.5, NormalizedTransmission)] {
+            for (v, expected, reference) in [
+                (100., RawCounts, None),
+                (100.5, NormalizedTransmission, Some(333.)),
+                (100., RawCounts, Some(290.)),
+                (100.5, NormalizedTransmission, Some(333.)),
+            ] {
+                if expected == NormalizedTransmission && state.reference.temperature_k.is_none() {
+                    state.reference.temperature_k = Some(290.);
+                    clear_beam(&mut state);
+                    assert_eq!(state.reference.temperature_k, Some(290.));
+                    assert_eq!(state.fit_input, RawCounts);
+                }
                 on_tiff_open_beam_picked(&mut state, stack("other.tif", v));
                 crate::jobs::start(&mut state, Operation::Beam, load_all_data);
                 crate::jobs::wait(&mut state);
                 assert_eq!(state.fit_input, expected);
+                assert_eq!(state.reference.temperature_k, reference);
                 assert!(
                     state.notices.latest.detail.contains(state.fit_label()),
                     "{}",

@@ -41,6 +41,42 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
+    pub(crate) fn reference_for(
+        &self,
+        panel: &nereids_analysis::FitSettings,
+    ) -> nereids_analysis::ReferenceValues {
+        let mut reference = self.reference.clone();
+        if !self.reference_matches(&panel.spectrum.groups) {
+            reference.densities.clear();
+        }
+        reference
+    }
+
+    pub(crate) fn set_fit_input(&mut self, input: FitInput) {
+        if self.fit_input != input {
+            crate::panel_settings::initialize(self);
+            crate::panel_settings::capture(self);
+            let next = match input {
+                FitInput::RawCounts => {
+                    self.transmission_settings.reference =
+                        Some(self.reference_for(&self.transmission_settings));
+                    &mut self.counts_settings
+                }
+                FitInput::NormalizedTransmission => {
+                    self.counts_settings.reference =
+                        Some(self.reference_for(&self.counts_settings));
+                    &mut self.transmission_settings
+                }
+            };
+            self.reference = next.reference.take().unwrap_or_default();
+            self.reference_groups.clone_from(&next.spectrum.groups);
+            self.fit_input = input;
+            crate::panel_settings::apply(self);
+            self.mark_dirty(GuidedStep::Analyze);
+            self.settings_changed();
+        }
+    }
+
     pub(crate) fn select_estimator(&mut self) {
         let path = self.estimator();
         if !self.panels_initialized {
@@ -418,6 +454,8 @@ impl AppState {
         {
             self.reference = Default::default();
             self.reference_groups.clear();
+            self.counts_settings.reference = None;
+            self.transmission_settings.reference = None;
         }
     }
 }

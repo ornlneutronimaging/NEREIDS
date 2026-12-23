@@ -504,11 +504,21 @@ fn independent_panel_settings_and_session_calibration() {
         assert_eq!(current.reference, loaded.reference);
         assert!(current.reference_matches(&loaded.reference_groups));
         current.set_fit_input(FitInput::NormalizedTransmission);
+        assert_eq!(current.reference, Default::default());
+        let snapshot = snapshot_from_state(&current);
+        assert_eq!(snapshot.counts.reference.as_ref(), Some(&loaded.reference));
+        assert_eq!(snapshot.transmission.reference, Some(Default::default()));
+        assert_eq!(
+            current.reference_groups,
+            current.transmission_settings.spectrum.groups
+        );
         assert_eq!(
             current.isotope_groups[0].subset.as_ref(),
             rescaled.subset_info()
         );
         current.set_fit_input(FitInput::RawCounts);
+        assert_eq!(current.reference, loaded.reference);
+        assert_eq!(current.reference_groups, loaded.reference_groups);
         assert_eq!(
             current.isotope_groups[0].subset.as_ref(),
             natural.subset_info()

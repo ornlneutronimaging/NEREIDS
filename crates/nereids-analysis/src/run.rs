@@ -551,11 +551,11 @@ pub fn map_with_region(
             "Match the exclusion mask to the transmission cube.".into(),
         ));
     }
-    if !excluded.is_some_and(|mask| mask.iter().any(|&v| v)) {
+    let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
+    if !excluded.is_some_and(|cube| cube.outer_iter().any(|bin| coords.iter().any(|&p| bin[p]))) {
         check_estimator(dataset, settings, true)?;
     }
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
     let mut out = crate::report::empty_map(&inputs, &coords);
     let mut region = RegionalFit::default();
     if !coords.is_empty() {
