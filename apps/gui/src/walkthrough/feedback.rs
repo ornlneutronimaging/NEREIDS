@@ -543,6 +543,8 @@ fn refused_open(op: Operation, version: &str, retry: &str) {
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
+    let next = dir.path().join("next.h5");
+    std::fs::copy(&path, &next).unwrap();
     hdf5::File::open_rw(&path)
         .unwrap()
         .group("meta")
@@ -566,28 +568,36 @@ fn refused_open(op: Operation, version: &str, retry: &str) {
     assert!(crate::jobs::cancel(s));
     settle(&mut gui);
     let s = &mut gui.state_mut().state;
+    let other = if op == Fetch { Forward } else { Fetch };
+    crate::jobs::start(s, other, |_| {});
+    assert!(crate::jobs::cancel(s));
     crate::project::load_project_from_path(s, &path);
     assert!(crate::jobs::cancel(s));
     settle(&mut gui);
-    assert_eq!(gui.state().state.paused, Some(op));
+    assert!(gui.state().state.paused.contains(&op));
     crate::project::load_project_from_path(&mut gui.state_mut().state, &path);
     settle(&mut gui);
     gui.run_steps(6);
     let s = &gui.state().state;
     assert!(s.notices.latest.summary.starts_with("An older version"));
-    assert_eq!(s.paused, Some(op));
+    assert!(s.paused.contains(&op) && s.paused.contains(&other));
     assert!(s.job.is_none() && s.fm_spectrum.is_none());
     if op == Fetch {
         assert_eq!(s.isotope_entries[0].endf_status, EndfStatus::Pending);
     }
     dispatch(&mut gui, Role::Button, retry);
     let s = &gui.state().state;
-    assert!(s.paused.is_none());
+    assert!(!s.paused.contains(&op) && s.paused.contains(&other));
     if op == Fetch {
         assert_eq!(s.isotope_entries[0].endf_status, EndfStatus::Failed);
     } else {
         assert!(s.fm_spectrum.is_some());
     }
+    crate::project::load_project_from_path(&mut gui.state_mut().state, &next);
+    settle(&mut gui);
+    let s = &gui.state().state;
+    assert_eq!(s.project_file_path.as_ref(), Some(&next));
+    assert!(s.paused.is_empty());
 }
 
 #[test]

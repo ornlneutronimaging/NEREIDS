@@ -54,7 +54,7 @@ pub(super) fn pending(groups: &[IsotopeGroupEntry]) -> bool {
 }
 
 pub(super) fn fetch(state: &mut AppState, target: FetchTarget) {
-    if state.job.is_some() || state.paused == Some(crate::notice::Operation::Fetch) {
+    if state.job.is_some() || state.paused.contains(&crate::notice::Operation::Fetch) {
         return;
     }
     let library = state.endf_library;

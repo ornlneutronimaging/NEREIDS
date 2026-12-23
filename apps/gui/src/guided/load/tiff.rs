@@ -352,15 +352,8 @@ pub(super) fn reload(state: &mut AppState) {
 }
 
 pub(super) fn auto(s: &mut AppState, op: crate::notice::Operation, run: fn(&mut AppState)) {
-    if s.job.is_none() && s.paused != Some(op) && s.confirm.is_none() {
+    if s.job.is_none() && !s.paused.contains(&op) && s.confirm.is_none() {
         crate::jobs::start(s, op, run);
-    }
-}
-
-pub(super) fn load_status_ui(ui: &mut egui::Ui, state: &mut AppState) {
-    if (state.load_error || state.paused.is_some()) && ui.button("Retry").clicked() {
-        state.load_error = false;
-        state.paused = None;
     }
 }
 

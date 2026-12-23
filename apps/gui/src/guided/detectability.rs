@@ -333,7 +333,7 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .iter()
             .any(|t| t.endf_status == EndfStatus::Failed);
     if has_failed && !state.is_fetching_detect_endf && ui.button("Retry failed").clicked() {
-        state.paused = None;
+        state.paused.remove(&crate::notice::Operation::Fetch);
         for e in &mut state.detect_matrix_entries {
             if e.endf_status == EndfStatus::Failed {
                 e.endf_status = EndfStatus::Pending;

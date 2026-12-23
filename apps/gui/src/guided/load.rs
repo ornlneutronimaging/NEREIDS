@@ -138,6 +138,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
 pub(crate) use tiff::uncertainties;
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
+    use crate::notice::Operation::{Nexus, Tiff};
     super::continue_to(ui, state, GuidedStep::Configure);
     design::card_with_header(ui, "Data files", None, |ui| {
         let mut kind = state.input_mode;
@@ -157,6 +158,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             crate::edits::replace(state, format!("switch to {name}"), move |state| {
                 state.kind_override = Some(kind);
                 select_kind(state, kind);
+                state.paused.clear();
                 state.history = Default::default();
                 state.unsaved = false;
             });
@@ -237,7 +239,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                     || kind == InputMode::TiffPair && state.open_beam_data.is_none())
                 && !state.load_error
             {
-                auto(state, crate::notice::Operation::Tiff, load_all_data);
+                tiff::auto(state, Tiff, load_all_data);
             }
             if kind == InputMode::TransmissionTiff {
                 ui.horizontal(|ui| {
@@ -293,14 +295,18 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                 && state.sample_data.is_none()
                 && !state.load_error
             {
-                auto(state, crate::notice::Operation::Nexus, load_hdf5_histogram);
+                tiff::auto(state, Nexus, load_hdf5_histogram);
             }
 
             if state.expert {
                 show_hdf5_tree(ui, state);
             }
         }
-        load_status_ui(ui, state);
+        let op = if tiff { Tiff } else { Nexus };
+        if (state.load_error || state.paused.contains(&op)) && ui.button("Retry").clicked() {
+            state.load_error = false;
+            state.paused.remove(&op);
+        }
         show_loaded_info(ui, state);
     });
     let kind = state.input_mode;
@@ -559,8 +565,6 @@ fn show_hdf5_tree(ui: &mut egui::Ui, state: &AppState) {
                 });
         });
 }
-
-use tiff::{auto, load_status_ui};
 
 /// Load histogram data from HDF5 file.
 pub(crate) fn load_hdf5_histogram(state: &mut AppState) {

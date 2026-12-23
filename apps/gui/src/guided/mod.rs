@@ -349,10 +349,10 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
             } else {
                 crate::notice::present(ui, state);
             }
-            if state.paused == Some(crate::notice::Operation::Fetch)
+            if state.paused.contains(&crate::notice::Operation::Fetch)
                 && ui.button("Retry nuclear data").clicked()
             {
-                state.paused = None;
+                state.paused.remove(&crate::notice::Operation::Fetch);
             }
             if state.job.is_some() {
                 crate::theme::disable(ui);

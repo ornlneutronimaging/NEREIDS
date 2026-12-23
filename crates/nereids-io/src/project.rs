@@ -552,24 +552,17 @@ pub fn read_project(
 
     let mut snap = read_meta(&file)?;
     if snap.schema_version != PROJECT_SCHEMA_VERSION {
-        fn version(s: &str) -> Option<(u32, u32)> {
-            let (major, minor) = s.split_once('.')?;
-            if !major
-                .bytes()
-                .chain(minor.bytes())
-                .all(|b| b.is_ascii_digit())
-            {
-                return None;
-            }
-            Some((major.parse().ok()?, minor.parse().ok()?))
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let version = snap.schema_version;
+        if !version
+            .split_once('.')
+            .is_some_and(|(a, b)| digits(a) && digits(b))
+        {
+            return Err(hdf5_err("invalid project version", &version));
         }
-        let current = version(PROJECT_SCHEMA_VERSION).unwrap();
-        let found = version(&snap.schema_version)
-            .filter(|v| *v != current)
-            .ok_or_else(|| hdf5_err("invalid project version", &snap.schema_version))?;
         return Err(IoError::ProjectVersion {
-            version: snap.schema_version,
-            older: found < current,
+            older: matches!(version.as_str(), "1.0" | "2.0"),
+            version,
         });
     }
     read_config(&file, &mut snap)?;

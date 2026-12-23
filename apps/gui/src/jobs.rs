@@ -452,6 +452,7 @@ fn commit(
                 _ => {}
             }
             if matches!(op, Tiff | Nexus | Events | Beam | Axis | Open) {
+                s.paused.clear();
                 s.history = Default::default();
                 s.cached_session = None;
                 s.unsaved = op != Open;
@@ -543,9 +544,7 @@ pub(crate) fn start(
             || (v.operation != Some(op)
                 && !(v.operation.is_none() && v.action == Some(crate::notice::Action::Repeat)))
     });
-    if s.paused == Some(op) {
-        s.paused = None;
-    }
+    s.paused.remove(&op);
     s.is_fitting = matches!(op, Map | Pixel | Region);
     s.is_saving = op == Save;
     s.is_fetching_endf = op == Fetch && source == GuidedStep::Configure;
@@ -605,9 +604,7 @@ pub(crate) fn start(
 
 fn interrupted(s: &mut AppState, pause: Option<Operation>) {
     s.close_after_save = false;
-    if pause != Some(Open) {
-        s.paused = pause;
-    }
+    s.paused.extend(pause);
 }
 
 fn reset(s: &mut AppState) {
