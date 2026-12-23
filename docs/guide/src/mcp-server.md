@@ -167,6 +167,7 @@ Counts fits report `flux_weighting`, `uniform_fallback_bins` and a nullable `max
 `undetermined` parameter roles and `dropped_infinite_sigma`. Map archives store per-pixel diagnostics
 under the corresponding `_map` names and encode each list in `undetermined_map` as JSON.
 With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.
+Both arrays use NaN for excluded bins, leaving gaps in the predicted spectra.
 
 Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
 `fit`, with one background count per measured bin per pixel. Summing a region multiplies each template by the number of live pixels in that region. Set `open_beam_background_scale`

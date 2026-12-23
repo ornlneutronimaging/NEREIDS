@@ -158,7 +158,7 @@ For a linearly interpolated relative rate on the detector clock, pass
 Quadrature levels range from 0 to 5.
 
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
-open beam first and sample second. Both rows are zero in excluded bins. Supply one nonnegative expected open count per bin before background.
+open beam first and sample second. Both rows are NaN in excluded bins. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.
 
 Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
@@ -269,7 +269,8 @@ The default transmission normalization energy uses the ends of the selected
 energy window after shared fit exclusions. Missing points split the response
 grid without moving this reference, even when a point is missing from every
 valid selected pixel. A bin missing everywhere is excluded from the map’s
-prediction domain. Transmission predictions are NaN at excluded points.
+prediction domain. Counts and transmission predictions are NaN at excluded
+points. Mask these gaps before taking sums or means.
 
 Counts maps use the pooled open beam for incident flux. A separate pixel fit
 uses that pixel's open beam by default, so different beam shapes can change

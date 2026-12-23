@@ -112,24 +112,31 @@ pub(crate) fn resonance_energy_to_axis(
     }
 }
 
-pub(crate) fn build_fit_line(
+pub(crate) fn build_fit_lines(
     color: Color32,
-    result: &crate::fit_display::SpectrumDisplay,
     x_values: &[f64],
-    n_plot: usize,
-) -> Option<Line<'static>> {
-    let fitted = &result.report.as_ref()?.predicted;
-    let fit_points = x_values
+    fitted: &[f64],
+    width: f32,
+) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    let mut points = Vec::new();
+    let samples = x_values
         .iter()
         .zip(fitted)
-        .take(n_plot)
-        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
-        .collect::<PlotPoints>();
-    Some(
-        Line::new(q::Series::Fit.name(), fit_points)
-            .width(1.25_f32)
-            .color(color),
-    )
+        .map(|(&x, &y)| nereids_analysis::plot_point(x, y));
+    for point in samples.chain([None]) {
+        if let Some(p) = point {
+            points.push(p);
+        } else if !points.is_empty() {
+            let segment = std::mem::take(&mut points);
+            lines.push(
+                Line::new(q::Series::Fit.name(), segment)
+                    .width(width)
+                    .color(color),
+            );
+        }
+    }
+    lines
 }
 
 /// Build an `Option<Resolution>` from the current resolution settings.
