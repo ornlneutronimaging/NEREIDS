@@ -294,6 +294,10 @@ class NexusData:
         """Number of rotation angles summed (1 for single-angle data)."""
         ...
     @property
+    def time_note(self) -> str | None:
+        """Assumptions or problems with the recorded times and flight path."""
+        ...
+    @property
     def tof_axis_kind(self) -> Literal["edges", "centers"]:
         """Time-axis representation, either edges or centers."""
         ...

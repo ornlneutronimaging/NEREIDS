@@ -53,6 +53,7 @@ pub(super) fn state_from_snapshot(
     state.results_tab = 0;
     state.target = crate::guided::analyze::Selection::Pixel;
     state.nexus_metadata = None;
+    state.nexus_notes = Default::default();
     state.nexus_probe_error = None;
     state.hdf5_tree = None;
     state.fm_isotope_entries.clear();

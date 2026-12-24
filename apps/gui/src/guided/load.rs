@@ -66,6 +66,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
         state.hdf5_path = None;
         state.nexus_metadata = None;
+        state.nexus_notes = Default::default();
         state.hdf5_tree = None;
     } else {
         state.sample_path = None;
@@ -402,17 +403,20 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     ui.add_space(8.0);
-    for (label, data) in [
+    let arms = [
         ("Sample", &state.sample_data),
         ("Open Beam", &state.open_beam_data),
-    ] {
-        if let Some(data) = data {
-            let (n, h, w) = data.dim();
-            ui.label(
-                egui::RichText::new(format!("✓ {label}: {n} frames, {h}×{w} px"))
-                    .size(crate::theme::size(ui, 11.0))
-                    .color(tc.fg2),
-            );
+    ];
+    for ((name, data), note) in arms.into_iter().zip(&state.nexus_notes) {
+        let Some(data) = data else { continue };
+        let (frames, rows, cols) = data.dim();
+        ui.label(
+            egui::RichText::new(format!("✓ {name}: {frames} frames, {rows}×{cols} px"))
+                .size(crate::theme::size(ui, 11.0))
+                .color(tc.fg2),
+        );
+        if let Some(note) = note {
+            ui.label(note);
         }
     }
     if state.expert
@@ -611,6 +615,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             };
 
             state.sample_loaded(recorded(&data));
+            state.record_time_note(0, data.time_note);
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -694,6 +699,7 @@ pub(crate) fn on_hdf5_ob_picked(
     };
     match result {
         Ok(ob) => {
+            state.record_time_note(1, ob.time_note);
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));

@@ -574,6 +574,15 @@ pub(crate) struct DetectTraceEntry {
 }
 
 impl AppState {
+    pub(crate) fn record_time_note(&mut self, arm: usize, note: Option<String>) {
+        self.nexus_notes[arm] = note.map(|note| {
+            let source = ["Sample", "Open beam"][arm];
+            let text = format!("{source}. {note}");
+            self.log_provenance(ProvenanceEventKind::DataLoaded, text.clone());
+            text
+        });
+    }
+
     pub(crate) fn measurement(&self) -> Option<(InputMode, PathBuf)> {
         let path = match self.input_mode {
             InputMode::TiffPair | InputMode::TransmissionTiff => self.sample_path.as_ref(),

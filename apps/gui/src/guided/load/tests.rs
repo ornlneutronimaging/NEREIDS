@@ -6,6 +6,27 @@ fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
     pair::estimator(dir.path());
+    let mut events = AppState::default();
+    recognize(
+        &mut events,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/events.h5"),
+    );
+    events.event_height = 1;
+    events.event_width = 2;
+    events.event_n_bins = 2;
+    events.event_tof_min_us = 97.;
+    events.event_tof_max_us = 108.;
+    super::super::bin::histogram_events(&mut events);
+    let note = events.nexus_notes[0].as_deref().unwrap();
+    assert!(
+        note.contains("Unit missing. Read as nanoseconds.")
+            && note.contains("add the units attribute")
+    );
+    assert!(events.provenance_log.iter().any(|e| e.message == note));
+    use egui_kittest::{Harness, kittest::Queryable};
+    let text = note.to_owned();
+    let view = Harness::builder().build_ui(|ui| show_loaded_info(ui, &mut events));
+    view.get_by_label(&text);
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),

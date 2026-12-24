@@ -133,6 +133,8 @@ pub enum Hdf5EntryKind {
 
 #[derive(Debug, Clone)]
 pub struct NexusHistogramData {
+    /// Assumptions and timing problems to show when loading this input.
+    pub time_note: Option<String>,
     /// Recorded offset subtracted from the detector axis, in microseconds.
     pub applied_offset_us: Option<f64>,
     /// Counts in time, row and column order.
@@ -295,7 +297,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         .into_owned();
     let n_tof = counts_f64.shape()[0];
 
-    let mut tof_edges_us = read_tof_axis(&hist_group)?;
+    let (mut tof_edges_us, missing) = read_tof_axis(&hist_group)?;
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
 
     if tof_edges_us.len() != n_tof + 1 && tof_edges_us.len() != n_tof {
@@ -315,6 +317,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
 
     Ok(NexusHistogramData {
         applied_offset_us,
+        time_note: time_note(missing, flight_path_m, tof_edges_us[n_tof - 1], false),
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
@@ -465,6 +468,12 @@ pub fn load_nexus_events(
     Ok(NexusHistogramData {
         applied_offset_us,
         counts,
+        time_note: time_note(
+            tof_units.is_none(),
+            flight_path_m,
+            tof_edges_us[params.n_bins - 1],
+            total > 0 && total == dropped_tof_range,
+        ),
         tof_edges_us,
         flight_path_m,
         dead_pixels,
@@ -521,7 +530,28 @@ fn probe_event_group(entry: &hdf5::Group) -> (bool, Option<usize>) {
     (n_events.is_some(), n_events)
 }
 
-fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
+fn time_note(missing: bool, path: Option<f64>, last: f64, outside: bool) -> Option<String> {
+    let mut notes = vec![];
+    if missing {
+        notes.push("Unit missing. Read as nanoseconds.");
+        if outside {
+            notes.push("No events in the time window. Check the window and add the units attribute to the file.");
+        } else if path.is_some_and(|m| {
+            m.is_finite()
+                && m > 0.
+                && last <= nereids_core::units::EnergyScale::nominal(m).light_time_us()
+        }) {
+            notes.push("No bins start after light arrival at the nominal geometry. Check the flight path and add the units attribute to the file.");
+        }
+    }
+    if path.is_some_and(|m| !m.is_finite() || m <= 0.) {
+        notes
+            .push("Invalid flight path in the file. Supply a positive, finite distance in metres.");
+    }
+    (!notes.is_empty()).then(|| notes.join(" "))
+}
+
+fn read_tof_axis(hist_group: &hdf5::Group) -> Result<(Vec<f64>, bool), IoError> {
     let tof_ds = hist_group.dataset("time_of_flight").map_err(|e| {
         IoError::InvalidParameter(format!(
             "Missing /entry/histogram/time_of_flight dataset: {e}"
@@ -547,7 +577,7 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<Vec<f64>, IoError> {
     }
     crate::spectrum::validate_monotonic(&edges)?;
 
-    Ok(edges)
+    Ok((edges, units.is_none()))
 }
 
 fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {

@@ -191,6 +191,7 @@ macro_rules! session {
                 hdf5_path,
                 hdf5_ob_path,
                 nexus_metadata,
+                nexus_notes,
                 nexus_probe_error,
                 applied_event_params,
                 event_n_bins,

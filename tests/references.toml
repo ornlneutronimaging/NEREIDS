@@ -1,4 +1,4 @@
-"tests/test_nereids.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
+"tests/test_nexus.py::test_readers_release_gil" = { kind = "closed-form", source = "A runnable Python thread can execute during native file reads." }
 "tests/test_counts.py::test_counts_bindings_receive_numpy" = { kind = "closed-form", source = "Single, mapped and reference-fit native arrays preserve integer detector values in acquisition order." }
 # Key each table by its nextest binary ID and test name (joined by ::), or its pytest node ID.
 # Set kind to closed-form, published, or other-implementation. Give source, or fixture with generator and version.
@@ -89,14 +89,14 @@
 "tests/test_nereids.py::test_detect_dead_pixels_chunked" = { kind = "closed-form", source = "Union across chunk masks contains only the all-zero pixel of the first chunk." }
 "tests/test_nereids.py::test_detect_hot_pixels" = { kind = "closed-form", source = "Only the isolated 10000-count pixel exceeds its uniform 10-count neighborhood." }
 "tests/test_nereids.py::test_detect_bad_pixels" = { kind = "closed-form", source = "Union of the all-zero and isolated high-count pixels." }
-"tests/test_nereids.py::test_probe_nexus" = { kind = "closed-form", source = "tests/data/io/generate.py stores angles.h5 as a (2,2,2,2) histogram." }
-"tests/test_nereids.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns. Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
-"tests/test_nereids.py::test_load_nexus_events" = { kind = "closed-form", source = "Three point events in two 1-us time bins occupy pixels x=0,1,1 in row zero." }
-"tests/test_nereids.py::test_load_nexus_bank_spectrum" = { kind = "closed-form", source = "Pulses at seconds 0 and 2 retain one event per 1-us bin." }
-"tests/test_nereids.py::test_read_run_log" = { kind = "closed-form", source = "Three recorded transitions at seconds (0,1,2) have values (0,1,0)." }
-"tests/test_nereids.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
-"tests/test_nereids.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
-"tests/test_nereids.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
+"tests/test_nexus.py::test_probe_nexus" = { kind = "closed-form", source = "tests/data/io/generate.py stores angles.h5 as a (2,2,2,2) histogram." }
+"tests/test_nexus.py::test_load_nexus_histogram" = { kind = "closed-form", source = "tests/data/io/generate.py writes the second angle as 9..16 and edges (1000,3000,9000) ns. Two bin centers describe two histogram bins; missing files raise FileNotFoundError." }
+"tests/test_nexus.py::test_load_nexus_events" = { kind = "closed-form", source = "Three point events in two 1-us time bins occupy pixels x=0,1,1 in row zero." }
+"tests/test_nexus.py::test_load_nexus_bank_spectrum" = { kind = "closed-form", source = "Pulses at seconds 0 and 2 retain one event per 1-us bin." }
+"tests/test_nexus.py::test_read_run_log" = { kind = "closed-form", source = "Three recorded transitions at seconds (0,1,2) have values (0,1,0)." }
+"tests/test_nexus.py::test_run_health" = { kind = "closed-form", source = "One second paused in a three-second acquisition." }
+"tests/test_nexus.py::test_intervals_where" = { kind = "closed-form", source = "Step value 1 holds only on [1,2)." }
+"tests/test_nexus.py::test_intervals_intersect" = { kind = "closed-form", source = "Intersection of [0,2) union [4,5) with [1,4) equals [1,2)." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[accepted]" = { kind = "closed-form", source = "At 25 m, 0.086 us precedes light arrival for a 0.005 us delay. The retained transmission is 45/100. At zero delay the first two centres at 92.5 and 97.5 us give 381.81 and 343.66 eV, separated by the 350 eV cutoff. S/O = 0.8 for zero density and free normalization. At unit fitted transmission, expected open and sample counts both equal (S + O)/2 even at a round-off stop. Energy centres follow E = (gamma-1) mc² for the measured time bins. Independent errors give sigma(mean) = sqrt(sum(sigma_i^2))/N over valid pixels. For positive energies detector flight time decreases with energy. Converting time of flight to energy requires a known positive flight path. Reference transmission calibration requires known areal density for each component. Three transmission residuals of -2, 0, and 2 standard deviations give chi-square 8 with 2 degrees of freedom. For energies 51, 50 and 49 eV, excluding 51 eV at both pixels leaves 49–50 eV. Keeping it at either pixel gives 49–51 eV." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_data]" = { kind = "closed-form", source = "Poisson observations require ordered time bins and nonnegative integral counts with positive exposure. Each energy centre must lie in its bin and Gaussian errors must be positive." }
 "tests/test_mcp.py::test_manifest_validation_matches_execution[rejected_manifest]" = { kind = "closed-form", source = "The manifest schema requires recognized modes and fit options, a readable input file and a directory for output. The IAEA JENDL-5 neutron listing includes Be-10 and JEFF-3.3 omits it. ENDF/B-VIII.1 K-40 has EL=EH=0 in MF=2 MT=151." }
