@@ -657,7 +657,18 @@ fn resume_and_reopen(state: &mut AppState) {
     let mut switched = crate::state::resume_session(&inactive);
     switched.set_fit_input(FitInput::RawCounts);
     assert!(switched.baseline_enabled && !switched.counts_fit_anorm);
-    let reopened = reopen(&snapshot_from_state(&resumed), None);
+    let mut project = snapshot_from_state(&resumed);
+    project.counts.spectrum.normalization[1] =
+        nereids_analysis::defaults::normalization(true, true)[1];
+    let mut reopened = reopen(&project, None);
+    assert!(reopened.baseline_enabled && !reopened.counts_fit_anorm);
+    reopened.baseline_enabled = false;
+    assert_eq!(
+        crate::panel_settings::counts(&reopened)
+            .spectrum
+            .normalization[0],
+        nereids_analysis::Param::Fixed(1.)
+    );
     for mut s in [resumed, reopened] {
         assert_eq!(s.resolution_mode, worker.resolution_mode);
         assert_eq!(
