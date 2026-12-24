@@ -159,11 +159,11 @@ Quadrature levels range from 0 to 5.
 
 A fit warns if an explicit beam spectrum, tabulated pulse or moderator grid
 ends inside the selected range. Beyond either end the model holds the last
-available value on that side. The check uses the selected bin edges (centres
-for point data) and the geometry at setup. It can miss a pulse tail extending
-beyond the table or a change in geometry during fitting. Constant responses
-and beam rates supplied at every bin centre follow the usual endpoint
-convention without a warning.
+available value on that side. Beam rates need to span the selected bin
+centres. Pulse tables and moderator grids are checked at the selected edges
+(centres for point data). Constant responses stay quiet. The check uses the
+geometry at setup, so it can miss a pulse tail extending beyond the table
+or a change in geometry during fitting.
 
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Both rows are NaN in excluded bins. Supply one nonnegative expected open count per bin before background.
