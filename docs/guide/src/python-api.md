@@ -226,12 +226,12 @@ uncertainty also marks a dead or unmeasured point. Give measured zero-count
 bins a positive uncertainty. Omitting measured zeros can raise a regional
 mean in a deep absorption line. Other zero transmissions remain measurements. Positive infinite uncertainty explicitly omits a point.
 Inside the fit window, infinite transmission or any other invalid uncertainty
-fails a spectrum fit. A map marks the affected pixels as failed. If no usable
-pixel remains in a requested shared region, the map raises an error.
-`a.spectrum` and the desktop preview leave gaps at invalid bins and explain
-them in `region_warning`. The message counts bad points and gives the first
-zero-based (row, column) and one-based bin. Correct the file or choose
-another region, or mask pixels with Python `pixel_mask` or MCP
+fails a spectrum fit. A map marks the affected pixels as failed. It raises
+an error if every selected pixel of a requested shared region is unusable.
+`a.spectrum` leaves gaps at invalid bins and explains them in `region_warning`.
+On desktop, **Analyze** and **Results** show warnings. The message counts
+bad points and gives the first zero-based (row, column) and one-based bin.
+Correct the file or choose another region, or mask pixels with Python `pixel_mask` or MCP
 `data.dead_pixels` or `data.mask_path`.
 
 Without counts, a region uses the arithmetic mean of pixel transmissions in

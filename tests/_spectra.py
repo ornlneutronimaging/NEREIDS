@@ -101,6 +101,10 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
     mapped = a.map(missing, mask, isotope, settings)
     assert "Omitted 4 missing transmission values" in mapped.region_warning
     assert "Omitted 3 missing transmission values" in mapped.region_fit.region_warning
+    assert mapped.pixel(0, 0).region_warning is None
+    assert mapped.pixel(0, 0, missing).region_warning is None
+    assert mapped.pixel(0, 1, missing).region_warning.startswith("Omitted 3 missing transmission values.")
+    assert mapped.pixel(0, 1).region_warning is None
     assert mapped.pixel(0, 1).dropped_bins == 3
     assert np.isnan(mapped.pixel(0, 1).predicted[1:4]).all()
     values[4:6, 0, 1] = [np.inf, -np.inf]
