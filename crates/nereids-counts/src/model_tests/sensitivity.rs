@@ -15,6 +15,8 @@ pub(super) fn sensitivity_check() {
         .sensitivity
         .unwrap();
     assert_eq!((s.bins, s.pairs), (3, [1, 1]));
+    // With h = [1, 0, -1, 0] / 48, closing the gap would give 1/48.
+    close(s.targets[0].robust_se.unwrap(), 2_f64.sqrt() / 48., 1e-9);
     d.excluded = None;
     d.open[2] = 0;
     d.sample[2] = 0;
@@ -23,6 +25,12 @@ pub(super) fn sensitivity_check() {
         .sensitivity
         .unwrap();
     assert_eq!((s.bins, s.pairs), (3, [1, 1]));
+    d.open = vec![100, 0, 100, 100];
+    let s = fit_counts(&d, &calibration(), &config())
+        .unwrap()
+        .sensitivity
+        .unwrap();
+    close(s.targets[0].robust_se.unwrap(), 0.15107725382716805, 1e-9);
     let s = fit_counts(&data(2), &calibration(), &config())
         .unwrap()
         .sensitivity
