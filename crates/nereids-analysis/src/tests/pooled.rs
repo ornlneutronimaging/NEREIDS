@@ -389,3 +389,51 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
     assert!(single.predicted[0].is_nan() && pixel.predicted[0].is_nan());
     assert_eq!(&single.predicted[1..], &pixel.predicted[1..]);
 }
+
+pub(super) fn saved_errors(
+    path: &std::path::Path,
+    copy: &std::path::Path,
+    mut data: Dataset,
+    isotopes: &Isotopes,
+    settings: &FitSettings,
+) {
+    use nereids_io::project::save_project;
+    // Break the fixture's perfect fit so the score variance is nonzero.
+    let Measurement::Counts { sample, .. } = &mut data.measurement else {
+        unreachable!()
+    };
+    Arc::make_mut(sample)[[5, 0, 0]] += 1.;
+    let mut fit = fit(
+        &data,
+        &Selection::Pixel(0, 0),
+        isotopes,
+        settings,
+        None,
+        &|_, _, _| false,
+    )
+    .unwrap();
+    let project = &mut load_project(copy).unwrap();
+    let errors = |f: &FitReport| {
+        let s = f.counts.as_ref().unwrap().sensitivity.as_ref().unwrap();
+        s.targets
+            .iter()
+            .map(|t| (t.robust_se, t.reason.clone()))
+            .collect::<Vec<_>>()
+    };
+    let expected = errors(&fit);
+    assert!(expected[0].0.is_some());
+    assert!(expected[1].1.is_some());
+    project.reports.fit = Some(Arc::new(fit.clone()));
+    save_project(path, project).unwrap();
+    let saved = load_project(path).unwrap().reports.fit.unwrap();
+    assert_eq!(errors(&saved), expected);
+    let counts = Arc::make_mut(fit.counts.as_mut().unwrap());
+    counts.sensitivity.as_mut().unwrap().targets.pop();
+    project.reports.fit = Some(Arc::new(fit.clone()));
+    assert!(save_project(path, project).is_err());
+    Arc::make_mut(fit.counts.as_mut().unwrap()).sensitivity = None;
+    project.reports.fit = Some(Arc::new(fit));
+    save_project(path, project).unwrap();
+    let saved = load_project(path).unwrap().reports.fit.unwrap();
+    assert!(saved.counts.as_ref().unwrap().sensitivity.is_none());
+}

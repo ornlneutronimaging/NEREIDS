@@ -296,6 +296,15 @@ class _Result(_Record):
 
 class FitReport(_Result):
     @property
+    def count_errors(self):
+        """Poisson SE and two-bin sensitivity to dependence, in estimate order."""
+        sensitivity = getattr(self.counts, "sensitivity", None)
+        if sensitivity is None:
+            return None
+        return [dict(name=e.name, poisson_se=e.standard_error, robust_se=t.robust_se, reason=t.reason)
+                for e, t in zip(self.estimates, sensitivity.targets, strict=True)]
+
+    @property
     def termination_code(self):
         """Short termination label used by spectrum exports."""
         return _policy["termination"][self.termination]

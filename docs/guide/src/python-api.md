@@ -360,6 +360,22 @@ starting before `cutoff_us`. On both fit and calibration reports, read
 
 ## Spatial Mapping
 
+For a counts fit of one pixel or a summed region, `report.count_errors` pairs
+the usual Poisson standard error with a robust SE in the same units. The
+robust SE measures sensitivity to dependence within the summed region and
+up to two bins apart. It can be smaller and misses longer correlations.
+Neither error gives calibrated intervals under dependence or weak identification.
+With 20 independent bins in a synthetic test, about 92% of estimates fell within
+two robust errors of the truth, compared with about 95% for a normal interval.
+Maps and replayed map pixels omit this sensitivity.
+
+`report.counts.sensitivity` records the supported bin count and the numbers
+of pairs one and two bins apart. Missing bins leave gaps. Each estimate has a
+`robust_se` or a reason it is unavailable. The calculation uses paired residual
+scores with [Newey and West (1987)](https://doi.org/10.2307/1913610) weights
+1, 2/3 and 1/3 and the [HC1 correction](https://doi.org/10.1016/0304-4076(85)90158-7)
+B/(B−q) for B supported bins and q free parameters away from their limits.
+
 Counts and transmission fits and maps leave density unbounded by default.
 A negative estimate can be consistent with zero or indicate a poor fit.
 Set `settings.spectrum.groups[i].density = a.Param.free(start, 0., None)` to impose a zero lower bound on component `i`.

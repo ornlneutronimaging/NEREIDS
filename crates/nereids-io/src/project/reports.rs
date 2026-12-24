@@ -37,6 +37,30 @@ pub struct ProjectReports {
     pub calibration: Option<CalibrationReport>,
 }
 
+fn valid_errors(c: &CountSpectra, estimates: &[Estimate]) -> bool {
+    use crate::records::Bound;
+    let Some(s) = c.sensitivity.as_ref() else {
+        return true;
+    };
+    let n = c.open.len();
+    let free = estimates.iter().filter(|e| e.bound == Bound::Free).count();
+    let supported = s.bins > free && !s.pairs.contains(&0);
+    s.bins <= n
+        && s.pairs
+            .iter()
+            .enumerate()
+            .all(|(k, &pairs)| pairs <= s.bins.saturating_sub(1).min(n.saturating_sub(k + 1)))
+        && s.targets.len() == estimates.len()
+        && s.targets
+            .iter()
+            .zip(estimates)
+            .all(|(t, e)| match (&t.robust_se, &t.reason) {
+                (Some(v), None) => *v > 0. && v.is_finite() && e.bound == Bound::Free && supported,
+                (None, Some(reason)) => !reason.trim().is_empty(),
+                _ => false,
+            })
+}
+
 fn valid_fit(f: &FitReport) -> bool {
     let bins = f.predicted.len();
     let expected_bins = f.provenance.axis.values.len().checked_sub(usize::from(
@@ -45,16 +69,19 @@ fn valid_fit(f: &FitReport) -> bool {
     expected_bins == Some(bins)
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
-            (Some(c), crate::settings::FitPath::Counts) => [
-                c.open.len(),
-                c.sample.len(),
-                c.expected_open.len(),
-                c.expected_sample.len(),
-                c.scaled_open.len(),
-                c.observed_transmission.len(),
-            ]
-            .into_iter()
-            .all(|len| len == bins),
+            (Some(c), crate::settings::FitPath::Counts) => {
+                [
+                    c.open.len(),
+                    c.sample.len(),
+                    c.expected_open.len(),
+                    c.expected_sample.len(),
+                    c.scaled_open.len(),
+                    c.observed_transmission.len(),
+                ]
+                .into_iter()
+                .all(|len| len == bins)
+                    && valid_errors(c, &f.estimates)
+            }
             (None, crate::settings::FitPath::Transmission) => true,
             _ => false,
         }
@@ -64,7 +91,7 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
     if fit.is_some_and(|f| !valid_fit(f)) {
         return Err(hdf5_err(
             "results/fit_report",
-            "inconsistent spectrum dimensions or fit path",
+            "inconsistent spectrum dimensions, count errors or fit path",
         ));
     }
     Ok(())

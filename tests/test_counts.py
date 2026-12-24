@@ -297,6 +297,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert result.pixel(0, 0).covariance is None
     observed = direct.pixel(0, 0, data)
     replay = direct.pixel(0, 0)
+    assert observed.count_errors is None and replay.count_errors is None
     np.testing.assert_equal(observed.counts.sample, [80])
     np.testing.assert_equal(observed.predicted, replay.predicted)
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
@@ -615,6 +616,14 @@ def test_grouped_fixed_density_has_held_covariance():
     assert np.isnan(result.covariance[0]).all()
     assert result.statistic == pytest.approx(2 * result.counts.half_deviance)
     assert result.counts.expected_sample == pytest.approx([100])
+    assert result.count_errors[0]["robust_se"] is None and result.count_errors[0]["reason"] == "Fixed parameter."
+    args = cases.counts("fit", [72, 91, 87, 70], [100]*4, np.arange(100., 105.),
+                        [(_isotope(), .00015)], family="none", c=1., t0_us=0., flight_path_m=10.,
+                        temperature_k=0., fix_densities=True, normalization=[(1., .1, 2.), 0., 0.])
+    single = engine.fit(*args)
+    assert single.counts.sensitivity.pairs == [3, 2]
+    assert single.count_errors[2]["poisson_se"] == single.estimates[2].standard_error
+    assert single.count_errors[2]["robust_se"] > 0.
     assert result.provenance.flux_weighting == "open"
     assert result.grid.uniform_fallback_bins == 0
 

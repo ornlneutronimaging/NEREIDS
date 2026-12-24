@@ -264,18 +264,27 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         }
     });
     ui.add_space(6.);
+    let sensitivity = report.and_then(|r| r.counts.as_ref()?.sensitivity.as_ref());
+    if sensitivity.is_some() {
+        ui.label("Robust SE is a two-bin sensitivity to dependence. Neither error gives calibrated intervals under dependence or weak identification.");
+    }
+    let heading = if sensitivity.is_some() {
+        "Value ± Poisson SE"
+    } else {
+        "Value ± error"
+    };
     egui::Grid::new("fit_parameters")
         .num_columns(5)
         .striped(true)
         .spacing([20., 6.])
         .show(ui, |ui| {
-            for header in ["Quantity", "Value ± error", "Unit", "Setting", "At bound"] {
+            for header in ["Quantity", heading, "Unit", "Setting", "At bound"] {
                 ui.strong(header);
             }
             ui.end_row();
             if let Some(report) = report {
                 let groups = &report.provenance.settings.spectrum.groups;
-                for e in &report.estimates {
+                for (i, e) in report.estimates.iter().enumerate() {
                     let group = groups
                         .iter()
                         .find(|g| EstimateRole::Density(g).name() == e.name);
@@ -305,7 +314,22 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         quantity.estimate(e.value, e.standard_error)
                     };
                     ui.label(name);
-                    ui.monospace(value);
+                    if let Some(t) = sensitivity
+                        .and_then(|s| s.targets.get(i))
+                        .filter(|_| !fixed)
+                    {
+                        ui.vertical(|ui| {
+                            ui.monospace(value);
+                            if let Some(se) = t.robust_se {
+                                ui.monospace(format!("Robust SE {}", quantity.value(se)));
+                            } else {
+                                ui.label("Robust SE unavailable")
+                                    .on_hover_text(t.reason.as_deref().unwrap_or_default());
+                            }
+                        });
+                    } else {
+                        ui.monospace(value);
+                    }
                     ui.label(unit);
                     ui.label(if report.undetermined.contains(&e.name) {
                         "Undetermined"

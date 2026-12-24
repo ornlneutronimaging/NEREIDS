@@ -467,10 +467,8 @@ fn embedded_project_matches_library_calls() {
     .unwrap();
     let direct_c_pixel = direct_counts_map.fits.into_iter().next().unwrap().unwrap();
     let direct = fit_counts(&cd, &cal, &cfg).unwrap();
-    assert_eq!(
-        cf.estimates[0].value.to_bits(),
-        direct.densities[0].to_bits()
-    );
+    let density = cf.estimates[0].value;
+    assert_eq!(density.to_bits(), direct.densities[0].to_bits());
     assert_eq!(cf.estimates[0].standard_error, direct.density_errors[0]);
     assert_eq!(cf.covariance, direct.covariance);
     assert_eq!(cf.degrees_of_freedom, direct.degrees_of_freedom);
@@ -687,8 +685,9 @@ fn embedded_project_matches_library_calls() {
         )
         .is_ok()
     );
-    project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
+    pooled::saved_errors(&path, &copy, d.clone(), &isotopes, c);
+    project.reports.fit = Some(Arc::new(tf));
     for (d, settings) in [(&ratios, t), (&d, c)] {
         let mut limited = settings.clone();
         limited.max_iterations = 0;

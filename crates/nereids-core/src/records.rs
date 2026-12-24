@@ -199,7 +199,23 @@ pub struct FitReport {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SensitivityError {
+    pub robust_se: Option<f64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountSensitivity {
+    pub bins: usize,
+    pub pairs: [usize; 2],
+    /// In the same order as the estimates.
+    pub targets: Vec<SensitivityError>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountSpectra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<CountSensitivity>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub open: Vec<u64>,

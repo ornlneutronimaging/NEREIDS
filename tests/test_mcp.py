@@ -404,6 +404,10 @@ def _check_manifest(tmp_path, case, monkeypatch):
         result = run["results"]
         assert validation["warnings"] == dry["validation"]["warnings"] == result.get("warnings", [])
         assert validation["mode"] == mode
+        assert ("count_errors" in result) == (case == "counts")
+        if case == "counts":
+            assert result["count_errors"]["pairs"] == [2, 1]
+            assert result["count_errors"]["estimates"][2]["poisson_se"] > 0
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if not is_transmission:

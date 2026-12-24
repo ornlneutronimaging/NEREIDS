@@ -321,6 +321,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
             input,
             data,
             &mut report,
+            f.sensitivity,
             nereids_counts::CountPrediction {
                 minimum_energy_ev: f.minimum_energy_ev,
                 open: f.expected_open,
@@ -337,6 +338,7 @@ fn attach_spectra(
     input: &Inputs<'_>,
     data: &CountsData,
     report: &mut FitReport,
+    sensitivity: Option<CountSensitivity>,
     spectra: nereids_counts::CountPrediction,
 ) {
     report.predicted = spectra.transmission;
@@ -348,6 +350,7 @@ fn attach_spectra(
             .map(|(i, r)| (!input.excluded[i]).then_some(r)),
     );
     report.counts = Some(Arc::new(CountSpectra {
+        sensitivity,
         densities: report.estimates[..input.settings.spectrum.groups.len()]
             .iter()
             .map(|e| e.value)
@@ -424,7 +427,7 @@ pub(super) fn replay(
         result.residuals.clear();
     }
     report.provenance = crate::report::with_support(&report.provenance, result.minimum_energy_ev);
-    attach_spectra(input, &data, report, result);
+    attach_spectra(input, &data, report, None, result);
     Ok(())
 }
 pub(super) fn fit(
