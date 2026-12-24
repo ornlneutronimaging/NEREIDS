@@ -104,13 +104,13 @@ fn selected(
 }
 
 pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData, AnalysisError> {
-    masked_spectrum(dataset, selection, &[])
+    masked_spectrum(dataset, selection, None)
 }
 
 pub(crate) fn masked_spectrum(
     dataset: &Dataset,
     selection: &Selection,
-    excluded: &[bool],
+    excluded: Option<&[bool]>,
 ) -> Result<SpectrumData, AnalysisError> {
     match &dataset.measurement {
         Measurement::Transmission {
@@ -122,7 +122,7 @@ pub(crate) fn masked_spectrum(
             selection,
             values,
             uncertainty.supplied(),
-            Some(excluded),
+            excluded,
         ),
         Measurement::Counts {
             sample,
@@ -136,6 +136,7 @@ pub(crate) fn masked_spectrum(
                     "Supply paired sample and open-beam cubes with the same dimensions.".into(),
                 ));
             }
+            let excluded = excluded.unwrap_or_default();
             let arms = [
                 reduce::pool_signal_masked(sample.view(), &pixels, excluded)?,
                 reduce::pool_signal_masked(open_beam.view(), &pixels, excluded)?,
@@ -184,18 +185,24 @@ fn transmission_spectrum(
             ));
         }
     };
-    let (mut means, mut errors, missing, absent) =
+    let (mut means, mut errors, missing, support) =
         reduce::region_spectrum(values.view(), weights, pixels.iter().copied(), excluded)?;
     for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
         if absent {
-            *v = 0.;
+            *v = if excluded.is_some() { 0. } else { f64::NAN };
             *e = f64::INFINITY;
         } else if supplied.is_none() {
             *e = 1.;
         }
     }
+    let mut warning = region_warning(pixels.len() > 1, support.missing);
+    if excluded.is_none()
+        && let Err(e) = support.check()
+    {
+        warning = Some(warning.map_or_else(|| e.to_string(), |w| format!("{w} {e}")));
+    }
     Ok(SpectrumData {
-        region_warning: region_warning(pixels.len() > 1, absent),
+        region_warning: warning,
         selection: selection.clone(),
         axis: axis.clone(),
         values: means,
@@ -360,9 +367,10 @@ pub(super) fn check_map_pixels(
     out: &mut crate::MapReport,
     omitted: impl Fn(usize, (usize, usize)) -> bool,
     all_missing: &mut [bool],
-) -> (usize, bool) {
+) -> (usize, usize, bool) {
     let selected = input.settings.region_nuisance.as_ref().map(|r| &r.included);
     let mut absent = 0;
+    let mut shared_absent = 0;
     let mut shared_data = false;
     let mut used = vec![false; all_missing.len()];
     all_missing.fill(true);
@@ -374,6 +382,7 @@ pub(super) fn check_map_pixels(
                 && !omitted(i, p)
                 && support.record(p, i, values[at], sigma.map_or(1., |s| s[at]));
         }
+        absent += support.missing;
         if let Err(e) = support.check() {
             let err = crate::transmission::at_bin(input, e.into());
             crate::report::store_pixel(out, p, Err(err));
@@ -384,9 +393,9 @@ pub(super) fn check_map_pixels(
         }
         if selected.is_some_and(|r| r[p]) {
             shared_data |= used.contains(&true);
-            absent += support.missing;
+            shared_absent += support.missing;
         }
         true
     });
-    (absent, shared_data)
+    (absent, shared_absent, shared_data)
 }

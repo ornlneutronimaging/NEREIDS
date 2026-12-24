@@ -400,7 +400,7 @@ pub fn fit(
     match settings.path {
         FitPath::Transmission => transmission::fit(
             &inputs,
-            &dataset::masked_spectrum(dataset, selection, &inputs.excluded)
+            &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
                 .map_err(|e| transmission::at_bin(&inputs, e))?,
             &control,
         ),
@@ -491,7 +491,7 @@ pub fn calibrate(
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            let data = dataset::masked_spectrum(dataset, selection, &inputs.excluded)
+            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
                 .map_err(|e| transmission::at_bin(&inputs, e))?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             region_warning = data.region_warning;
@@ -568,7 +568,6 @@ pub fn map_with_region(
             FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
         }
     }
-    out.region_warning = region.fit.as_ref().and_then(|f| f.region_warning.clone());
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);

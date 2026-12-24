@@ -95,19 +95,25 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
             a.map(bad, [[False, True, outside]], isotope, settings)
     values, weights = flat.copy(), errors.copy()
     values[1:4, 0, 1], weights[1:4, 0, 1] = [np.nan, 0., 0.], [np.nan, 0., np.nan]
+    values[6, 0, 2] = np.nan
     missing = a.Dataset.transmission(values, weights, times_us=times, t0_us=0., flight_path_m=10.)
     assert a.spectrum(missing, roi).values[1] == .5
     mapped = a.map(missing, mask, isotope, settings)
-    assert "Omitted 3 missing transmission values" in mapped.region_warning
+    assert "Omitted 4 missing transmission values" in mapped.region_warning
+    assert "Omitted 3 missing transmission values" in mapped.region_fit.region_warning
     assert mapped.pixel(0, 1).dropped_bins == 3
     assert np.isnan(mapped.pixel(0, 1).predicted[1:4]).all()
     values[4:6, 0, 1] = [np.inf, -np.inf]
     infinite = a.Dataset.transmission(values, weights, times_us=times, t0_us=0., flight_path_m=10.)
     assert a.map(infinite, mask, isotope, settings).status_counts.fitted == 2
-    with pytest.raises(a.AnalysisError, match="2 invalid points.*finite"):
-        a.spectrum(infinite, roi)
+    preview = a.spectrum(infinite, roi)
+    assert "2 invalid points" in preview.region_warning and "finite" in preview.region_warning
+    np.testing.assert_array_equal(np.flatnonzero(np.isnan(preview.values)), [4, 5])
     ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
     settings.region_nuisance = None
+    independent = a.map(missing, mask, isotope, settings)
+    assert independent.region_warning.startswith("Omitted 4 missing transmission values.")
+    np.testing.assert_array_equal(independent.dropped_bins, [[0, 3, 1]])
     for selection in (roi, a.Selection.pixel(0, 1)):
         with pytest.raises(a.AnalysisError, match=r"4 invalid points.*pixel \(0, 1\), bin 1"):
             a.fit(bad, selection, isotope, settings)

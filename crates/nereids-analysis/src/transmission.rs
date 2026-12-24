@@ -391,7 +391,7 @@ pub(super) fn replay(
     missing: Option<&[bool]>,
 ) -> Result<(), AnalysisError> {
     let measured = observed
-        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, &input.excluded))
+        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, Some(&input.excluded)))
         .transpose()?;
     let groups = groups(input)?;
     let mut layout = layout(input, &[])?;
@@ -554,8 +554,7 @@ pub(super) fn map(
     let bins = input.times.len();
     let mut valid = coords.to_vec();
     let mut missing = vec![false; bins];
-    let mut absent = 0;
-    let mut shared_data = true;
+    let (mut absent, mut shared_absent, mut shared_data) = (0, 0, true);
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
         Measurement::Transmission {
@@ -569,7 +568,7 @@ pub(super) fn map(
                 ));
             }
             use dataset::check_map_pixels;
-            (absent, shared_data) =
+            (absent, shared_absent, shared_data) =
                 check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
         }
         Measurement::Counts {
@@ -617,6 +616,7 @@ pub(super) fn map(
             format!("No usable pixel remains for the shared regional fit. {reason}").into(),
         ));
     }
+    out.region_warning = dataset::region_warning(false, absent);
     if valid.is_empty() {
         return Ok(RegionalFit::default());
     }
@@ -668,8 +668,9 @@ pub(super) fn map(
                     *flag |= cube[[j, y, x]];
                 }
             }
-            let data = dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), &flags)
-                .map_err(|_| TransmissionError::InvalidInput)?;
+            let data =
+                dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), Some(&flags))
+                    .map_err(|_| TransmissionError::InvalidInput)?;
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {
@@ -705,7 +706,9 @@ pub(super) fn map(
             &data.sigma,
             fit,
         );
-        result.region_warning = dataset::region_warning(result.region_warning.is_some(), absent);
+        let averaged = result.region_warning.is_some();
+        out.region_warning = dataset::region_warning(averaged, absent);
+        result.region_warning = dataset::region_warning(averaged, shared_absent);
         result
     });
     let held = held

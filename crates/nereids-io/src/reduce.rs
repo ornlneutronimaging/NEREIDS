@@ -183,9 +183,9 @@ impl TransmissionSupport {
     }
 }
 
-type RegionData = (Vec<f64>, Vec<f64>, Vec<bool>, usize);
+type RegionData = (Vec<f64>, Vec<f64>, Vec<bool>, TransmissionSupport);
 
-/// Return per-bin means, uncertainties, gaps and the number of missing values.
+/// Return per-bin means, uncertainties, gaps and transmission support.
 ///
 /// None previews invalid bins as gaps. Fits supply a full mask or an empty slice.
 pub fn region_spectrum(
@@ -245,7 +245,7 @@ pub fn region_spectrum(
     if excluded.is_some() {
         support.check()?;
     }
-    Ok((means, errors, gaps, support.missing))
+    Ok((means, errors, gaps, support))
 }
 
 /// Identify pixels with zero counts in every frame.

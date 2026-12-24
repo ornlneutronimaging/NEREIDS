@@ -506,7 +506,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])
-    values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3))
+    values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3)).copy()
+    values[1, 0, :] = np.nan
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values,
              dead_pixels=np.array([[0, 1, 0]], dtype=np.uint8), detected_dead_pixels=[[False, False, True]])
     config = manifest["frontmatter"]["analysis"]
@@ -538,6 +539,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
+    assert mapped["region_warning"].startswith("Omitted 1 missing transmission value.")
     clear = [[False] * 3]
     for key, expected in (("dead_pixels", [[False, False, True]]), ("detected_dead_pixels", [[False, True, False]])):
         config["data"][key] = clear
