@@ -116,7 +116,7 @@ impl Pair {
         let (u, v) = self.means();
         let den = v + self.r * self.r * u;
         if den == 0. {
-            return (da, ds);
+            return (0., ds);
         }
         let contrast = ds - self.r * da;
         (-self.r * u / den * contrast, v / den * contrast)
@@ -162,6 +162,8 @@ mod tests {
 
     #[test]
     fn constrained_background() {
+        assert_eq!(pair(5., 0., [0., 2., 0.]).project(1., 0.), (0., 0.));
+        assert_eq!(pair(1., 0., [0., 2., 0.]).project(1., 0.), (1., 0.));
         let direct = |o: f64, s: f64, [r, a, d]: [f64; 3]| {
             let loss = |b: f64| {
                 let u = b + a;
