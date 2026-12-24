@@ -266,7 +266,7 @@ impl<'a> Inputs<'a> {
             geometry: dataset.geometry,
             calibration: calibration.map(crate::calibration::save),
         });
-        Ok(Self {
+        let mut input = Self {
             dataset,
             isotopes,
             settings,
@@ -277,7 +277,9 @@ impl<'a> Inputs<'a> {
             times,
             edges,
             excluded,
-        })
+        };
+        axis::check_tables(&mut input);
+        Ok(input)
     }
 
     pub(crate) fn unweighted(&self) -> bool {
