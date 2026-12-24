@@ -2,6 +2,9 @@ use crate::*;
 use ndarray::Array2;
 use std::collections::BTreeMap;
 
+pub const CALIBRATION_NOTE: &str =
+    "Standard errors do not include uncertainty in the reference calibration.";
+
 pub(crate) fn stop_message(distance: f64) -> String {
     format!(
         "{SEARCH_STOP}. The search could not improve the fit further. The estimated distance to the optimum is {distance:.4e} standard errors."

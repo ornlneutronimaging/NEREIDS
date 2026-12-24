@@ -163,6 +163,7 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("gaussian_input", defaults::GAUSSIAN_INPUT)?;
     d.set_item("moderator_input", defaults::MODERATOR_INPUT)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
+    d.set_item("calibration_note", analysis::CALIBRATION_NOTE)?;
     d.set_item("fitted", analysis::FITTED)?;
     d.set_item("unvisited", analysis::UNVISITED)?;
     let termination = PyDict::new(py);
@@ -609,6 +610,10 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         fields.set_item("value", plane.value.to_pyarray(py))?;
         fields.set_item("standard_error", plane.standard_error.to_pyarray(py))?;
         fields.set_item("bound", plane.bound.to_pyarray(py))?;
+        fields.set_item(
+            "at_limit",
+            numpy::PyArray2::from_owned_array(py, map.at_limit(name).unwrap()),
+        )?;
         fields.set_item("determined", plane.determined.to_pyarray(py))?;
         estimates.set_item(name, fields)?;
     }

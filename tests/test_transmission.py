@@ -136,6 +136,7 @@ def test_weighted_normalization_and_fit_window():
     np.testing.assert_allclose(pixel.standardized_residuals.values, pixel.residuals.values / np.sqrt(variance))
     saturated = engine.fit(*cases.transmission("fit", times[:2], y[:2], None, material, unweighted=True, **options))
     assert saturated.degrees_of_freedom == 0 and saturated.estimates[i].standard_error is None
+    assert _fit_result_summary(saturated, ["Fe"])["missing_error_reasons"]["normalization coefficient 1"] == "no residual degrees of freedom"
     assert np.isnan(constrained.covariance[i + 1]).all()
     assert _fit_result_summary(constrained, ["Fe"])["bound_parameters"] == [slope]
     assert diagnostic.reference_energy_ev == pytest.approx(np.sqrt(energy_at(times[0], 10.) * energy_at(times[3], 10.)))

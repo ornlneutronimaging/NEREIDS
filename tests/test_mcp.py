@@ -38,6 +38,7 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
         _check_calibrated_export(tmp_path)
+        _check_temperatures(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
@@ -92,6 +93,10 @@ def _check_calibrated_export(root):
         assert run["success"], run
         saved = json.loads(Path(run["summary_json"]).read_text())["results"]
         assert "1 detector bin" in saved["provenance"]["light_time_note"]
+        assert "uncertainty in the reference calibration" in saved["calibration_note"]
+        if mode == "single_spectrum":
+            assert saved["standard_errors"]["normalization coefficient 1"] > 0
+            assert saved["missing_error_reasons"]["temperature"] == "held"
         np.testing.assert_allclose(saved["energy_range_ev"], [expected[-1], expected[0]])
         with np.load(run["results"]["output_npz"]) as archive:
             np.testing.assert_allclose(archive["energies_ev"], np.r_[np.nan, expected])
@@ -103,6 +108,16 @@ def _check_calibrated_export(root):
                 assert saved["n_converged"] == 1
                 for key in ("expected_open", "expected_sample"):
                     assert np.isnan(archive[key][0]).all() and np.isfinite(archive[key][1:]).all()
+    config["fit"]["normalization"][0] = [1., .9, 2.]
+    manifest.write_text(json.dumps(dict(config, mode="density_map")))
+    limited = server.process_resonance_dataset(str(manifest))["results"]
+    name = "normalization coefficient 1"
+    assert limited["limit_counts"][name] == 1 and limited["limit_counts"]["temperature"] == 0
+    with np.load(limited["output_npz"]) as archive:
+        i = archive["parameter_names"].tolist().index(name)
+        assert archive["at_limit"][i, 0, 0] and np.isnan(archive["standard_errors"][i, 0, 0])
+        assert archive["error_status_labels"][archive["error_status"][i, 0, 0]] == "lower limit"
+    config["fit"]["normalization"][0] = [1., .1, 2.]
     del config["fit"]["keep_map_spectra"]
     del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
@@ -122,6 +137,48 @@ def _check_calibrated_export(root):
     del config["fit"]["excluded"], config["fit"]["isotopes"]
     manifest.write_text(json.dumps(config))
     assert not server.validate_resonance_dataset(str(manifest))["valid"]
+
+
+def _check_temperatures(root):
+    from nereids import create_resonance_data, doppler_broaden
+    iron = create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
+    energy = np.linspace(46., 54., 45)
+    manifest = root / "analysis.json"
+
+    def measure(temperatures, start=300., density=.00012, sparse=False, **options):
+        values = [np.exp(-density * doppler_broaden(energy, iron, t)) for t in temperatures]
+        errors = dict(uncertainty=np.where(np.eye(energy.size)[:, None, :], .01, np.inf)) if sparse else {}
+        np.savez(root / "hot.npz", energies_ev=energy[::-1], transmission=np.stack(values, axis=1)[::-1, None, :], **errors)
+        fit = dict(temperature_k=start, fit_temperature=True, temperature_bounds=[10., 500.])
+        fit.update(options)
+        manifest.write_text(json.dumps(dict(mode="density_map", resolution="none", fit=fit,
+            isotopes=[dict(IRON, initial_density=density)], data=dict(kind="transmission", path="hot.npz", unweighted=not sparse))))
+        run = server.process_resonance_dataset(str(manifest))
+        assert run["success"], run
+        return run["results"]["fit_param_stats"]["temperature_k"]
+
+    mixed = measure([300., 320., 825.])
+    assert mixed["mean_count"] == 2 and mixed["excluded_at_limit"] == 1
+    np.testing.assert_allclose([mixed["mean"], mixed["std"]], [310., 10.], atol=1e-5)
+    limited = measure([825., 825.])
+    assert limited["excluded_at_limit"] == 2 and limited["mean"] is limited["std"] is None
+    for start in (300., 350.):
+        unknown = measure([300.], start, 0., normalization=[1., 0., 0.])
+        assert unknown["excluded_undetermined"] == 1 and unknown["mean"] is unknown["std"] is None
+    regional = measure([825., 825.], region_mask=[[True, True]], region_parameters=["temperature"])
+    assert regional["source"] == "region" and regional["state"] == "Upper" and regional["value"] == 500.
+    fixed = measure([300., 320.], fit_temperature=False)
+    assert fixed["source"] == "fixed" and fixed["state"] == "Fixed" and fixed["value"] == 300.
+    assert regional["std"] is fixed["std"] is None
+
+    # One usable bin per pixel, enough for the region alone.
+    hot = [825.] * energy.size
+    empty = measure(hot, sparse=True)
+    assert empty["mean_count"] == 0 and empty["mean"] is empty["std"] is None
+    shared = measure(hot, sparse=True, region_mask=[[True] * energy.size], region_parameters=["temperature"])
+    assert shared["finite_count"] == 0 and shared["state"] == "Upper" and shared["value"] == 500.
+    held = measure(hot, sparse=True, fit_temperature=False)
+    assert held["finite_count"] == 0 and held["state"] == "Fixed" and held["value"] == 300.
 
 
 def _check_publication(root, mode, failure, monkeypatch):
@@ -582,6 +639,7 @@ def _check_reference_density():
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
         expected = tool(*args, reference, config)
+        assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
         options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)
         assert tool(*args, reference, options) == expected
         if tool is server.calibrate_counts:
