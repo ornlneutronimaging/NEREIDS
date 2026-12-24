@@ -478,7 +478,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
         let dof = fit.report.as_ref().unwrap().degrees_of_freedom;
         gui.get_by_label_contains(&format!("· {dof} degrees of freedom"));
-        if panel == "Transmission" {
+        if gui.state().state.fit_input == crate::state::FitInput::NormalizedTransmission {
             let mut view = fit.clone();
             let r = std::sync::Arc::make_mut(view.report.as_mut().unwrap());
             r.degrees_of_freedom = 0;
