@@ -370,6 +370,25 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
 
 def test_temperature_second_minimum():
     isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
+    items = [(isotope, .0002)]
+    geometry = dict(t0_us=0., flight_path_m=10.)
+    counts = engine.Dataset.counts([1794, 2950], [10000, 10000], [161.644, 162.044, 162.444],
+                                   exposure_ratio=1., **geometry)
+    ratios = engine.Dataset.transmission([.172, .171], [.01, .01], times_us=[161.514, 161.814], **geometry)
+    for data in (counts, ratios):
+        settings = engine.defaults.fit(data, items)
+        settings.instrument = "None"
+        settings.spectrum.temperature = engine.Param.free(1., 1., None)
+        settings.spectrum.groups[0].density = engine.Param.fixed(.0002)
+        if data is ratios:
+            settings.spectrum.normalization[0] = engine.Param.fixed(1.)
+        result = engine.fit(data, engine.Selection.pixel(0, 0), items, settings)
+        assert result.statistic < .001
+        assert cases.estimate(result, "temperature").value == pytest.approx(293.6, abs=.2)
+
+
+def _temperature_retry_limits():
+    isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
     sample = np.array([6309, 1977, 1580, 5397, 8660, 9460])
     data = engine.Dataset.counts(sample, np.full(6, 10000), 160. + .8 * np.arange(7),
                                  exposure_ratio=1., t0_us=0., flight_path_m=10.)
@@ -395,6 +414,7 @@ def test_temperature_second_minimum():
 
 @pytest.mark.server(tier="slow", reason="Cold and hot thermometry fits across three exposure levels")
 def test_temperature_retry_keeps_better_statistic():
+    _temperature_retry_limits()
     isotope = nereids.create_resonance_data(26, 56, 55., .5,
         [(20., .5, .02, .1), (35., .5, .04, .1), (60., .5, .08, .1)], formalism="slbw")
     edges = np.arange(88., 168.01, .8)

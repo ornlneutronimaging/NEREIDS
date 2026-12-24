@@ -1425,12 +1425,12 @@ source = "With two billion open counts and sixteen excess sample counts, the rel
 
 ["tests/test_counts.py::test_temperature_second_minimum"]
 kind = "consistency"
-source = "Rounded sample counts from a 20 eV SLBW line at 300 K and 0.00025 atoms/barn, averaged in six 0.8 microsecond bins at 10 m. Both objectives are below 0.001 near truth and above 245 at the lower limit."
+source = "A 20 eV SLBW line at 293.6 K and 0.0002 atoms/barn at 10 m. Rounding two bin means to counts and two point transmissions to four decimals gives objectives below 0.001 near truth and above 350 at 1 K."
 
 ["tests/test_counts.py::test_temperature_retry_keeps_better_statistic"]
 tier = "slow"
 kind = "consistency"
-source = "At level zero with fixed response, the first repeated iteration marks a retry. Both paths must improve at least one fit. With density and normalization fixed, 2000 K gives deviance below 0.001 on level one. With a free storage fraction the 300 K spectrum improves by over 6800, while the two starts at 8 K differ by less than one deviance unit."
+source = "Six bins at 300 K check cancellation and the shared iteration limit during a retry. At level zero with fixed response, the first repeated iteration marks a retry. Both paths must improve at least one fit. With density and normalization fixed, 2000 K gives deviance below 0.001 on level one. With a free storage fraction the 300 K spectrum improves by over 6800, while the two starts at 8 K differ by less than one deviance unit."
 
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
