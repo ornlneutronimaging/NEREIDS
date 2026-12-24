@@ -71,6 +71,17 @@ def check_ratio_warning(reference):
             temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
             normalization=[(1., 0., 10.), 0., 0.], region_mask=[[True, True, False]]))
     assert len(messages) == 1 and "may bias the fit" in region.region_fit.provenance.warnings[0]
+    assert len(region.provenance.warnings) == 1 and "pixel" not in region.provenance.warnings[0]
+    # Each pixel has two bins with four effective counts. The region has four such bins.
+    values = np.full((4, 1, 2), .75)
+    errors = np.full_like(values, .375)
+    errors[::2, 0, 0] = errors[1::2, 0, 1] = np.inf
+    opts = dict(settings, normalization=[(1., 0., 10.), 0., 0.], fix_densities=True)
+    args = ("map", times, values, errors, [(items[0][0], 0.)])
+    assert not analysis.map(*transmission(*args, **opts)).provenance.as_dict().get("warnings")
+    with pytest.warns(UserWarning, match="shared region.*4 effective counts per bin across 4") as notes:
+        region = analysis.map(*transmission(*args, region_mask=[[True, True]], **opts))
+    assert len(notes) == 1 and region.fitted.all()
 
 
 def estimate(report, name):

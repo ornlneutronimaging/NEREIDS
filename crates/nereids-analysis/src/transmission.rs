@@ -597,6 +597,7 @@ pub(super) fn map(
             let result = f
                 .map(|f| {
                     if !control.relative_weights
+                        && f.parameters.iter().any(|p| p.bound != ActiveBound::Fixed)
                         && low_counts(y, data.sigma, data.excluded).is_some()
                     {
                         low += 1;

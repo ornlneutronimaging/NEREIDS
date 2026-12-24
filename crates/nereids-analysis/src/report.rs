@@ -349,32 +349,27 @@ pub(super) fn warn_ratio(
     low: Option<(f64, usize)>,
     pixels: Option<usize>,
 ) {
-    let mut detail = Vec::new();
-    if let Some((m, n)) = low {
+    let detail = if let Some((m, n)) = low {
         let which = if pixels.is_some() {
             "shared region, "
         } else {
             ""
         };
         let unit = if m.round() == 1. { "count" } else { "counts" };
-        detail.push(format!(
-            "{which}about {m:.0} effective {unit} per bin across {n} fitted bins"
-        ));
-    }
-    if let Some(count @ 1..) = pixels {
+        format!("{which}about {m:.0} effective {unit} per bin across {n} fitted bins")
+    } else if let Some(count @ 1..) = pixels {
         let unit = if count == 1 {
             "pixel meets"
         } else {
             "pixels meet"
         };
-        detail.push(format!("{count} {unit} the low-count condition"));
-    }
-    if !detail.is_empty() {
-        let message = detail.join(", ");
-        std::sync::Arc::make_mut(p).warnings.push(format!(
-            "If these uncertainties were computed from the same counts, low counts may bias the fit ({message}) — fit the original counts or use fewer, wider bins."
-        ));
-    }
+        format!("{count} {unit} the low-count condition")
+    } else {
+        return;
+    };
+    std::sync::Arc::make_mut(p).warnings.push(format!(
+        "If these uncertainties were computed from the same counts, low counts may bias the fit ({detail}) — fit the original counts if they are whole counts with bin edges, or use fewer, wider bins."
+    ));
 }
 
 pub(super) fn spectrum_low(
@@ -396,5 +391,6 @@ pub(super) fn warn_map(
     if let Some(f) = fit {
         warn_ratio(&mut f.provenance, shared, None);
     }
-    warn_ratio(&mut out.provenance, shared, Some(pixels));
+    warn_ratio(&mut out.provenance, shared, Some(0));
+    warn_ratio(&mut out.provenance, None, Some(pixels));
 }

@@ -373,7 +373,7 @@ def _process_single_spectrum(base, manifest, output_dir, notes=None):
     result = fit(*args)
     energies, observed = _fit_observations(args)
     if output_dir is None:
-        return {}
+        return {"warnings": getattr(result.provenance, "warnings", [])}
     densities = result.estimates[:len(names)]
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
@@ -409,7 +409,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
     if result.domain_excluded.shape == energies.shape:
         energies[result.domain_excluded] = np.nan
     if output_dir is None:
-        return {}
+        return {"warnings": getattr(result.provenance, "warnings", [])}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     groups = result.provenance.settings.spectrum.groups

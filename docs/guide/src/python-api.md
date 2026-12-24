@@ -250,8 +250,9 @@ bins is below 1.5 times their number. This estimates the effective count per
 bin only when uncertainties came from the same counts. Independent errors
 can trigger the warning too. Deep lines and narrow windows can still give
 biased densities above this threshold. The warning leaves the fit unchanged.
-Use the original counts or combine counts into fewer, wider bins before
-normalizing. A map reports how many fitted pixels meet the condition.
+Fit the original counts if they are whole counts with bin edges, or combine
+counts into fewer, wider bins before normalizing. A map counts only pixels
+with a free parameter and reports the shared regional fit separately.
 
 To share a normalization across a counts map, fit the region, then hold its estimate fixed at the same reference energy. With counts settings and a free first normalization coefficient:
 
