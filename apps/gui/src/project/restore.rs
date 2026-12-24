@@ -20,7 +20,6 @@ pub(super) fn state_from_snapshot(
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
     state.calibration = None;
-    state.calibration_report = None;
     state.calibration_source = Default::default();
     state.unweighted = snap.unweighted;
 
@@ -108,6 +107,8 @@ pub(super) fn state_from_snapshot(
         state.geometry.time_zero_us = snap.delay_us.is_finite().then_some(snap.delay_us);
         state.apply_calibration(c, snap.reports.calibration);
         state.calibration_source.path = snap.calibration_source.map(Into::into);
+    } else {
+        state.calibration_report = snap.reports.calibration;
     }
     let geometry_changed = state.calibration.is_none()
         && (length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits());
