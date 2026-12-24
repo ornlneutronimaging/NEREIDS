@@ -21,7 +21,7 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
             .map(str::len)
             .sum::<usize>()
             + offset;
-        let mut invalid = text.to_owned();
+        let mut invalid: String = text.split_inclusive('\n').take(4).collect();
         invalid.replace_range(start..start + width, &format!("{:width$}", -1));
         let error = parse_endf(&invalid).unwrap_err().to_string();
         assert!(error.contains(&format!("negative {name}")), "{error}");
