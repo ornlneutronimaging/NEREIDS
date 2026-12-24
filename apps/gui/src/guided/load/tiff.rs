@@ -245,7 +245,11 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                     crate::notice::Operation::Axis,
                     format!(
                         "{name} has the wrong number of rows. {}",
-                        reading(sidecar, false)
+                        if sidecar {
+                            reading(true, false)
+                        } else {
+                            "Use one centre per frame or one more edge than frames.".into()
+                        }
                     ),
                     e.to_string(),
                     Some(crate::notice::Action::Spectrum),

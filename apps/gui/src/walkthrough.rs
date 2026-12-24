@@ -259,6 +259,12 @@ fn measured_tiff_axis_and_normalization() {
             number(&mut test, "Time origin", 100.);
             step(&mut test, GuidedStep::Load);
             test.get_by_label_contains("No bin starts after light arrives");
+            test.state_mut().state.expert = true;
+            activate(&mut test, Role::RadioButton, "Energy (eV)");
+            std::fs::write(&times, "97\n98\n99\n").unwrap();
+            press(&mut test, "Reload files");
+            dispatch(&mut test, Role::Button, "Replace");
+            test.get_by_label_contains("times.txt has the wrong number of rows. Use one centre");
         }
     }
     let mut refused = start();
