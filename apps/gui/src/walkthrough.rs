@@ -537,8 +537,11 @@ fn both_panels_fit_and_restore_a_pixel() {
             assert!(gui.get_by_label("Cancel").is_focused());
         }
         if let Some(key) = key {
+            gui.state_mut().state.close_after_save = true;
             gui.key_press(key);
-            gui.run_steps(3);
+            gui.step();
+            assert!(!gui.state().state.close_after_save);
+            gui.run_steps(2);
             assert!(gui.state().state.confirm.is_none());
             assert!(gui.state().state.job.is_none());
             assert_eq!(std::fs::read(&saved).unwrap(), b"earlier document");

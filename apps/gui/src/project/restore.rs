@@ -698,12 +698,22 @@ pub(super) fn state_from_snapshot(
         || detected_drift.is_some();
     state.notices.source = state.guided_step;
     if warning {
+        let summary = [
+            Some(calibration_notice.as_str()),
+            response_notice,
+            exposure_notice,
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         state.notices.warn(
-            (!calibration_notice.is_empty())
-                .then_some(calibration_notice.as_str())
-                .or(response_notice)
-                .or(exposure_notice)
-                .unwrap_or(crate::notice::operation::PROJECT_WARNING),
+            if summary.is_empty() {
+                crate::notice::operation::PROJECT_WARNING
+            } else {
+                &summary
+            },
             status,
             crate::notice::Action::Review,
         );

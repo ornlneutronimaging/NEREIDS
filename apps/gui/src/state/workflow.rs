@@ -41,6 +41,24 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
+    pub(crate) fn clear_calibration(&mut self) {
+        self.calibration_report = None;
+        if let Some(cal) = self.calibration.take() {
+            let notices = &mut self.notices;
+            for message in crate::guided::analyze::results::undetermined(&cal) {
+                for n in notices.active.iter_mut().chain([&mut notices.latest]) {
+                    if let Some(rest) = n.summary.strip_prefix(&message) {
+                        n.summary = rest.trim_start().to_owned();
+                    }
+                }
+            }
+            notices.active.retain(|n| !n.summary.is_empty());
+            if notices.latest.summary.is_empty() {
+                notices.latest = crate::notice::Notices::default().latest;
+            }
+        }
+    }
+
     pub(crate) fn reference_for(
         &self,
         panel: &nereids_analysis::FitSettings,

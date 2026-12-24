@@ -136,7 +136,8 @@ Choose **Export**, select a folder and choose **Export results**. HDF5 maps
 store each pixel’s `degrees_of_freedom` beside `reduced_deviance` for counts,
 `reduced_chi_squared` for weighted transmission or `residual_variance` for
 unweighted transmission. The HDF5 file and `fit-settings.json` both record
-the `unweighted` flag. Counts also retain `half_deviance`. Missing values
+the `unweighted` flag. For older maps without a report, HDF5 writes
+`reduced_statistic` and omits the flag. Counts also retain `half_deviance`. Missing values
 are NaN. Older exports called the reduced transmission statistic `chi_squared`.
 
 Use **Save** to keep the project. Embed the data if the original files will

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   add `reduced_deviance` alongside `half_deviance`.
 - Save As asks before replacing a project at a different final filename.
   Projects can retain undetermined calibration parameters.
+  Earlier development builds cannot open a project saved with such a value.
 
 - Excluded bins now appear as gaps in fitted spectra. Predicted counts use
   NaN in arrays and null in JSON. Repeat the fit to replace zeros stored by

@@ -355,8 +355,7 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
             || state.resolution_mode != state.fm_resolution_mode)
     {
         state.before_calibration = None;
-        state.calibration = None;
-        state.calibration_report = None;
+        state.clear_calibration();
         state.resolution_enabled = enabled;
         state.resolution_mode = state.fm_resolution_mode.clone();
         let response = if enabled {

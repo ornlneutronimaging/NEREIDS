@@ -615,10 +615,10 @@ fn export_hdf5(
             || maps.chi_squared_map.mapv(|_| f64::NAN),
             nereids_analysis::degrees_of_freedom_map,
         );
-        let name = if maps.unweighted(state.uncertainty_is_estimated) {
-            "residual_variance"
-        } else {
-            "reduced_chi_squared"
+        let name = match &maps.report {
+            None => "reduced_statistic",
+            Some(report) if report.unweighted => "residual_variance",
+            Some(_) => "reduced_chi_squared",
         };
         vec![(name, &maps.chi_squared_map)]
     };

@@ -268,6 +268,8 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     let (cal, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
     worker.calibration = Some(cal);
     worker.calibration_report = Some(report);
+    worker.input_mode = crate::state::InputMode::TiffPair;
+    worker.restore_exposure(1., 1., None, Some(false));
     let file = dir.join("reference.nrd.h5");
     crate::project::on_save_project_picked(
         &mut worker,
@@ -282,7 +284,17 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     page.run_steps(3);
     page.get_by_label_contains("The calibration could not determine the time origin.");
     drop(page);
-    let cal = restored.calibration.unwrap();
+    assert!(restored.notices.latest.summary.contains("no exposure"));
+    let cal = restored.calibration.clone().unwrap();
+    restored.clear_calibration();
+    let mut page = Harness::builder().build_ui(|ui| crate::notice::present(ui, &mut restored));
+    page.run_steps(3);
+    page.get_by_label_contains("no exposure");
+    assert!(
+        page.query_by_label_contains("could not determine")
+            .is_none()
+    );
+    drop(page);
     assert_eq!(
         cal.active_bounds,
         [Some(
@@ -313,6 +325,7 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
         (FitPath::Counts, "reduced_deviance"),
         (FitPath::Transmission, "reduced_chi_squared"),
         (FitPath::Transmission, "residual_variance"),
+        (FitPath::Transmission, "reduced_statistic"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut map = report.clone();
@@ -320,7 +333,7 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
         map.unweighted = name == "residual_variance";
         map.statistic[[0, 0]] = 54.;
         map.degrees_of_freedom[[0, 0]] = 30;
-        let (view, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(map));
+        let (mut view, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(map));
         let mut gui = Harness::builder().build_ui(|ui| {
             crate::guided::result_widgets::summary_card(ui, &view, false, counts.as_ref());
         });
@@ -332,6 +345,15 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
             "per degree of freedom 1.8"
         });
         drop(gui);
+        if name == "reduced_statistic" {
+            view.density_maps = (0..view.density_count())
+                .map(|i| view.density_plane(i, false).unwrap().clone())
+                .collect();
+            view.uncertainty_maps = (0..view.density_count())
+                .map(|i| view.density_plane(i, true).unwrap().clone())
+                .collect();
+            view.report = None;
+        }
         let mut state = crate::state::AppState {
             spatial_result: Some(Arc::new(view)),
             counts_spatial: counts,
@@ -342,6 +364,18 @@ fn check_statistics(report: &nereids_analysis::MapReport) {
         crate::guided::result_widgets::run_export(&mut state);
         let output = hdf5::File::open(dir.path().join("nereids_results.hdf5")).unwrap();
         let first = |name| output.dataset(name).unwrap().read_raw::<f64>().unwrap()[0];
+        if name == "reduced_statistic" {
+            assert_eq!(first(name), 1.8);
+            assert!(first("degrees_of_freedom").is_nan());
+            assert!(
+                !output
+                    .attr_names()
+                    .unwrap()
+                    .iter()
+                    .any(|n| n == "unweighted")
+            );
+            continue;
+        }
         let record: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.path().join("fit-settings.json")).unwrap())
                 .unwrap();

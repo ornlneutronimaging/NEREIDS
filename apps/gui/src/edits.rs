@@ -138,6 +138,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
         1 => {
             if let Confirm::Replace(_, run) = prompt {
                 run(s);
+                s.close_after_save &= s.is_saving;
             }
         }
         2 => {
@@ -153,7 +154,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         0 if !response.should_close() => s.confirm = Some(prompt),
-        _ => {}
+        _ => s.close_after_save = false,
     }
 }
 
