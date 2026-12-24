@@ -458,35 +458,17 @@ pub fn calibrate_counts_with_control(
             "reference densities require a fixed value or finite tolerance",
         ));
     }
-    let (cal, stats, _) = fit_reference(data, reference, &config, None, control)?;
+    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, None)?;
     Ok((cal, stats))
 }
 
-pub(crate) fn fit_moderator(
-    data: &CountsData,
-    scale: EnergyScale,
-    config: &CountsConfig,
-    moderator: &Moderator<Parameter>,
-    keep_spectra: bool,
-    control: &FitControl,
-) -> Result<CountsFit, CountsError> {
-    let reference = Reference {
-        composition: config.groups.clone(),
-        temperature_k: config.temperature.initial,
-        t0_us: Parameter::fixed(scale.t0_us),
-        flight_path_m: Parameter::fixed(scale.flight_path_m),
-        kernel: CalibrationKernel::Moderator(moderator.clone()),
-    };
-    let (_, _, result) = fit_reference(data, &reference, config, Some(keep_spectra), control)?;
-    Ok(result.unwrap())
-}
-
-fn fit_reference(
+pub(crate) fn fit_reference(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
     keep_spectra: Option<bool>,
     control: &FitControl,
+    retry: Option<(&CountsFit, f64)>,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
     for (i, p) in geometry.iter_mut().enumerate() {
@@ -516,9 +498,10 @@ fn fit_reference(
 
     let plans = group_plans(config)?;
     let sources_at = |level| Prepared::sources_at(&plans, reference.temperature_k, level);
-    let sources = sources_at(0)?;
+    let level = retry.map_or(0, |(fit, _)| fit.refinement_level);
+    let sources = sources_at(level)?;
     let mut model = CalibrationModel {
-        level: 0,
+        level,
         workers: calibration_workers(
             control.threads,
             data.open.len(),
@@ -560,6 +543,10 @@ fn fit_reference(
     )?;
     model.parameter_names = &parameter_names;
     let mut offset = 0;
+    if let Some((fit, temperature)) = retry {
+        offset = fit.iterations;
+        fit.seed_temperature(&mut start[model.geometry.len()..], temperature);
+    }
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
         let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
@@ -633,6 +620,11 @@ fn fit_reference(
         let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit, data.exposure_ratio)?;
         if shift.is_some_and(|s| s <= 0.1) || (model.level > 0 && shift.is_none()) {
             break (fit, shift, fraction);
+        }
+        if retry.is_some() {
+            return Err(CountsError::InvalidInput(
+                "temperature retry requires a finer grid",
+            ));
         }
         if model.level == 3 {
             let shift = shift.unwrap();

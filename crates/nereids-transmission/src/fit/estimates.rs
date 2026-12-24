@@ -1,6 +1,33 @@
 use super::*;
 
 impl TransmissionFit {
+    pub(super) fn grid_resolved(&self, has_free: bool) -> bool {
+        let pinned = has_free && self.parameters.iter().all(|p| p.bound != ActiveBound::Free);
+        !(pinned && self.refinement_level == 0) && self.max_grid_shift.is_none_or(|s| s <= 0.1)
+    }
+
+    pub(super) fn retry_start(&self, model: &Prepared, noise: f64) -> Option<Vec<f64>> {
+        let free = self
+            .parameters
+            .iter()
+            .filter(|p| p.bound != ActiveBound::Fixed);
+        let (j, t) = free
+            .clone()
+            .enumerate()
+            .find(|(_, p)| p.role == Role::Temperature)?;
+        let error = t.standard_error.map(|s| s * noise);
+        let temperature =
+            nereids_core::solver::temperature_restart(t.value, error, model.bounds[j])?;
+        let mut start = model.start.clone();
+        start[j] = temperature;
+        for (x, p) in start.iter_mut().zip(free) {
+            if matches!(p.role, Role::Density(_)) {
+                *x = p.value;
+            }
+        }
+        Some(start)
+    }
+
     pub fn bound_parameters(&self) -> impl Iterator<Item = &str> {
         self.parameters
             .iter()

@@ -1,7 +1,7 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
-use nereids_core::solver::FitControl;
+use nereids_core::solver::{FitControl, TEMPERATURE_GAIN, temperature_restart};
 use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
@@ -158,15 +158,7 @@ pub fn fit_counts_with_control(
 ) -> Result<CountsFit, CountsError> {
     data.validate()?;
     let config = config.with_rates(data)?;
-    solve(
-        data,
-        calibration,
-        &config,
-        &mut Vec::new(),
-        &data.observed(),
-        true,
-        control,
-    )
+    solve(data, calibration, &config, &mut Vec::new(), true, control)
 }
 
 pub(crate) fn grid_shift(
@@ -260,8 +252,7 @@ fn solve<'a>(
     calibration: &Calibration,
     config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
-    observed: &[Option<u64>],
-    keep_spectra: bool,
+    keep: bool,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -290,17 +281,69 @@ fn solve<'a>(
     {
         return Err(CountsError::EmptyDensityArm("sample"));
     }
+    let fit = solve_once(data, calibration, config, levels, keep, control, None)?;
+    let t = config.temperature;
+    let Some(start) =
+        temperature_restart(fit.temperature_k, fit.temperature_error, (t.lower, t.upper))
+    else {
+        return Ok(fit);
+    };
+    if fit.iterations >= control.max_iterations {
+        return Ok(fit);
+    }
+    // Fitting the moderator can move integration nodes enough to mimic small gains.
+    const MODERATOR_GAIN: f64 = 1.;
+    let threshold = if fit.fitted_calibration.is_some() {
+        MODERATOR_GAIN
+    } else {
+        TEMPERATURE_GAIN
+    };
+    let retry = Some((&fit, start));
+    match solve_once(data, calibration, config, levels, keep, control, retry) {
+        Ok(other)
+            if other.termination == crate::CountsTermination::Stationary
+                && other.refinement_level == fit.refinement_level
+                && 2. * (fit.half_deviance - other.half_deviance) > threshold =>
+        {
+            Ok(other)
+        }
+        Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
+        _ => Ok(fit),
+    }
+}
+
+impl CountsFit {
+    pub(crate) fn seed_temperature(&self, start: &mut [f64], temperature: f64) {
+        let n = self.densities.len();
+        start[..n].copy_from_slice(&self.densities);
+        start[n] = temperature;
+    }
+}
+
+fn solve_once<'a>(
+    data: &CountsData,
+    calibration: &Calibration,
+    config: &'a CountsConfig,
+    levels: &mut Vec<Arc<Prepared<'a>>>,
+    keep_spectra: bool,
+    control: &FitControl,
+    retry: Option<(&CountsFit, f64)>,
+) -> Result<CountsFit, CountsError> {
     if let Some(m) = &config.moderator
         && m.shape.iter().any(|p| p.free())
     {
-        return crate::calibrate::fit_moderator(
-            data,
-            calibration.energy_scale,
-            config,
-            m,
-            keep_spectra,
-            control,
-        );
+        let scale = calibration.energy_scale;
+        let reference = crate::Reference {
+            composition: config.groups.clone(),
+            temperature_k: config.temperature.initial,
+            t0_us: crate::Parameter::fixed(scale.t0_us),
+            flight_path_m: crate::Parameter::fixed(scale.flight_path_m),
+            kernel: crate::CalibrationKernel::Moderator(m.clone()),
+        };
+        let keep = Some(keep_spectra);
+        let (_, _, result) =
+            crate::calibrate::fit_reference(data, &reference, config, keep, control, retry)?;
+        return Ok(result.unwrap());
     }
     let resolved = initial_moderator(config, calibration)?;
     let calibration = resolved.as_ref().unwrap_or(calibration);
@@ -315,8 +358,14 @@ fn solve<'a>(
         .iter()
         .map(|p| (p.lower, p.upper))
         .collect();
-    let mut level = 0;
     let mut offset = 0;
+    let mut level = 0;
+    if let Some((fit, temperature)) = retry {
+        offset = fit.iterations;
+        level = fit.refinement_level;
+        fit.seed_temperature(&mut start, temperature);
+    }
+    let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
@@ -348,6 +397,11 @@ fn solve<'a>(
         let pinned = shift.is_none() && bounds.iter().any(|(lo, hi)| lo < hi);
         if !(level == 0 && pinned) && shift.is_none_or(|s| s <= 0.1) {
             break (model, fit, shift);
+        }
+        if retry.is_some() {
+            return Err(CountsError::InvalidInput(
+                "temperature retry requires a finer grid",
+            ));
         }
         if level == 3 {
             let shift = shift.unwrap();
@@ -586,7 +640,6 @@ pub fn visit_counts_pixels<
                     calibration,
                     config,
                     &mut cache.levels,
-                    &region.observed(),
                     config.keep_map_spectra,
                     local,
                 )

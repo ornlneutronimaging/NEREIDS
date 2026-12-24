@@ -368,6 +368,139 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
         engine.map(*cases.counts("map", beam, beam, [100., 101.], [], progress=interrupt, **options))
 
 
+def test_temperature_second_minimum():
+    isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
+    items = [(isotope, .0002)]
+    geometry = dict(t0_us=0., flight_path_m=10.)
+    counts = engine.Dataset.counts([1794, 2950], [10000, 10000], [161.644, 162.044, 162.444],
+                                   exposure_ratio=1., **geometry)
+    ratios = engine.Dataset.transmission([.172, .171], [.01, .01], times_us=[161.514, 161.814], **geometry)
+    for data in (counts, ratios):
+        settings = engine.defaults.fit(data, items)
+        settings.instrument = "None"
+        settings.spectrum.temperature = engine.Param.free(1., 1., None)
+        settings.spectrum.groups[0].density = engine.Param.fixed(.0002)
+        if data is ratios:
+            settings.spectrum.normalization[0] = engine.Param.fixed(1.)
+        result = engine.fit(data, engine.Selection.pixel(0, 0), items, settings)
+        assert result.statistic < .001
+        assert cases.estimate(result, "temperature").value == pytest.approx(293.6, abs=.2)
+
+
+def _temperature_retry_limits():
+    isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
+    sample = np.array([6309, 1977, 1580, 5397, 8660, 9460])
+    data = engine.Dataset.counts(sample, np.full(6, 10000), 160. + .8 * np.arange(7),
+                                 exposure_ratio=1., t0_us=0., flight_path_m=10.)
+    for path in ("counts", "transmission"):
+        settings = engine.defaults.fit(data, [isotope], path=path)
+        settings.instrument = "None"
+        settings.spectrum.temperature = engine.Param.free(293.6, 1., None)
+        args = data, engine.Selection.pixel(0, 0), [isotope], settings
+        steps = []
+        result = engine.fit(*args, progress=lambda i, *_: steps.append(i))
+        assert result.statistic < .001
+        assert cases.estimate(result, "temperature").value == pytest.approx(300., abs=.2)
+        assert steps == sorted(steps) and steps[-1] == result.iterations
+
+        used = next(a for a, b in zip(steps, steps[1:]) if a == b)
+        with pytest.raises((nereids.CountsDidNotConverge, nereids.TransmissionDidNotConverge)) as stop:
+            engine.fit(*args, progress=lambda i, *_: i > used)
+        assert stop.value.cancelled and stop.value.iterations == used + 1
+        settings.max_iterations = used + 1
+        limited = engine.fit(*args)
+        assert limited.iterations == used and cases.estimate(limited, "temperature").value == 1.
+
+
+@pytest.mark.server(tier="slow", reason="Cold and hot thermometry fits across three exposure levels")
+def test_temperature_retry_keeps_better_statistic():
+    _temperature_retry_limits()
+    isotope = nereids.create_resonance_data(26, 56, 55., .5,
+        [(20., .5, .02, .1), (35., .5, .04, .1), (60., .5, .08, .1)], formalism="slbw")
+    edges = np.arange(88., 168.01, .8)
+    geometry = dict(t0_us=0., flight_path_m=10., exposure_ratio=1.)
+    items = [(isotope, .0003)]
+    pixel = engine.Selection.pixel(0, 0)
+    won = set()
+    for temperature in (5., 20., 50., 100., 600., 1000., 2000.):
+        for exposure in (50, 300, 10000):
+            beam = np.full(100, exposure)
+            template = engine.Dataset.counts(beam, beam, edges, **geometry)
+            truth = engine.defaults.fit(template, items)
+            truth.instrument = "None"
+            truth.spectrum.temperature = engine.Param.fixed(temperature)
+            expected = engine.predict_bins(template, items, truth, expected_open=beam, level=1)[1]
+            data = engine.Dataset.counts(np.rint(expected).astype(int), beam, edges, **geometry)
+            for path in ("counts", "transmission"):
+                settings = engine.defaults.fit(data, [isotope], path=path)
+                settings.instrument = "None"
+                settings.spectrum.temperature = engine.Param.free(293.6, 1., None)
+                history = []
+                result = engine.fit(data, pixel, [isotope], settings,
+                                    progress=lambda i, _, cost: history.append((i, cost)))
+                if result.grid.level == 0:
+                    for (i, first), (j, _) in zip(history, history[1:]):
+                        if i == j:
+                            assert result.statistic <= first + 1e-8
+                            if first - result.statistic > 1e-5:
+                                won.add(path)
+                            break
+            if temperature == 2000. and exposure == 10000:
+                settings = engine.defaults.fit(data, items, path="counts")
+                settings.instrument = "None"
+                settings.spectrum.groups[0].density = engine.Param.fixed(.0003)
+                settings.spectrum.normalization[0] = engine.Param.fixed(1.)
+                settings.spectrum.temperature = engine.Param.free(3., 1., None)
+                result = engine.fit(data, pixel, items, settings)
+                assert result.grid.level == 1 and result.statistic < .001
+                assert cases.estimate(result, "temperature").value == pytest.approx(2000., abs=.2)
+    assert won == {"counts", "transmission"}
+    _moderator_temperature_retry(pixel, geometry)
+
+
+def _moderator_temperature_retry(pixel, geometry):
+    isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
+    edges = np.arange(140., 182., .8)
+    beam = np.full(len(edges) - 1, 3_000_000)
+    template = engine.Dataset.counts(beam, beam, edges, **geometry)
+    fixed, free = engine.Param.fixed, engine.Param.free
+
+    def settings(density, temperature, fraction):
+        s = engine.defaults.fit(template, [(isotope, density)])
+        s.instrument = dict(Moderator=dict(energy_bounds=[2., 300.], grid_shape=[8, 64],
+            shape=[fixed(.48), fixed(.27), fixed(.2), fraction, fixed(0.), fixed(0.)]))
+        s.spectrum.temperature = temperature
+        s.uniform_flux = True
+        return s
+
+    def fit(data, start, uniform, progress=None):
+        config = settings(start, free(293.6, 1., None), free(0., 0., .3))
+        config.uniform_flux = uniform
+        return engine.fit(data, pixel, [(isotope, start)], config, progress=progress)
+
+    for temperature in (300., 8.):
+        truth = settings(.0001, fixed(temperature), fixed(.13))
+        truth.spectrum.groups[0].density = fixed(.0001)
+        truth.spectrum.normalization[0] = fixed(1.)
+        o, s = engine.predict_bins(template, [(isotope, .0001)], truth, expected_open=beam, level=3)
+        expected = beam * (s / o)
+        if temperature == 300.:
+            sample, incident = np.rint(expected).astype(int), beam
+        else:
+            rng = np.random.default_rng(327903)
+            sample, incident = rng.poisson(expected), rng.poisson(beam)
+        data = engine.Dataset.counts(sample, incident, edges, **geometry)
+        steps = []
+        result = fit(data, .001, temperature == 8., lambda i, *_: steps.append(i))
+        value = cases.estimate(result, "temperature").value
+        if temperature == 300.:
+            assert value == pytest.approx(300., abs=.01) and result.statistic < .001
+        else:
+            warm = fit(data, .0001, True)
+            assert value == 1. and steps[-1] > result.iterations
+            assert 0. < result.statistic - warm.statistic < 1.
+
+
 @pytest.mark.server(tier="slow", reason="160 joint thermometry fits")
 def test_joint_density_temperature_coverage():
     path = Path(__file__).resolve().parents[1] / "crates/nereids-counts/src/model_tests/thermal_counts.csv"
