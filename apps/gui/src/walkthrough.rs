@@ -232,7 +232,7 @@ fn measured_tiff_axis_and_normalization() {
         ),
         (
             "times.txt",
-            "microseconds for a plain list",
+            "Using microseconds for a plain list",
             "4 bin centres from 97 to 100 µs",
         ),
     ] {
@@ -261,11 +261,23 @@ fn measured_tiff_axis_and_normalization() {
             test.get_by_label_contains("No bin starts after light arrives");
         }
     }
+    let mut refused = start();
+    step(&mut refused, GuidedStep::Load);
+    pick(&mut refused, "Choose sample", &sample);
+    let wrong = dir.path().join("run_Spectra.txt");
+    std::fs::copy(&edges, &wrong).unwrap();
+    feedback::pick_path(&mut refused, "Spectrum file", &wrong);
+    refused.get_by_label_contains(
+        "run_Spectra.txt has the wrong number of rows. Assumed frame starts in seconds",
+    );
+    refused.get_by_label_contains("choose a copy named run.txt");
+    assert!(refused.state().state.load_error);
     step(&mut gui, GuidedStep::Load);
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick(&mut gui, "Spectrum file", &edges);
     gui.get_by_label_contains("Assumed counts");
+    gui.get_by_label_contains("Assumed microseconds for a plain list");
     gui.get_by_label_contains("5 bin edges from");
     assert!(!gui.state().state.load_error);
     press(&mut gui, "Continue to Set up");

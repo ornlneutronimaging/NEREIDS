@@ -743,6 +743,26 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         s.energies.as_ref().unwrap()[0],
         scale.energy_ev(scale.tof_us(1.).midpoint(scale.tof_us(2.)))
     );
+    let linked = dir.join("linked.nrd.h5");
+    let mut snapshot = crate::project::snapshot_from_state(s);
+    assert_eq!(snapshot.spectrum_values, Some(vec![1., 2., 3., 4., 5.]));
+    for has_axis in [true, false] {
+        nereids_io::project::save_project(&linked, &snapshot).unwrap();
+        let mut restored = start();
+        pick(&mut restored, "Open project", &linked);
+        step(&mut restored, GuidedStep::Load);
+        let state = &restored.state().state;
+        assert!(state.spectrum_path.is_some());
+        assert_eq!(state.spectrum_values(), snapshot.spectrum_values.as_ref());
+        let edges = restored.query_by_label("5 bin edges from 1 to 5 eV");
+        assert_eq!(edges.is_some(), has_axis);
+        assert!(
+            restored
+                .query_by_label_contains("microseconds for a plain list")
+                .is_none()
+        );
+        snapshot.spectrum_values = None;
+    }
     step(gui, GuidedStep::Analyze);
     press(gui, "Fit pixel");
     let state = &gui.state().state;

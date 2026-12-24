@@ -57,18 +57,29 @@ pub(super) fn kind_hint(ui: &mut egui::Ui, kind: InputMode, name: &str) {
     };
 }
 
+fn reading(starts: bool, selectable: bool) -> String {
+    if starts {
+        return "Assumed frame starts in seconds from _Spectra.txt. For a plain list, choose a copy named run.txt.".into();
+    }
+    let verb = if selectable { "Using" } else { "Assumed" };
+    format!(
+        "{verb} microseconds for a plain list. For frame starts, put one start time per frame, in seconds, in a copy named run_Spectra.txt."
+    )
+}
+
 pub(super) fn axis_hint(ui: &mut egui::Ui, state: &AppState, starts: bool) {
     use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
-    let energy = state.axis.unit == SpectrumUnit::EnergyEv;
-    if starts {
-        ui.label("Assumed frame starts in seconds from _Spectra.txt. For a plain list, remove that suffix and choose the file again.");
-    } else if !energy {
-        ui.label("Assumed microseconds for a plain list. For frame starts in seconds, rename to end in _Spectra.txt and choose the file again.");
-    }
     let v = &state.axis.values;
     let n = v.len();
     if n < 2 {
         return;
+    }
+    let energy = state.axis.unit == SpectrumUnit::EnergyEv;
+    if !energy {
+        ui.label(reading(
+            starts,
+            state.input_mode == InputMode::TransmissionTiff,
+        ));
     }
     let unit = if energy { "eV" } else { "µs" };
     let edges = state.axis.kind == SpectrumValueKind::BinEdges;
@@ -227,6 +238,19 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 );
                 state.axis.values = values;
                 state.notices.info("All data loaded".into());
+            }
+            Err(e @ nereids_io::error::IoError::ShapeMismatch(_)) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                state.notices.error(
+                    crate::notice::Operation::Axis,
+                    format!(
+                        "{name} has the wrong number of rows. {}",
+                        reading(sidecar, false)
+                    ),
+                    e.to_string(),
+                    Some(crate::notice::Action::Spectrum),
+                );
+                state.load_error = true;
             }
             Err(e) => {
                 state.notices.io(crate::notice::Operation::Axis, e);
