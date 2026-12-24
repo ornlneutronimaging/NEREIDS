@@ -58,12 +58,6 @@ impl PathField {
             let title = ui.heading(self.title);
             if let Some(file) = &self.replace {
                 ui.label(format!("Replace the existing file at {}?", file.display()));
-                if ui.button("Replace").clicked() && !confirming {
-                    if let DialogIntent::SaveTilePng { replace, .. } = intent {
-                        *replace = true;
-                    }
-                    step = Step::Picked(file.clone());
-                }
             } else if self.check.is_some() {
                 ui.label("Checking path…");
             } else {
@@ -109,6 +103,15 @@ impl PathField {
             let cancel = ui.button("Cancel");
             if confirming {
                 cancel.request_focus();
+            }
+            if let Some(file) = &self.replace {
+                let replace = ui.push_id("replace_path", |ui| ui.button("Replace")).inner;
+                if !confirming && replace.clicked() {
+                    if let DialogIntent::SaveTilePng { replace, .. } = intent {
+                        *replace = true;
+                    }
+                    step = Step::Picked(file.clone());
+                }
             }
             if cancel.clicked() {
                 step = Step::Cancel;
@@ -297,6 +300,35 @@ pub(super) fn exercise() {
     gui.run_steps(2);
     assert!(send.send(Ok((file.clone(), false))).is_err());
     assert_eq!(gui.state_mut().take_any(), None);
+    gui.state_mut()
+        .open_in_app(Mode::SaveFile, project(Linked).0, Default::default());
+    let existing = other.join("other.nrd.h5");
+    let (send, receive) = mpsc::channel();
+    gui.state_mut().active_in_app.as_mut().unwrap().1.check = Some(receive);
+    gui.run_steps(3);
+    let pos = gui.get_by_label("Cancel").rect().center();
+    let button = |pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: egui::Modifiers::NONE,
+    };
+    gui.event(Event::PointerMoved(pos));
+    gui.step();
+    gui.event(button(true));
+    gui.step();
+    assert!(gui.ctx.egui_is_using_pointer());
+    send.send(Ok((existing.clone(), true))).unwrap();
+    gui.step();
+    gui.get_by_label("Replace");
+    gui.event(button(false));
+    gui.run_steps(2);
+    assert_eq!(gui.state_mut().take_any(), None);
+    assert_eq!(fs::read(existing).unwrap(), b"before");
+    if gui.state().active_in_app.is_some() {
+        gui.key_press(Key::Escape);
+        gui.run_steps(2);
+    }
     #[cfg(unix)]
     {
         let link = folder.join("run_Spectra.txt");

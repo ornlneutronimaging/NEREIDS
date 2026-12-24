@@ -180,6 +180,11 @@ impl FileDialogs {
     }
 
     fn open(&mut self, mode: Mode, intent: DialogIntent, opts: DialogOptions) {
+        #[cfg(target_os = "linux")]
+        if let Some(req) = self.linux.active_native.as_mut() {
+            req.overlay_forced = true;
+            return;
+        }
         #[cfg(any(test, target_os = "linux"))]
         if self.active_in_app.is_some() || self.pending.is_some() {
             return;
@@ -202,10 +207,6 @@ impl FileDialogs {
 
         #[cfg(target_os = "linux")]
         {
-            if let Some(req) = self.linux.active_native.as_mut() {
-                req.overlay_forced = true;
-                return;
-            }
             match self.linux.tier.unwrap_or(LinuxTier::Native) {
                 LinuxTier::Native => self.open_native_worker(mode, intent, opts),
                 LinuxTier::InApp => self.open_in_app(mode, intent, opts),
