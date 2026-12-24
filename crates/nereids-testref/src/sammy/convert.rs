@@ -94,7 +94,7 @@ pub(super) fn sammy_to_resonance_data_multi(
 
     let mut result = Vec::new();
     for ((z, mut a), abundance, isotope_awr, target_spin, member_indices) in components {
-        let sg_indices: std::collections::HashSet<u32> = member_indices
+        let sg_indices: std::collections::BTreeSet<u32> = member_indices
             .iter()
             .map(|&i| inp.spin_groups[i].index)
             .collect();
