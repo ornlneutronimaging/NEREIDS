@@ -562,15 +562,18 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     let value = match quality.statistic {
         FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
     };
+    let warning = crate::notice::Action::Calibration;
+    let notices = &mut gui.state_mut().state.notices;
+    notices.warn("Old calibration", "Undetermined".into(), warning);
+    gui.run_steps(3);
     let before = Instant::now();
     gui.get_by_label("Calibrate reference pixel")
         .click_accesskit();
     feedback::settle_for(gui, Duration::from_secs(20));
     assert!(before.elapsed() < Duration::from_secs(20));
-    let message = gui
-        .state()
-        .state
-        .notices
+    let notices = &gui.state().state.notices;
+    assert!(notices.active.iter().all(|n| n.action != Some(warning)));
+    let message = notices
         .latest
         .detail
         .strip_prefix("Reference calibration applied with ")
