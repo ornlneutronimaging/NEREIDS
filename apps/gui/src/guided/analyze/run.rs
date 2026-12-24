@@ -396,7 +396,7 @@ mod tests {
     fn region_excludes_empty_bins() {
         let norm = NormalizedData {
             transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]).into(),
-            uncertainty: ndarray::arr3(&[[[1., 2.]], [[f64::INFINITY, f64::INFINITY]]]).into(),
+            uncertainty: ndarray::arr3(&[[[1., 2.]], [[1., 0.]]]).into(),
         };
         let mut state = AppState {
             energies: Some(vec![1., 2.]),

@@ -145,58 +145,55 @@ fn validate_counts<D: ndarray::Dimension>(
     })
 }
 
-/// Count absent transmissions and locate invalid uncertainties in acquisition order.
+pub fn missing_transmission(v: f64, s: f64) -> bool {
+    s == f64::INFINITY || v.is_nan() || v == 0. && (s == 0. || s.is_nan())
+}
+
 #[derive(Default)]
 pub struct TransmissionSupport {
-    missing: usize,
+    pub missing: usize,
     invalid: usize,
-    first: Option<(usize, usize, usize)>,
+    first: Option<((usize, usize), usize, bool)>,
 }
 
 impl TransmissionSupport {
-    pub fn record(&mut self, (row, column): (usize, usize), bin: usize, value: f64, sigma: f64) {
-        if value.is_nan() {
-            self.missing += 1;
-        } else if value.is_finite() && (sigma.is_nan() || sigma <= 0.) {
+    pub fn record(&mut self, p: (usize, usize), i: usize, v: f64, s: f64) -> bool {
+        if missing_transmission(v, s) {
+            self.missing += usize::from(s != f64::INFINITY);
+        } else if !v.is_finite() || s.is_nan() || s <= 0. {
             self.invalid += 1;
-            self.first.get_or_insert((row, column, bin));
+            self.first.get_or_insert((p, i, v.is_infinite()));
+        } else {
+            return true;
         }
+        false
     }
 
-    pub fn missing(self) -> Result<usize, IoError> {
-        if let Some((row, column, bin)) = self.first {
+    pub fn check(&self) -> Result<(), IoError> {
+        if let Some(((row, column), bin, infinite)) = self.first {
             return Err(IoError::InvalidUncertainty {
                 count: self.invalid,
                 row,
                 column,
                 bin,
+                infinite,
             });
         }
-        Ok(self.missing)
+        Ok(())
     }
 }
 
-/// Average selected pixels per bin and propagate independent standard uncertainties.
+type RegionData = (Vec<f64>, Vec<f64>, Vec<bool>, usize);
+
+/// Return per-bin means, uncertainties, gaps and the number of missing values.
 ///
-/// Non-finite observations and positive infinite uncertainties are excluded.
-/// The third vector marks bins without any usable pixels.
+/// None previews invalid bins as gaps. Fits supply a full mask or an empty slice.
 pub fn region_spectrum(
     transmission: ndarray::ArrayView3<'_, f64>,
     uncertainty: ndarray::ArrayView3<'_, f64>,
     pixels: impl IntoIterator<Item = (usize, usize)>,
-) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), IoError> {
-    region_spectrum_masked(transmission, uncertainty, pixels, &[]).map(|(data, _)| data)
-}
-
-type RegionData = (Vec<f64>, Vec<f64>, Vec<bool>);
-
-/// Return the region spectrum and the number of absent transmission values in selected bins.
-pub fn region_spectrum_masked(
-    transmission: ndarray::ArrayView3<'_, f64>,
-    uncertainty: ndarray::ArrayView3<'_, f64>,
-    pixels: impl IntoIterator<Item = (usize, usize)>,
-    excluded: &[bool],
-) -> Result<(RegionData, usize), IoError> {
+    excluded: Option<&[bool]>,
+) -> Result<RegionData, IoError> {
     let mut support = TransmissionSupport::default();
     if transmission.dim() != uncertainty.dim() {
         return Err(IoError::ShapeMismatch(
@@ -204,9 +201,15 @@ pub fn region_spectrum_masked(
         ));
     }
     let (bins, rows, columns) = transmission.dim();
+    if excluded.is_some_and(|m| !m.is_empty() && m.len() != bins) {
+        return Err(IoError::ShapeMismatch(
+            "Match the exclusion mask to the transmission spectrum.".into(),
+        ));
+    }
     let mut means = vec![0.; bins];
     let mut errors = vec![0_f64; bins];
     let mut counts = vec![0_usize; bins];
+    let mut gaps = vec![false; bins];
     for (y, x) in pixels {
         if y >= rows || x >= columns {
             return Err(IoError::InvalidParameter(
@@ -214,29 +217,35 @@ pub fn region_spectrum_masked(
             ));
         }
         for k in 0..bins {
-            if excluded.get(k) == Some(&true) {
+            if excluded.and_then(|m| m.get(k)) == Some(&true) {
                 continue;
             }
             let v = transmission[[k, y, x]];
             let s = uncertainty[[k, y, x]];
-            support.record((y, x), k, v, s);
-            if v.is_finite() && s.is_finite() && s > 0. {
-                means[k] += v;
-                errors[k] = errors[k].hypot(s);
+            if support.record((y, x), k, v, s) {
+                if counts[k] == 0 {
+                    (means[k], errors[k]) = (v, s);
+                } else {
+                    means[k] += v;
+                    errors[k] = errors[k].hypot(s);
+                }
                 counts[k] += 1;
+            } else if excluded.is_none() && !missing_transmission(v, s) {
+                gaps[k] = true;
             }
         }
     }
     for k in 0..bins {
-        if counts[k] > 0 {
+        gaps[k] |= counts[k] == 0;
+        if counts[k] > 1 {
             means[k] /= counts[k] as f64;
             errors[k] /= counts[k] as f64;
         }
     }
-    Ok((
-        (means, errors, counts.iter().map(|&n| n == 0).collect()),
-        support.missing()?,
-    ))
+    if excluded.is_some() {
+        support.check()?;
+    }
+    Ok((means, errors, gaps, support.missing))
 }
 
 /// Identify pixels with zero counts in every frame.

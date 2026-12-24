@@ -17,9 +17,10 @@ fn format_edge(value: &Option<f64>) -> String {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IoError {
-    /// Invalid uncertainties at finite transmission values.
-    #[error("Found {count} invalid {noun}, first at pixel ({row}, {column}), bin {number}. Supply positive uncertainties, mask the pixel or use positive infinity to omit a point.", noun = if *count == 1 { "uncertainty" } else { "uncertainties" }, number = bin + 1)]
+    /// Invalid transmission values or uncertainties in a selected spectrum.
+    #[error("Found {count} invalid {noun}, first at pixel ({row}, {column}), bin {number}. {problem} Use positive infinity as uncertainty to omit a point. Choose another region or correct the file. Python accepts pixel_mask and MCP accepts data.dead_pixels or data.mask_path.", noun = if *count == 1 { "point" } else { "points" }, number = bin + 1, problem = if *infinite { "Transmission must be finite." } else { "Supply a positive uncertainty." })]
     InvalidUncertainty {
+        infinite: bool,
         count: usize,
         row: usize,
         column: usize,

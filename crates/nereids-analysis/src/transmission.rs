@@ -545,9 +545,15 @@ pub(super) fn map(
     out: &mut MapReport,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<RegionalFit, AnalysisError> {
+    let region = input.settings.region_nuisance.as_ref();
+    if region.is_some_and(|r| r.included.dim() != out.status.dim()) {
+        return Err(AnalysisError::Input(
+            "Supply a regional selection matching the detector dimensions.".into(),
+        ));
+    }
     let bins = input.times.len();
     let mut valid = coords.to_vec();
-    let mut all_missing = vec![false; bins];
+    let mut missing = vec![false; bins];
     let mut absent = 0;
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
@@ -555,23 +561,14 @@ pub(super) fn map(
             values,
             uncertainty,
         } => {
-            let sigma = match uncertainty {
-                Uncertainty::Unweighted => None,
-                Uncertainty::Supplied(s) if s.dim() == values.dim() => Some(s.as_ref()),
-                _ => {
-                    return Err(AnalysisError::Input(
-                        "Supply one uncertainty for each transmission observation.".into(),
-                    ));
-                }
-            };
-            absent = dataset::check_map_pixels(input, values, sigma, &mut valid, out, omitted)?;
-            for (i, m) in all_missing.iter_mut().enumerate() {
-                *m = valid.iter().all(|&p| {
-                    omitted(i, p)
-                        || values[[i, p.0, p.1]].is_nan()
-                        || sigma.is_some_and(|s| s[[i, p.0, p.1]] == f64::INFINITY)
-                });
+            let sigma = uncertainty.supplied();
+            if sigma.is_some_and(|s| s.dim() != values.dim()) {
+                return Err(AnalysisError::Input(
+                    "Supply one uncertainty for each transmission observation.".into(),
+                ));
             }
+            use dataset::check_map_pixels;
+            absent = check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
         }
         Measurement::Counts {
             sample, open_beam, ..
@@ -597,14 +594,21 @@ pub(super) fn map(
                     true
                 });
             }
-            for (i, (missing, frame)) in all_missing
-                .iter_mut()
-                .zip(open_beam.outer_iter())
-                .enumerate()
+            for (i, (missing, frame)) in missing.iter_mut().zip(open_beam.outer_iter()).enumerate()
             {
                 *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
             }
         }
+    }
+    if region.is_some_and(|r| !valid.iter().any(|&p| r.included[p])) {
+        let reason = out
+            .failure_messages
+            .values()
+            .next()
+            .map_or("", String::as_str);
+        return Err(AnalysisError::Input(
+            format!("No usable pixel remains for the shared regional fit. {reason}").into(),
+        ));
     }
     if valid.is_empty() {
         return Ok(RegionalFit::default());
@@ -612,7 +616,7 @@ pub(super) fn map(
     out.domain_excluded = input
         .excluded
         .iter()
-        .zip(all_missing)
+        .zip(missing)
         .map(|(&user, missing)| user || missing)
         .collect();
     let groups = groups(input)?;
@@ -621,14 +625,6 @@ pub(super) fn map(
         groups: &groups,
         layout: layout(input, &[])?,
     };
-    let region = input.settings.region_nuisance.as_ref();
-    if region
-        .is_some_and(|r| r.included.dim() != (input.dataset.shape().1, input.dataset.shape().2))
-    {
-        return Err(AnalysisError::Input(
-            "Supply a regional selection matching the detector dimensions.".into(),
-        ));
-    }
     let active = region.map(|r| valid.iter().map(|&p| r.included[p]).collect::<Vec<_>>());
     let nuisance = region.zip(active.as_deref()).map(|(r, pixels)| {
         nereids_transmission::fit::RegionNuisance {

@@ -6,6 +6,15 @@ pub enum Uncertainty {
     Unweighted,
 }
 
+impl Uncertainty {
+    pub fn supplied(&self) -> Option<&Array3<f64>> {
+        match self {
+            Self::Supplied(s) => Some(s),
+            Self::Unweighted => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Measurement {
     Counts {

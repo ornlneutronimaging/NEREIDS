@@ -543,15 +543,13 @@ impl _Dataset {
                                 values,
                                 uncertainty,
                             } if map.dropped_bins.iter().any(|&n| n > 0) => {
-                                let absent = values.iter().map(|v| v.is_nan());
-                                match uncertainty {
-                                    analysis::Uncertainty::Supplied(sigma) => pack(
-                                        absent
-                                            .zip(sigma.iter())
-                                            .map(|(m, s)| m || *s == f64::INFINITY),
-                                    ),
-                                    analysis::Uncertainty::Unweighted => pack(absent),
-                                }
+                                let sigma = uncertainty.supplied();
+                                pack(values.indexed_iter().map(|(p, &v)| {
+                                    nereids_io::reduce::missing_transmission(
+                                        v,
+                                        sigma.map_or(1., |s| s[p]),
+                                    )
+                                }))
                             }
                             _ => Vec::new(),
                         },
