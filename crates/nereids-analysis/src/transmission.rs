@@ -1,3 +1,4 @@
+use crate::report::{low_counts, spectrum_low, warn_map, warn_ratio};
 use crate::run::Inputs;
 use crate::*;
 use Parameter::{Fixed, Free};
@@ -9,15 +10,7 @@ use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 mod errors;
 pub(super) use errors::analysis_error;
-fn bound(value: ActiveBound) -> Bound {
-    match value {
-        ActiveBound::Free => Bound::Free,
-        ActiveBound::Lower => Bound::Lower,
-        ActiveBound::Upper => Bound::Upper,
-        ActiveBound::Fixed => Bound::Fixed,
-    }
-}
-
+use errors::bound;
 fn parameter(p: FitParameter) -> Parameter {
     match p {
         FitParameter::Fixed(x) => Fixed(x),
@@ -426,7 +419,10 @@ pub(super) fn fit(
             result
         })
         .map_err(|e| fit_failure(input, e))
-        .map(|f| crate::report::warn_ratio(input, data, f))
+        .map(|mut f| {
+            warn_ratio(&mut f.provenance, spectrum_low(input, data), None);
+            f
+        })
 }
 
 pub(super) fn calibrate(
@@ -601,7 +597,7 @@ pub(super) fn map(
             let result = f
                 .map(|f| {
                     if !control.relative_weights
-                        && crate::report::low_counts(y, data.sigma, data.excluded).is_some()
+                        && low_counts(y, data.sigma, data.excluded).is_some()
                     {
                         low += 1;
                     }
@@ -612,8 +608,11 @@ pub(super) fn map(
         },
     )
     .map_err(|e| fit_failure(input, e))?;
-    crate::report::warn_map(out, low);
-    let fit = regional.map(|(fit, data)| {
+    let shared = regional
+        .as_ref()
+        .filter(|_| !control.relative_weights)
+        .and_then(|(_, d)| low_counts(&d.values, &d.sigma, Some(&d.excluded)));
+    let mut fit = regional.map(|(fit, data)| {
         let selected = region.expect("regional fit requires a selection");
         let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);
         for &p in &valid {
@@ -642,6 +641,7 @@ pub(super) fn map(
             )
         })
         .collect();
+    warn_map(out, low, &mut fit, shared);
     Ok(RegionalFit { fit, held })
 }
 

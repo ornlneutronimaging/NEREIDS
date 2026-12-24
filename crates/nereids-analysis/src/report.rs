@@ -344,32 +344,57 @@ pub(crate) fn low_counts(
     (median < 1.5 * n as f64).then_some((median, n))
 }
 
-pub(crate) fn warn_map(out: &mut MapReport, low: usize) {
-    if low > 0 {
-        let unit = if low == 1 { "pixel" } else { "pixels" };
-        std::sync::Arc::make_mut(&mut out.provenance).warnings.push(format!(
-            "If uncertainties came from the same counts, the fit is probably biased in {low} {unit} — fit the original counts or use fewer, wider bins."
+pub(super) fn warn_ratio(
+    p: &mut std::sync::Arc<Provenance>,
+    low: Option<(f64, usize)>,
+    pixels: Option<usize>,
+) {
+    let mut detail = Vec::new();
+    if let Some((m, n)) = low {
+        let which = if pixels.is_some() {
+            "shared region, "
+        } else {
+            ""
+        };
+        let unit = if m.round() == 1. { "count" } else { "counts" };
+        detail.push(format!(
+            "{which}about {m:.0} effective {unit} per bin across {n} fitted bins"
+        ));
+    }
+    if let Some(count @ 1..) = pixels {
+        let unit = if count == 1 {
+            "pixel meets"
+        } else {
+            "pixels meet"
+        };
+        detail.push(format!("{count} {unit} the low-count condition"));
+    }
+    if !detail.is_empty() {
+        let message = detail.join(", ");
+        std::sync::Arc::make_mut(p).warnings.push(format!(
+            "If these uncertainties were computed from the same counts, low counts may bias the fit ({message}) — fit the original counts or use fewer, wider bins."
         ));
     }
 }
 
-pub(super) fn warn_ratio(
-    inputs: &crate::run::Inputs<'_>,
+pub(super) fn spectrum_low(
+    input: &crate::run::Inputs<'_>,
     data: &SpectrumData,
-    mut fit: FitReport,
-) -> FitReport {
-    if !inputs.unweighted()
-        && let Some((median, n)) =
-            low_counts(&data.values, &data.uncertainty, Some(&inputs.excluded))
-    {
-        let groups = &inputs.settings.spectrum.groups;
-        let density = groups
-            .iter()
-            .any(|g| matches!(g.density, Param::Free { .. }));
-        let what = if density { "density" } else { "fit" };
-        std::sync::Arc::make_mut(&mut fit.provenance).warnings.push(format!(
-            "If these uncertainties were computed from the same counts, the {what} is probably biased (about {median:.0} effective counts per bin across {n} fitted bins). Fit the original counts or use fewer, wider bins."
-        ));
+) -> Option<(f64, usize)> {
+    if input.unweighted() {
+        return None;
     }
-    fit
+    low_counts(&data.values, &data.uncertainty, Some(&input.excluded))
+}
+
+pub(super) fn warn_map(
+    out: &mut MapReport,
+    pixels: usize,
+    fit: &mut Option<FitReport>,
+    shared: Option<(f64, usize)>,
+) {
+    if let Some(f) = fit {
+        warn_ratio(&mut f.provenance, shared, None);
+    }
+    warn_ratio(&mut out.provenance, shared, Some(pixels));
 }

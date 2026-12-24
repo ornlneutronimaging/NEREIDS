@@ -55,9 +55,22 @@ def check_ratio_warning(reference):
     sigma[0, 0, 1] = np.inf
     mask = np.zeros(cube.shape, bool)
     mask[1, 0, 1] = True
-    with pytest.warns(UserWarning, match="biased in 1 pixel") as messages:
+    with pytest.warns(UserWarning, match="1 pixel meets the low-count condition") as messages:
         result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
     assert len(messages)==1 and result.fitted.all()
+    assert not result.pixel(0, 2).provenance.as_dict().get("warnings")
+    assert not result.pixel(0, 0).provenance.as_dict().get("warnings")
+    geometry = dict(family="none", temperature_k=0., t0_us=(.02, -.3, .3), flight_path_m=10.)
+    with pytest.warns(UserWarning, match="may bias the fit") as messages:
+        cal = analysis.calibrate(*transmission("calibrate", t, y, y/2, items, **geometry))
+    assert len(messages) == 1 and "effective counts" in cal.provenance.warnings[0]
+    flat = np.broadcast_to([[[.5, 1., 9.]]], (len(t), 1, 3))
+    errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
+    with pytest.warns(UserWarning, match="shared region") as messages:
+        region = analysis.map(*transmission("map", t, flat, errors, [(items[0][0], 0.)], family="none",
+            temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
+            normalization=[(1., 0., 10.), 0., 0.], region_mask=[[True, True, False]]))
+    assert len(messages) == 1 and "may bias the fit" in region.region_fit.provenance.warnings[0]
 
 
 def estimate(report, name):
