@@ -43,6 +43,51 @@ fn tiff_load_suffix(info: &nereids_io::tiff::TiffLoadInfo) -> String {
     suffix
 }
 
+pub(super) fn transmission_word(name: &str) -> Option<&'static str> {
+    ["transmission", "normalized"]
+        .into_iter()
+        .find(|word| name.contains(word))
+}
+
+pub(super) fn kind_hint(ui: &mut egui::Ui, kind: InputMode, name: &str) {
+    match (kind, transmission_word(&name.to_lowercase())) {
+        (InputMode::TransmissionTiff, Some(word)) => ui.label(format!("Transmission because the name contains ‘{word}’. Change Input kind if needed.")),
+        (InputMode::TiffPair, None) => ui.label("Assumed counts because the name contains neither ‘transmission’ nor ‘normalized’. Change Input kind if needed."),
+        _ => return,
+    };
+}
+
+pub(super) fn axis_hint(ui: &mut egui::Ui, state: &AppState, starts: bool) {
+    use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    let energy = state.axis.unit == SpectrumUnit::EnergyEv;
+    if starts {
+        ui.label("Assumed frame starts in seconds from _Spectra.txt. For a plain list, remove that suffix and choose the file again.");
+    } else if !energy {
+        ui.label("Assumed microseconds for a plain list. For frame starts in seconds, rename to end in _Spectra.txt and choose the file again.");
+    }
+    let v = &state.axis.values;
+    let n = v.len();
+    if n < 2 {
+        return;
+    }
+    let unit = if energy { "eV" } else { "µs" };
+    let edges = state.axis.kind == SpectrumValueKind::BinEdges;
+    let kind = if edges { "edges" } else { "centres" };
+    ui.label(format!(
+        "{n} bin {kind} from {} to {} {unit}",
+        v[0],
+        v[n - 1]
+    ));
+    if energy && v[0] <= 0. {
+        ui.label("Energies must be positive. Check Spectrum units.");
+    } else if !energy
+        && let Ok(scale) = nereids_analysis::energy_scale(state.geometry, true)
+        && v[n - 1 - usize::from(edges)] <= scale.t0_us + scale.light_time_us()
+    {
+        ui.label("No bin starts after light arrives. Check the units and geometry.");
+    }
+}
+
 pub(super) fn is_frame_starts(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
