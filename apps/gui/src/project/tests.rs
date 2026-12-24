@@ -600,6 +600,7 @@ fn independent_panel_settings_and_session_calibration() {
         restored.counts_settings.spectrum.temperature,
         Some(FitParameter::Fixed(357.))
     );
+    resume_and_reopen(&mut restored);
     let cal = restored.calibration.unwrap();
     assert_eq!(
         cal.energy_scale,
@@ -614,4 +615,41 @@ fn independent_panel_settings_and_session_calibration() {
         panic!()
     };
     assert_eq!((g.delta_t_us(), g.delta_l_m()), (3., 0.01));
+}
+
+fn resume_and_reopen(state: &mut AppState) {
+    state.fitting_type = Some(FittingType::Single);
+    state.data_type = Some(DataType::PreNormalized);
+    state.fit_temperature = true;
+    state.fit_energy_range = Some((1., 4.));
+    state.set_fit_input(FitInput::RawCounts);
+    state.fit_energy_range = Some((2., 5.));
+    let mut worker = crate::jobs::snapshot(state)();
+    worker.resolution_mode = ResolutionMode::Moderator {
+        shape: [
+            Some(1.),
+            Some(0.1),
+            Some(0.2),
+            Some(0.1),
+            Some(0.1),
+            Some(0.1),
+        ],
+        grid: (1., 100., 32, 128),
+    };
+    worker.set_response(Some(true));
+    let saved = crate::state::SessionCache::from_state(&worker).unwrap();
+    let resumed = crate::state::resume_session(&saved);
+    let reopened = reopen(&snapshot_from_state(&resumed), None);
+    for mut s in [resumed, reopened] {
+        assert_eq!(s.resolution_mode, worker.resolution_mode);
+        assert_eq!(
+            (s.temperature_k, s.fit_temperature, s.fit_energy_range),
+            (Some(357.), false, Some((2., 5.)))
+        );
+        s.set_fit_input(FitInput::NormalizedTransmission);
+        assert_eq!(
+            (s.temperature_k, s.fit_temperature, s.fit_energy_range),
+            (Some(318.), true, Some((1., 4.)))
+        );
+    }
 }

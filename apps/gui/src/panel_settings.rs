@@ -123,6 +123,9 @@ fn active_transmission(state: &AppState) -> FitSettings {
 }
 
 pub(crate) fn counts(state: &AppState) -> FitSettings {
+    if state.panels_initialized && state.fit_input != FitInput::RawCounts {
+        return state.counts_settings.clone();
+    }
     let mut panel = state.counts_settings.clone();
     panel.spectrum = spectrum(state, &panel.spectrum, state.counts_fit_anorm);
     panel.max_iterations = state.counts_max_iterations;
@@ -138,23 +141,31 @@ pub(crate) fn initialize(state: &mut AppState) {
 }
 
 pub(crate) fn capture(state: &mut AppState) {
+    let missing = nereids_analysis::FlightPathReason::EnergyScale.missing(state.geometry);
     let bounds = temperature_bounds(state);
     match state.fit_input {
         FitInput::RawCounts => state.counts_settings = counts(state),
+        _ if missing.is_some() => state.transmission_settings = active_transmission(state),
         FitInput::NormalizedTransmission => state.transmission_settings = transmission(state),
     }
     state.temperature_bounds = bounds;
 }
 
-pub(crate) fn apply(state: &mut AppState) {
-    let s = match state.fit_input {
-        FitInput::RawCounts => &state.counts_settings.spectrum,
-        FitInput::NormalizedTransmission => &state.transmission_settings.spectrum,
-    };
+pub(crate) fn apply_range(state: &mut AppState) {
+    let panels = [&state.transmission_settings, &state.counts_settings];
+    let s = &panels[panel(state)].spectrum;
     state.temperature_k = s.temperature.map(FitParameter::start);
     state.fit_temperature = matches!(s.temperature, Some(Free { .. }))
         || state.temperature_bounds[panel(state)].is_some();
     state.fit_energy_range = s.energy_range_ev;
+}
+
+pub(crate) fn apply(state: &mut AppState) {
+    apply_range(state);
+    let s = match state.fit_input {
+        FitInput::RawCounts => &state.counts_settings.spectrum,
+        FitInput::NormalizedTransmission => &state.transmission_settings.spectrum,
+    };
     state.normalization_reference_ev = s.reference_ev;
     state.baseline_enabled = s.normalization[1..]
         .iter()
@@ -286,11 +297,6 @@ pub(crate) fn settings(
 ) -> Result<nereids_analysis::FitSettings, nereids_analysis::AnalysisError> {
     let mut settings = match path {
         nereids_analysis::FitPath::Transmission => transmission(state),
-        nereids_analysis::FitPath::Counts
-            if state.panels_initialized && state.fit_input != FitInput::RawCounts =>
-        {
-            state.counts_settings.clone()
-        }
         nereids_analysis::FitPath::Counts => counts(state),
     };
     if state.resolution_enabled && settings.instrument.is_none() && state.calibration.is_none() {

@@ -11,11 +11,19 @@ fn replace_pair(gui: &mut Gui, directory: &Path, sample: &str, open: &str) {
     load_beam(gui, directory, open);
 }
 
+fn enter_geometry(gui: &mut Gui) {
+    step(gui, GuidedStep::Configure);
+    number(gui, "Flight path", fixture::PATH_M);
+    number(gui, "Time origin", fixture::T0_US);
+}
+
 fn load_beam(gui: &mut Gui, directory: &Path, open: &str) {
     pick(gui, "Choose open beam", &directory.join(open));
     pick(gui, "Spectrum file", &directory.join("edges.txt"));
     if gui.state().state.isotope_entries.is_empty() {
         configure(gui);
+    } else if gui.state().state.calibration.is_none() {
+        enter_geometry(gui);
     }
     let s = &gui.state().state;
     assert!(
@@ -41,6 +49,9 @@ fn load_transmission(gui: &mut Gui, root: &Path) {
     press(gui, "Replace");
     pick(gui, "Spectrum file", &root.join("edges.txt"));
     pick(gui, "Supply uncertainties", &root.join("uncertainty.tif"));
+    if gui.state().state.calibration.is_none() {
+        enter_geometry(gui);
+    }
     step(gui, GuidedStep::Normalize);
     press(gui, "Prepare transmission");
     step(gui, GuidedStep::Analyze);
@@ -501,6 +512,7 @@ fn reference_calibration_in_both_panels() {
         } else {
             assert_eq!(calibration.energy_scale.t0_us, fixture::T0_US);
         }
+        crate::guided::load::tests::calibrated_projects(dir.path(), state);
         let calibrated = crate::project_calibration::save(calibration);
         replace_pair(&mut gui, dir.path(), "sample.tif", "open.tif");
         let mut tx = open_transmission(&gui);
@@ -517,6 +529,8 @@ fn reference_calibration_in_both_panels() {
             load_transmission(&mut gui, dir.path());
             reference(&mut gui);
             press(&mut gui, "Clear reference calibration");
+            assert_eq!(gui.state().state.geometry, Default::default());
+            enter_geometry(&mut gui);
             assert_eq!(gui.state().state.geometry, before);
         }
     }
@@ -551,6 +565,8 @@ fn reference_calibration_in_both_panels() {
     fresh.get_by_label(q::FIT_PAIRED);
     reference(&mut fresh);
     press(&mut fresh, "Clear reference calibration");
+    assert_eq!(fresh.state().state.geometry, Default::default());
+    enter_geometry(&mut fresh);
     checkbox(&mut fresh, "Calibrate time origin", true);
     checkbox(&mut fresh, "Calibrate flight path", false);
     check_calibration_status(&mut fresh, "deviance");

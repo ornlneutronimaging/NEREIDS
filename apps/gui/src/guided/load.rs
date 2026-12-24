@@ -47,14 +47,6 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         InputMode::TransmissionTiff => DataType::Transmission,
         _ => DataType::PreNormalized,
     });
-    if state.input_mode != kind {
-        state.input_mode = kind;
-        if state.panels_initialized {
-            state.set_fit_input(kind.fit_input());
-        } else {
-            state.fit_input = kind.fit_input();
-        }
-    }
     state.project_file_path = None;
     state.sample_data = None;
     state.open_beam_data = None;
@@ -65,18 +57,19 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.unweighted = false;
     state.uncertainty_is_estimated = false;
     state.load_error = false;
-    if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
-        if state.hdf5_path.is_some() && state.calibration.is_none() {
-            state.geometry.flight_path_m = None;
-            state.geometry.time_zero_us = None;
+    if state.input_mode != kind {
+        state.input_mode = kind;
+        if !state.panels_initialized {
+            state.fit_input = kind.fit_input();
         }
+    }
+    if matches!(kind, InputMode::TiffPair | InputMode::TransmissionTiff) {
         state.hdf5_path = None;
         state.nexus_metadata = None;
         state.hdf5_tree = None;
     } else {
         state.sample_path = None;
         state.spectrum_path = None;
-        reset_nexus_flight_path(state);
     }
 }
 
@@ -97,6 +90,11 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         );
         return;
     }
+    let previous = state
+        .reference_source
+        .clone()
+        .or_else(|| state.measurement());
+    state.exposure_beam = state.beam_source().cloned();
     if tiff {
         let transmission = name.contains("transmission") || name.contains("normalized");
         select_kind(
@@ -133,6 +131,11 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
             load_hdf5_histogram(state);
         }
     }
+    if previous != state.measurement()
+        && state.notices.latest.severity != crate::notice::Severity::Error
+    {
+        state.clear_exposure();
+    }
     state.guided_step = GuidedStep::Load;
 }
 
@@ -159,6 +162,8 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             crate::edits::replace(state, format!("switch to {name}"), move |state| {
                 state.kind_override = Some(kind);
                 select_kind(state, kind);
+                state.clear_exposure();
+                state.select_estimator();
                 state.reset_data_pauses();
                 state.history = Default::default();
                 state.unsaved = false;
@@ -435,6 +440,11 @@ fn confirm_clear_beam(state: &mut AppState) {
     );
 }
 fn clear_beam(state: &mut AppState) {
+    state
+        .notices
+        .active
+        .retain(|n| n.action != Some(crate::notice::Action::ReviewFit));
+    state.clear_exposure();
     state.clear_analyze_downstream();
     state.history = Default::default();
     state.unsaved = true;
@@ -604,19 +614,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
                 nereids_io::spectrum::SpectrumValueKind::BinCenters
             };
 
-            if state.calibration.is_none() && state.project_file_path.is_none() {
-                if let Some(fp) = data.flight_path_m
-                    && fp.is_finite()
-                    && fp > 0.0
-                {
-                    state.geometry.flight_path_m = Some(fp);
-                }
-
-                state.geometry.time_zero_us =
-                    nereids_analysis::defaults::recorded_origin(data.applied_offset_us);
-                state.file_geometry = state.geometry;
-            }
-
+            state.sample_loaded(recorded(&data));
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -631,7 +629,6 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
                 ),
             );
             state.sample_data = Some(Arc::new(data.counts));
-            state.sample_loaded();
             pair_open_beam(state, None);
         }
         Err(e) => {
@@ -646,17 +643,11 @@ pub(crate) use tiff::load_all_data;
 use tiff::on_tiff_sample_picked;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
-fn reset_nexus_flight_path(state: &mut AppState) {
-    if state.calibration.is_some() {
-        return;
+pub(super) fn recorded(data: &nereids_io::nexus::NexusHistogramData) -> nereids_analysis::Geometry {
+    nereids_analysis::Geometry {
+        flight_path_m: data.flight_path_m.filter(|p| p.is_finite() && *p > 0.),
+        time_zero_us: nereids_analysis::defaults::recorded_origin(data.applied_offset_us),
     }
-    state.geometry.time_zero_us = None;
-    state.geometry.flight_path_m = state
-        .nexus_metadata
-        .as_ref()
-        .and_then(|m| m.flight_path_m)
-        .filter(|p| p.is_finite() && *p > 0.);
-    state.file_geometry = state.geometry;
 }
 
 /// Sample NeXus/HDF5 file picked: reset derived state, probe the file,
@@ -687,8 +678,6 @@ pub(crate) fn on_hdf5_sample_picked(state: &mut AppState, file: std::path::PathB
             state.notices.io(crate::notice::Operation::Nexus, e);
         }
     }
-
-    reset_nexus_flight_path(state);
 
     match nereids_io::nexus::list_hdf5_tree(&file, 3) {
         Ok(tree) => state.hdf5_tree = Some(tree),
@@ -794,4 +783,4 @@ fn validate_open_beam(state: &mut AppState) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

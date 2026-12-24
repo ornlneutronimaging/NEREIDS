@@ -149,6 +149,7 @@ macro_rules! session {
                 temperature_k,
                 reference,
                 reference_groups,
+                exposure_beam,
                 reference_source,
                 counts_max_iterations,
                 calibration_report,
@@ -350,6 +351,17 @@ fn commit(
                 fm_stale,
                 detect_stale,
                 resolution_mode,
+                resolution_enabled,
+                geometry,
+                energies,
+                dirty_from,
+                preparation_error,
+                calibration,
+                calibration_report,
+                before_calibration,
+                pixel_changed,
+                map_changed,
+                counts_settings,
                 transmission_settings,
                 fm_resolution_mode,
                 detect_resolution_mode
@@ -408,7 +420,7 @@ fn commit(
             }
             let stale = (s.fm_stale, s.detect_stale);
             update(s);
-            if op == Calibrate {
+            if op == Calibrate || (op == Pulse && s.calibration.is_none()) {
                 s.notices
                     .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
             }
@@ -478,19 +490,7 @@ fn commit(
                 }
                 s.notices.active.retain(|v| v.operation == Some(Crash));
             }
-            if matches!(
-                op,
-                Calibrate
-                    | Normalize
-                    | Tiff
-                    | Nexus
-                    | Events
-                    | Beam
-                    | Axis
-                    | Open
-                    | Rebin
-                    | Uncertainty
-            ) {
+            if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
                 s.preview_spectrum = None;
             }
         }

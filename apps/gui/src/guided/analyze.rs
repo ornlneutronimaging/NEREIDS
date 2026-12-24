@@ -480,11 +480,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             }
             match calibrate_pixel(state) {
                 Ok((c, quality)) => {
-                    state.before_calibration.get_or_insert(state.geometry);
-                    state.geometry.time_zero_us = Some(c.energy_scale.t0_us);
-                    state.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
-                    state.calibration = Some(c);
-                    super::normalize::beamline_changed(state);
+                    state.apply_calibration(c);
                     let (label, value) = match quality.statistic {
                         nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
                         nereids_analysis::Statistic::Deviance(v) => (q::DEVIANCE, v),
@@ -541,11 +537,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(format!("Calibration threads: {threads}"));
         }
         if ui.button("Clear reference calibration").clicked() {
-            if let Some(geometry) = state.before_calibration.take() {
-                state.geometry = geometry;
-            }
             state.clear_calibration();
-            super::normalize::beamline_changed(state);
         }
     }
 }

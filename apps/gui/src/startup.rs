@@ -62,8 +62,70 @@ fn fits_embedded_project_in_both_panels() {
     assert!(missing.to_string().contains("reference density"));
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
-    let worker = crate::jobs::snapshot(state)();
-    check_undetermined(worker, temp.path());
+    let mut worker = crate::jobs::snapshot(state)();
+    let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    worker.apply_calibration(calibration);
+    worker.calibration_report = Some(report);
+    check_undetermined(crate::jobs::snapshot(&worker)(), temp.path());
+    let mut clear = crate::jobs::snapshot(&worker)();
+    clear.clear_calibration();
+    let mut forward = crate::jobs::snapshot(&worker)();
+    forward.fm_resolution_enabled = Some(false);
+    crate::guided::forward_model::push_fm_to_config(&mut forward);
+    assert_eq!(forward.geometry, clear.geometry);
+    assert_eq!(forward.energies, clear.energies);
+    assert_eq!(
+        forward.notices.latest.summary,
+        "Reference calibration cleared."
+    );
+    let mut card = crate::jobs::snapshot(&worker)();
+    card.set_response(Some(false));
+    assert_eq!(card.notices.latest.summary, forward.notices.latest.summary);
+    assert_eq!(card.geometry, clear.geometry);
+    assert_eq!(card.energies, clear.energies);
+    let events = crate::jobs::snapshot(&worker)();
+    let table = temp.path().join("replacement.dat");
+    std::fs::write(&table, "delay\n----\n1 0\n-1 0\n1 1\n3 0").unwrap();
+    use crate::file_dialog::{DialogIntent, ResolutionTarget};
+    let warning = crate::notice::Action::Calibration;
+    worker
+        .notices
+        .warn("Old calibration", "Undetermined".into(), warning);
+    worker.file_dialogs.inject(
+        DialogIntent::ResolutionFile(ResolutionTarget::Configure),
+        table,
+    );
+    crate::file_dialog::dispatch_results(&mut worker);
+    crate::jobs::wait(&mut worker);
+    assert!(
+        worker
+            .notices
+            .active
+            .iter()
+            .all(|n| n.action != Some(warning))
+    );
+    assert_eq!(worker.geometry, clear.geometry);
+    assert_eq!(worker.energies, clear.energies);
+    assert_eq!(worker.geometry, state.geometry);
+    assert_eq!(
+        worker.notices.latest.summary,
+        "Reference calibration cleared."
+    );
+    assert!(
+        worker.before_calibration.is_none()
+            && worker.calibration.is_none()
+            && worker.calibration_report.is_none()
+    );
+    assert!(matches!(
+        worker.resolution_mode,
+        crate::state::ResolutionMode::Tabulated { data: Some(_), .. }
+    ));
+    assert!(
+        worker.resolution_enabled
+            && worker.counts_settings.instrument.is_none()
+            && worker.transmission_settings.instrument.is_none()
+    );
+    crate::guided::load::tests::acquisition_changes(temp.path(), &events, &worker);
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
     let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
@@ -265,9 +327,6 @@ fn fits_embedded_project_in_both_panels() {
 
 fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path) {
     use egui_kittest::{Harness, kittest::Queryable};
-    let (cal, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
-    worker.calibration = Some(cal);
-    worker.calibration_report = Some(report);
     worker.input_mode = crate::state::InputMode::TiffPair;
     worker.restore_exposure(1., 1., None, Some(false));
     worker.file_dead_pixels = Some(ndarray::Array2::from_elem((2, 2), true));

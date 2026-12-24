@@ -190,7 +190,7 @@ pub(crate) fn load_all_data(state: &mut AppState) {
         }
     }
     if state.sample_data.is_some() && !state.load_error {
-        state.sample_loaded();
+        state.sample_loaded(Default::default());
     }
 }
 
@@ -340,7 +340,7 @@ pub(super) fn reload(state: &mut AppState) {
     }
     state.load_error = false;
     state.sample_data = next.sample_data;
-    state.sample_loaded();
+    state.sample_loaded(next.file_geometry);
     state.open_beam_data = next.open_beam_data;
     state.open_beam_tof_axis = next.open_beam_tof_axis;
     state.axis = next.axis;
@@ -392,4 +392,58 @@ pub(crate) fn uncertainties(state: &mut AppState, path: PathBuf) {
         }
         Err(e) => state.notices.io(crate::notice::Operation::Uncertainty, e),
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_panel_change(state: &AppState, transmission: PathBuf) {
+    use crate::state::FitInput::*;
+    if state.fit_input != RawCounts {
+        return;
+    }
+    use nereids_analysis::Param;
+    let notified =
+        |s: &AppState, text: &str| s.notices.active.iter().any(|n| n.detail.contains(text));
+    let mut picked = crate::jobs::snapshot(state)();
+    let time = Some(Param::Fixed(0.));
+    let flight = Some(Param::Free {
+        start: 20.,
+        lower: Some(19.),
+        upper: Some(21.),
+    });
+    picked.transmission_settings.time_zero_us = time;
+    picked.transmission_settings.flight_path_m = flight;
+    picked.guided_step = GuidedStep::Load;
+    picked.proton_charge_sample = Some(3.);
+    let choose = |s: &mut AppState, path| {
+        crate::jobs::start(s, crate::notice::Operation::Tiff, move |w| {
+            recognize(w, path)
+        });
+        crate::jobs::wait(s);
+    };
+    choose(
+        &mut picked,
+        transmission.with_file_name("missing-transmission.tif"),
+    );
+    assert_eq!(picked.fit_input, RawCounts);
+    assert_eq!(picked.proton_charge_sample, Some(3.));
+    assert!(picked.notices.latest.severity == crate::notice::Severity::Error);
+    assert!(!notified(&picked, q::FIT_DIRECT));
+    choose(&mut picked, transmission);
+    assert_eq!(picked.fit_input, NormalizedTransmission);
+    assert_eq!(picked.proton_charge_sample, None);
+    assert!(!notified(&picked, "proton charges"));
+    assert_eq!(picked.notices.latest.step, GuidedStep::Load);
+    assert!(picked.notices.latest.summary.contains(q::FIT_DIRECT));
+    assert!(notified(&picked, q::FIT_DIRECT));
+    assert!(picked.geometry.flight_path_m.is_none());
+    recognize(&mut picked, state.sample_path.clone().unwrap());
+    assert_eq!(picked.fit_input, NormalizedTransmission);
+    on_spectrum_picked(&mut picked, state.spectrum_path.clone().unwrap());
+    on_tiff_open_beam_picked(&mut picked, state.open_beam_path.clone().unwrap());
+    crate::jobs::start(&mut picked, crate::notice::Operation::Tiff, load_all_data);
+    crate::jobs::wait(&mut picked);
+    assert_eq!(picked.fit_input, RawCounts);
+    assert!(notified(&picked, q::FIT_PAIRED));
+    assert_eq!(picked.transmission_settings.time_zero_us, time);
+    assert_eq!(picked.transmission_settings.flight_path_m, flight);
 }

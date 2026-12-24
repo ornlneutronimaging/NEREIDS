@@ -41,13 +41,6 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
-    pub(crate) fn clear_calibration(&mut self) {
-        self.calibration_report = None;
-        self.calibration = None;
-        self.notices
-            .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
-    }
-
     pub(crate) fn reference_for(
         &self,
         panel: &nereids_analysis::FitSettings,
@@ -84,15 +77,82 @@ impl AppState {
         }
     }
 
+    pub(crate) fn beam_source(&self) -> Option<&PathBuf> {
+        self.open_beam_path
+            .as_ref()
+            .or(self.hdf5_ob_path.as_ref())
+            .or(self.exposure_beam.as_ref())
+    }
+
+    pub(crate) fn clear_exposure(&mut self) {
+        self.exposure_beam = None;
+        if self.input_mode != InputMode::TransmissionTiff && self.exposure_entered() {
+            self.notices.warn(
+                "Enter the proton charges or exposure ratio again.",
+                "Enter both proton charges or the exposure ratio again in Normalize.".into(),
+                crate::notice::Action::Inputs,
+            );
+        }
+        self.proton_charge_sample = None;
+        self.proton_charge_ob = None;
+        self.counts_charge_ratio_override = None;
+    }
+
+    pub(crate) fn acquisition_geometry(&self) -> Geometry {
+        self.before_calibration.unwrap_or(self.geometry)
+    }
+
+    pub(crate) fn apply_calibration(&mut self, c: nereids_physics::calibration::Calibration) {
+        self.before_calibration.get_or_insert(self.geometry);
+        self.geometry.time_zero_us = Some(c.energy_scale.t0_us);
+        self.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
+        self.calibration = Some(c);
+        crate::guided::normalize::beamline_changed(self);
+    }
+
+    pub(crate) fn clear_calibration(&mut self) {
+        self.geometry = self.acquisition_geometry();
+        self.before_calibration = None;
+        self.calibration = None;
+        self.calibration_report = None;
+        self.notices
+            .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
+        crate::guided::normalize::beamline_changed(self);
+    }
+
+    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
+        if self.calibration.is_some() {
+            self.clear_calibration();
+            self.notices.warn(
+                "Reference calibration cleared.",
+                "Calibrate again to use a reference with this response.".into(),
+                crate::notice::Action::Review,
+            );
+        }
+        self.resolution_enabled = enabled == Some(true);
+        let instrument = match enabled {
+            Some(true) => self.resolution_mode.instrument(),
+            Some(false) => Some(nereids_analysis::TransmissionInstrument::NoBroadening),
+            None => None,
+        };
+        self.transmission_settings.instrument = instrument.clone();
+        self.counts_settings.instrument = instrument;
+    }
+
     pub(crate) fn select_estimator(&mut self) {
         let path = self.estimator();
         if !self.panels_initialized {
             self.fit_input = path;
         } else if self.fit_input != path {
             self.set_fit_input(path);
-            let detail = self.panel_notice();
+            let mut summary = self.fit_label().to_owned();
+            let mut detail = self.panel_notice();
+            if self.notices.latest.action == Some(crate::notice::Action::Inputs) {
+                summary.push_str(&format!(" {}", self.notices.latest.summary));
+                detail.push_str(&format!(" {}", self.notices.latest.detail));
+            }
             self.notices
-                .warn(self.fit_label(), detail, crate::notice::Action::Review);
+                .warn(&summary, detail, crate::notice::Action::ReviewFit);
         }
     }
 
@@ -452,17 +512,29 @@ impl AppState {
         ))
     }
 
-    pub(crate) fn sample_loaded(&mut self) {
-        if let Some(source) = self.measurement()
-            && self
-                .reference_source
-                .replace(source.clone())
-                .is_some_and(|previous| previous != source)
-        {
+    pub(crate) fn sample_loaded(&mut self, file: Geometry) {
+        let source = self.measurement();
+        self.file_geometry = file;
+        if source == self.reference_source {
+            let current = self
+                .before_calibration
+                .as_mut()
+                .unwrap_or(&mut self.geometry);
+            current.flight_path_m = current.flight_path_m.or(file.flight_path_m);
+            current.time_zero_us = current.time_zero_us.or(file.time_zero_us);
+            return;
+        }
+        if self.reference_source.is_some() {
             self.reference = Default::default();
             self.reference_groups.clear();
             self.counts_settings.reference = None;
             self.transmission_settings.reference = None;
+        }
+        self.reference_source = source;
+        if self.calibration.is_some() {
+            self.before_calibration = Some(file);
+        } else {
+            self.geometry = file;
         }
     }
 }

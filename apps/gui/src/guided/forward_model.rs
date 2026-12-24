@@ -354,17 +354,8 @@ pub(crate) fn push_fm_to_config(state: &mut AppState) {
             || state.resolution_enabled != enabled
             || state.resolution_mode != state.fm_resolution_mode)
     {
-        state.before_calibration = None;
-        state.clear_calibration();
-        state.resolution_enabled = enabled;
         state.resolution_mode = state.fm_resolution_mode.clone();
-        let response = if enabled {
-            state.resolution_mode.instrument()
-        } else {
-            Some(nereids_analysis::TransmissionInstrument::NoBroadening)
-        };
-        state.transmission_settings.instrument = response.clone();
-        state.counts_settings.instrument = response;
+        state.set_response(Some(enabled));
     }
     state.settings_changed();
     if state.tool_origin == crate::state::GuidedStep::Results {

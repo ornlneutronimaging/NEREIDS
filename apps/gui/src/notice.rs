@@ -38,6 +38,7 @@ pub(crate) enum Action {
     InspectMap,
     Refit,
     Review,
+    ReviewFit,
     Log,
     LocalData,
     ExportAs(Option<crate::state::ExportFormat>, usize),
@@ -566,7 +567,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             }
                             Some(Action::Fit) => "Fit again",
                             Some(Action::LocalData) => "Load local data",
-                            Some(Action::Review) => "Review settings",
+                            Some(Action::Review | Action::ReviewFit) => "Review settings",
                             _ => "Show log",
                         };
                         if crate::theme::control(ui, state.job.is_none(), egui::Button::new(label))
@@ -586,7 +587,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                     crate::guided::configure::install_local_endf_dialog(state)
                                 }
                                 Some(Action::Fit) => crate::edits::refit(state),
-                                Some(Action::Review) => state.guided_step = GuidedStep::Configure,
+                                Some(Action::Review | Action::ReviewFit) => {
+                                    state.guided_step = GuidedStep::Configure
+                                }
                                 _ => state.notices.log = Some(n.clone()),
                             }
                         }

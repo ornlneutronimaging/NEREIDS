@@ -60,6 +60,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         SpectrumValueKind::BinCenters => "bin_centers",
     };
 
+    let geometry = state.acquisition_geometry();
     let binning = state.active_binning();
     let mut snapshot = ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
@@ -74,11 +75,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         },
         unweighted: state.unweighted,
         transmission: crate::panel_settings::transmission(state),
-        counts: if !state.panels_initialized || state.fit_input == FitInput::RawCounts {
-            crate::panel_settings::counts(state)
-        } else {
-            state.counts_settings.clone()
-        },
+        counts: crate::panel_settings::counts(state),
         calibration: state
             .calibration
             .as_ref()
@@ -92,8 +89,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         software_version: env!("CARGO_PKG_VERSION").to_string(),
         fitting_type: fitting_type.into(),
         data_type: data_type.into(),
-        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
-        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
+        flight_path_m: geometry.flight_path_m.unwrap_or_default(),
+        delay_us: geometry.time_zero_us.unwrap_or(f64::NAN),
         proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
         proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
         exposure_entered: Some(state.exposure_entered()),
