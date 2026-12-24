@@ -408,6 +408,24 @@ pub(super) fn empty_arm_density() {
         assert_eq!(d.supported_bins(&cfg), 5);
         d.background[arm] = None;
     }
+    d.background[0] = Some(vec![0.; 6].into());
+    let mut calibration_cfg = config();
+    calibration_cfg.groups[0].density = Parameter::fixed(0.);
+    calibration_cfg.normalization[0] = Parameter {
+        initial: 1.,
+        lower: 0.,
+        upper: 2.,
+    };
+    let reference = Reference {
+        composition: calibration_cfg.groups.clone(),
+        temperature_k: 0.,
+        t0_us: Parameter::fixed(0.),
+        flight_path_m: Parameter::fixed(10.),
+        kernel: CalibrationKernel::Fixed(calibration().resolution),
+    };
+    let (_, stats) = calibrate_counts(&d, &reference, &calibration_cfg).unwrap();
+    assert_eq!(stats.degrees_of_freedom, 3);
+
     let mut pair = data(2);
     pair.exposure_ratio = 1.;
     pair.open = vec![4, 0];
@@ -422,7 +440,7 @@ pub(super) fn empty_arm_density() {
             upper: 8.,
         },
         Parameter {
-            initial: 2.,
+            initial: 3.,
             lower: 2.,
             upper: 8.,
         },
@@ -430,6 +448,8 @@ pub(super) fn empty_arm_density() {
     let limited = fit_counts(&pair, &calibration(), &cfg).unwrap();
     assert_eq!(limited.degrees_of_freedom, 0);
     assert_eq!(limited.fitted_background, [Some(4.), Some(2.)]);
+    let open = limited.covariance.len() - 2;
+    assert_eq!(limited.covariance[open][open].unwrap().sqrt(), 2.);
     pair.open.fill(0);
     pair.sample.fill(0);
     cfg.background_scales = [Parameter::fixed(0.); 2];

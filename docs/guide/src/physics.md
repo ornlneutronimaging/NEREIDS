@@ -240,8 +240,9 @@ Each bin contributes one signed square root of the paired Poisson deviance.
 Degrees of freedom equal the number of supported bins minus the number of
 free fit parameters after profiling. An included bin has support if either
 arm has counts or a positive detector template with a scale that can be
-positive. At a few counts per bin,
-deviance per degree of freedom need not be close to one.
+positive. The minimum is zero degrees of freedom, in which case there is no
+reduced statistic. At a few counts per bin, deviance per degree of freedom
+need not be close to one.
 
 ## ENDF Nuclear Data
 
