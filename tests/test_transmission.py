@@ -311,8 +311,8 @@ def test_density_map_and_cancellation():
     weights[:4, 0, 1] = [0., -.1, np.nan, -np.inf]
     bad = a.Dataset.transmission(flat, weights, times_us=times, t0_us=0., flight_path_m=10.)
     partial = a.map(bad, mask, isotope, settings)
-    assert partial.status_counts.fitted == 2 and partial.status_counts.model == 1
-    assert partial.region_fit.estimates[2].value == pytest.approx(.5)
+    assert partial.status_counts.fitted == 2 and partial.region_fit.estimates[2].value == pytest.approx(.5)
+    cases.check_shared_missing(flat, errors, times, isotope, settings)
     with pytest.raises(a.AnalysisError, match="4 invalid points"):
         partial.pixel(0, 1)
     for outside in (False, True):

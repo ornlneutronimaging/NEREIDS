@@ -222,8 +222,9 @@ Both arms use the same exclusions. A pixel with zero open counts can still
 contribute sample counts. A zero summed open beam drops the bin.
 
 A NaN transmission is missing. A zero transmission with zero or NaN
-uncertainty also marks a dead or unmeasured point. Other zero transmissions
-remain measurements. Positive infinite uncertainty explicitly omits a point.
+uncertainty also marks a dead or unmeasured point. Give measured zero-count
+bins a positive uncertainty. Omitting measured zeros can raise a regional
+mean in a deep absorption line. Other zero transmissions remain measurements. Positive infinite uncertainty explicitly omits a point.
 Inside the fit window, infinite transmission or any other invalid uncertainty
 fails the spectrum or only the affected map pixel. The message counts bad
 points and names the first zero-based (row, column) and one-based bin.

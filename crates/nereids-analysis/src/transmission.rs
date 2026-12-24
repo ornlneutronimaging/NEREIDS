@@ -555,6 +555,7 @@ pub(super) fn map(
     let mut valid = coords.to_vec();
     let mut missing = vec![false; bins];
     let mut absent = 0;
+    let mut shared_data = true;
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
         Measurement::Transmission {
@@ -568,7 +569,8 @@ pub(super) fn map(
                 ));
             }
             use dataset::check_map_pixels;
-            absent = check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
+            (absent, shared_data) =
+                check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
         }
         Measurement::Counts {
             sample, open_beam, ..
@@ -600,12 +602,17 @@ pub(super) fn map(
             }
         }
     }
-    if region.is_some_and(|r| !valid.iter().any(|&p| r.included[p])) {
+    if let Some(r) = region
+        && (!shared_data || !valid.iter().any(|&p| r.included[p]))
+    {
+        let w = out.status.ncols();
         let reason = out
             .failure_messages
-            .values()
-            .next()
-            .map_or("", String::as_str);
+            .iter()
+            .find(|&(&i, _)| r.included[(i / w, i % w)])
+            .map_or("All selected points are dead or excluded.", |(_, e)| {
+                e.as_str()
+            });
         return Err(AnalysisError::Input(
             format!("No usable pixel remains for the shared regional fit. {reason}").into(),
         ));

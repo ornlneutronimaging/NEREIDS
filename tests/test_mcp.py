@@ -655,7 +655,8 @@ def _check_reference_density():
                 tool(*args, reference, dict(config, nominal_time=0., flight_path_m=[10., 9., 11.]))
     stats = server.calibrate_transmission(
         [99.5, 100.5, 101.5], [1., 0., 0.], [.02, 0., .02], reference, dict(geometry, normalization=[1., 0., 0.]))["fit_statistics"]
-    assert stats["region_warning"] == "Omitted 1 missing transmission value."
+    assert stats["region_warning"].startswith("Omitted 1 missing transmission value.")
+    assert "measured zero-count bins" in stats["region_warning"]
     assert stats["degrees_of_freedom"] == 1
     entry = dict(IRON)
     del entry["initial_density"]

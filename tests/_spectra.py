@@ -61,3 +61,18 @@ def error(report, col):
 
 def reference(report):
     return report.calibration, report
+
+
+def check_shared_missing(values, errors, times, isotope, settings):
+    import pytest
+    values, errors = values.copy(), errors.copy()
+    errors[0, 0, 0] = errors[2, 0, 1] = 0.
+    original = settings.region_nuisance
+    settings.region_nuisance = dict(included=analysis.Selection.map([[False, True, False]]).Map,
+                                    normalization=True, background=False, temperature=False)
+    for expected in (r"pixel \(0, 1\), bin 3", "All selected points are dead or excluded"):
+        d = analysis.Dataset.transmission(values, errors, times_us=times, t0_us=0., flight_path_m=10.)
+        with pytest.raises(analysis.AnalysisError, match=expected):
+            analysis.map(d, [[True]*3], isotope, settings)
+        values[:, 0, 1] = errors[:, 0, 1] = 0.
+    settings.region_nuisance = original

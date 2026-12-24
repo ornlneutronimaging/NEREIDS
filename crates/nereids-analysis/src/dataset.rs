@@ -214,7 +214,7 @@ pub(super) fn region_warning(averaged: bool, absent: usize) -> Option<String> {
         if averaged {
             text.push(' ');
         }
-        text.push_str(&format!("Omitted {absent} missing transmission {noun}."));
+        text.push_str(&format!("Omitted {absent} missing transmission {noun}. Give measured zero-count bins a positive uncertainty."));
     }
     message
 }
@@ -360,9 +360,10 @@ pub(super) fn check_map_pixels(
     out: &mut crate::MapReport,
     omitted: impl Fn(usize, (usize, usize)) -> bool,
     all_missing: &mut [bool],
-) -> usize {
+) -> (usize, bool) {
     let selected = input.settings.region_nuisance.as_ref().map(|r| &r.included);
     let mut absent = 0;
+    let mut shared_data = false;
     let mut used = vec![false; all_missing.len()];
     all_missing.fill(true);
     valid.retain(|&p| {
@@ -382,9 +383,10 @@ pub(super) fn check_map_pixels(
             *missing &= !present;
         }
         if selected.is_some_and(|r| r[p]) {
+            shared_data |= used.contains(&true);
             absent += support.missing;
         }
         true
     });
-    absent
+    (absent, shared_data)
 }

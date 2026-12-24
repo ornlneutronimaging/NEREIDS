@@ -302,8 +302,11 @@ pub(crate) fn pixel_inspector(ui: &mut egui::Ui, state: &AppState) {
     let color = status_color(result, y, x);
     ui.label(format!("Pixel ({y}, {x}) · {}", pixel_word(color)));
     if color.is_some() {
-        if let Some(Err(error)) = result.report.as_ref().and_then(|r| r.pixel(y, x)) {
-            ui.label(error.to_string());
+        if let Some(r) = &result.report
+            && let Some(Err(error)) = r.pixel(y, x)
+        {
+            let message = r.failure_messages.get(&(y * r.status.ncols() + x));
+            ui.label(message.cloned().unwrap_or_else(|| error.to_string()));
         }
         return;
     }
