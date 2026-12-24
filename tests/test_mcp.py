@@ -506,7 +506,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     np.testing.assert_allclose(observed.values[:2], [3., 5.])
     np.testing.assert_allclose(observed.uncertainty[:2], [2.5, 7.])
     np.testing.assert_array_equal(observed.missing, [False, False, True])
-    values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3))
+    values = np.broadcast_to([[[.8, .1, .2]]], (3, 1, 3)).copy()
+    values[1, 0, :] = np.nan
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.], transmission=values,
              dead_pixels=np.array([[0, 1, 0]], dtype=np.uint8), detected_dead_pixels=[[False, False, True]])
     config = manifest["frontmatter"]["analysis"]
@@ -538,6 +539,7 @@ def _check_cube_mean(tmp_path, monkeypatch):
     config["data"]["path"] = "roi.npz"
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
+    assert mapped["region_warning"].startswith("Omitted 1 missing transmission value.")
     clear = [[False] * 3]
     for key, expected in (("dead_pixels", [[False, False, True]]), ("detected_dead_pixels", [[False, True, False]])):
         config["data"][key] = clear
@@ -653,6 +655,11 @@ def _check_reference_density():
             del config["t0_us"]
             with pytest.raises(TypeError, match="t0_us"):
                 tool(*args, reference, dict(config, nominal_time=0., flight_path_m=[10., 9., 11.]))
+    stats = server.calibrate_transmission(
+        [99.5, 100.5, 101.5], [1., 0., 0.], [.02, 0., .02], reference, dict(geometry, normalization=[1., 0., 0.]))["fit_statistics"]
+    assert stats["region_warning"].startswith("Omitted 1 missing transmission value.")
+    assert "measured zero-count bins" in stats["region_warning"]
+    assert stats["degrees_of_freedom"] == 1
     entry = dict(IRON)
     del entry["initial_density"]
     for tool, args in [(server.calibrate_transmission, ([1.], [1.], [1.])),

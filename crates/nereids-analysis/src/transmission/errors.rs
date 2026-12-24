@@ -1,3 +1,4 @@
+use crate::{AnalysisError, FitPath, FitStop, ModelContext, Statistic};
 use nereids_transmission::Role;
 use nereids_transmission::fit::{ModelError, TransmissionError};
 
@@ -41,7 +42,7 @@ pub(super) fn model_error(error: ModelError) -> String {
     }
 }
 
-pub(super) fn fit_error(error: TransmissionError) -> String {
+fn fit_error(error: TransmissionError) -> String {
     match error {
         TransmissionError::Model(error) => model_error(error),
         TransmissionError::InvalidInput => "Check the lengths and values of the transmission inputs.".into(),
@@ -62,5 +63,93 @@ pub(super) fn fit_error(error: TransmissionError) -> String {
             }
             message
         }
+    }
+}
+
+pub(crate) fn analysis_error(error: TransmissionError) -> AnalysisError {
+    use TransmissionError::*;
+    if let PreOriginLimit(e) = error {
+        return crate::error::pre_origin(e, FitPath::Transmission);
+    }
+    if let Model(ModelError::Resolution(e)) = error {
+        return e.into();
+    }
+    if matches!(
+        error,
+        InvalidInput | InvalidReference | Model(ModelError::InvalidConfiguration(_))
+    ) {
+        return AnalysisError::Input(fit_error(error).into());
+    }
+    if matches!(error, Model(ModelError::InvalidTimes)) {
+        return AnalysisError::Geometry(fit_error(error).into());
+    }
+    let mut context = ModelContext::default();
+    match &error {
+        InvalidSigma { point } | NonFinitePrediction { point } => context.bin = Some(*point),
+        NonFiniteJacobian { point, role } => {
+            context.bin = Some(*point);
+            context.parameter = Some(role.clone());
+        }
+        LostSensitivity { role } => context.parameter = Some(role.clone()),
+        Model(ModelError::OutsideBounds(role) | ModelError::DifferenceStep(role)) => {
+            context.parameter = Some(role.clone());
+        }
+        InsufficientPoints { included, free } => {
+            context.included = Some(*included);
+            context.free = Some(*free);
+        }
+        GridNotConverged {
+            level,
+            max_grid_shift,
+        } => {
+            context.level = Some(*level);
+            context.max_grid_shift = *max_grid_shift;
+        }
+        IterationLimit(last) | NoProgress(last) => {
+            return AnalysisError::Convergence {
+                message: error.to_string(),
+                last: Box::new(FitStop {
+                    parameters: last.parameters.iter().map(|p| p.value).collect(),
+                    parameter_names: last.parameters.iter().map(|p| p.name.clone()).collect(),
+                    active_bounds: last
+                        .parameters
+                        .iter()
+                        .map(|p| super::bound(p.bound))
+                        .collect(),
+                    moving: last.moving.clone(),
+                    insensitive: last.insensitive.clone(),
+                    cancelled: last.cancelled,
+                    no_progress: matches!(error, NoProgress(_)),
+                    refinement_level: last.refinement_level,
+                    statistic: Some(Statistic::ChiSquare(last.chi_square)),
+                    iterations: last.iterations,
+                    cause: last.response_error.as_ref().map(|e| e.to_string()),
+                    ..Default::default()
+                }),
+            };
+        }
+        _ => {}
+    }
+    if matches!(
+        error,
+        InsufficientPoints { .. } | Model(ModelError::OutsideBounds(_))
+    ) {
+        return AnalysisError::Input(
+            crate::Diagnostic::from(fit_error(error)).with_context(context),
+        );
+    }
+    let message = match error {
+        Model(ModelError::CrossSection(reason)) => {
+            crate::Diagnostic::explained("Check the isotope data.", reason)
+        }
+        GridNotConverged { .. } => crate::Diagnostic::explained(
+            "Narrow the fit window or refine the pulse grid.",
+            fit_error(error),
+        ),
+        _ => fit_error(error).into(),
+    };
+    AnalysisError::Model {
+        message,
+        context: Box::new(context),
     }
 }

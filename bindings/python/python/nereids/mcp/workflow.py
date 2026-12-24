@@ -567,6 +567,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins))
     if result.region_fit is not None:
         summary["region_fit"] = _fit_errors(result.region_fit)
+    if result.region_warning:
+        summary["region_warning"] = result.region_warning
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary

@@ -503,16 +503,16 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("Wait for the current job before calibrating.");
     }
     if let Some(c) = &state.calibration {
-        if let Some(report) = &state.calibration_report
-            && report.errors_conditional
-        {
-            results::conditional_errors(ui, &report.bound_parameters.join(", "));
+        let report = state.calibration_report.as_ref();
+        if let Some(r) = report {
+            if r.errors_conditional {
+                results::conditional_errors(ui, &r.bound_parameters.join(", "));
+            }
+            if let Some(warning) = &r.region_warning {
+                crate::guided::warning_label(ui, warning);
+            }
         }
-        if let Some(p) = state
-            .calibration_report
-            .as_ref()
-            .and_then(|r| r.provenance.as_ref())
-        {
+        if let Some(p) = report.and_then(|r| r.provenance.as_ref()) {
             if let Some(limit) = &p.scattering_limit {
                 crate::guided::warning_label(ui, &limit.warning);
             }
@@ -521,7 +521,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             }
         }
         results::calibration_summary(ui, c);
-        if let Some(r) = &state.calibration_report
+        if let Some(r) = report
             && r.termination == "roundoff"
         {
             ui.label(
@@ -530,11 +530,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                     .unwrap_or(nereids_analysis::ROUNDOFF),
             );
         }
-        if let Some(threads) = state
-            .calibration_report
-            .as_ref()
-            .and_then(|r| r.threads_used)
-        {
+        if let Some(threads) = report.and_then(|r| r.threads_used) {
             ui.label(format!("Calibration threads: {threads}"));
         }
         if ui.button("Clear reference calibration").clicked() {

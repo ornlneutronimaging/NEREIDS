@@ -8,7 +8,7 @@ use nereids_physics::{calibration::CalibrationStatistics, resolution::Resolution
 use nereids_transmission::fit::*;
 use nereids_transmission::{Instrument, Layout, Normalization, Parameter};
 mod errors;
-use errors::fit_error;
+pub(super) use errors::analysis_error;
 fn bound(value: ActiveBound) -> Bound {
     match value {
         ActiveBound::Free => Bound::Free,
@@ -124,92 +124,11 @@ pub fn predict(
     })
 }
 
-pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
-    use TransmissionError::*;
-    if let PreOriginLimit(e) = error {
-        return crate::error::pre_origin(e, FitPath::Transmission);
-    }
-    if let Model(ModelError::Resolution(e)) = error {
-        return e.into();
-    }
-    if matches!(
-        error,
-        InvalidInput | InvalidReference | Model(ModelError::InvalidConfiguration(_))
-    ) {
-        return AnalysisError::Input(fit_error(error).into());
-    }
-    if matches!(error, Model(ModelError::InvalidTimes)) {
-        return AnalysisError::Geometry(fit_error(error).into());
-    }
-    let mut context = ModelContext::default();
-    match &error {
-        InvalidSigma { point } | NonFinitePrediction { point } => context.bin = Some(*point),
-        NonFiniteJacobian { point, role } => {
-            context.bin = Some(*point);
-            context.parameter = Some(role.clone());
-        }
-        LostSensitivity { role } => context.parameter = Some(role.clone()),
-        Model(ModelError::OutsideBounds(role) | ModelError::DifferenceStep(role)) => {
-            context.parameter = Some(role.clone());
-        }
-        InsufficientPoints { included, free } => {
-            context.included = Some(*included);
-            context.free = Some(*free);
-        }
-        GridNotConverged {
-            level,
-            max_grid_shift,
-        } => {
-            context.level = Some(*level);
-            context.max_grid_shift = *max_grid_shift;
-        }
-        IterationLimit(last) | NoProgress(last) => {
-            return AnalysisError::Convergence {
-                message: error.to_string(),
-                last: Box::new(FitStop {
-                    parameters: last.parameters.iter().map(|p| p.value).collect(),
-                    parameter_names: last.parameters.iter().map(|p| p.name.clone()).collect(),
-                    active_bounds: last.parameters.iter().map(|p| bound(p.bound)).collect(),
-                    moving: last.moving.clone(),
-                    insensitive: last.insensitive.clone(),
-                    cancelled: last.cancelled,
-                    no_progress: matches!(error, NoProgress(_)),
-                    refinement_level: last.refinement_level,
-                    statistic: Some(Statistic::ChiSquare(last.chi_square)),
-                    iterations: last.iterations,
-                    cause: last.response_error.as_ref().map(|e| e.to_string()),
-                    ..Default::default()
-                }),
-            };
-        }
-        _ => {}
-    }
-    if matches!(
-        error,
-        InsufficientPoints { .. } | Model(ModelError::OutsideBounds(_))
-    ) {
-        return AnalysisError::Input(
-            crate::Diagnostic::from(fit_error(error)).with_context(context),
-        );
-    }
-    let message = match error {
-        Model(ModelError::CrossSection(reason)) => {
-            crate::Diagnostic::explained("Check the isotope data.", reason)
-        }
-        GridNotConverged { .. } => crate::Diagnostic::explained(
-            "Narrow the fit window or refine the pulse grid.",
-            fit_error(error),
-        ),
-        _ => fit_error(error).into(),
-    };
-    AnalysisError::Model {
-        message,
-        context: Box::new(context),
-    }
+fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
+    at_bin(input, analysis_error(err))
 }
 
-fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
-    let mut error = analysis_error(err);
+pub(super) fn at_bin(input: &Inputs<'_>, mut error: AnalysisError) -> AnalysisError {
     if let AnalysisError::Model { context, .. } = &mut error
         && let Some(bin) = context.bin
         && let Some(&t) = input.times.get(bin)
@@ -388,7 +307,7 @@ pub(super) fn replay(
     missing: Option<&[bool]>,
 ) -> Result<(), AnalysisError> {
     let measured = observed
-        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, &input.excluded))
+        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, Some(&input.excluded)))
         .transpose()?;
     let groups = groups(input)?;
     let mut layout = layout(input, &[])?;
@@ -466,6 +385,7 @@ pub(super) fn replay(
     let Some(data) = measured else {
         return Ok(());
     };
+    report.region_warning = data.region_warning;
     report.residuals = crate::report::residuals(
         data.values
             .iter()
@@ -494,15 +414,16 @@ pub(super) fn fit(
         layout: layout(input, &[])?,
     };
     fit_transmission_with_control(&observations(input, data), &config, control)
-        .map(|mut f| {
-            f.region_warning = data.region_warning.as_ref().map(|_| PIXEL_MEAN_WARNING);
-            report(
+        .map(|f| {
+            let mut result = report(
                 input,
                 data.selection.clone(),
                 &data.values,
                 &data.uncertainty,
                 f,
-            )
+            );
+            result.region_warning.clone_from(&data.region_warning);
+            result
         })
         .map_err(|e| fit_failure(input, e))
 }
@@ -541,31 +462,31 @@ pub(super) fn map(
     out: &mut MapReport,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<RegionalFit, AnalysisError> {
+    let region = input.settings.region_nuisance.as_ref();
+    if region.is_some_and(|r| r.included.dim() != out.status.dim()) {
+        return Err(AnalysisError::Input(
+            "Supply a regional selection matching the detector dimensions.".into(),
+        ));
+    }
     let bins = input.times.len();
     let mut valid = coords.to_vec();
-    let mut all_missing = vec![false; bins];
+    let mut missing = vec![false; bins];
+    let (mut absent, mut shared_absent, mut shared_data) = (0, 0, true);
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
         Measurement::Transmission {
-            uncertainty: Uncertainty::Supplied(sigma),
             values,
+            uncertainty,
         } => {
-            if sigma.dim() != values.dim() {
+            let sigma = uncertainty.supplied();
+            if sigma.is_some_and(|s| s.dim() != values.dim()) {
                 return Err(AnalysisError::Input(
                     "Supply one uncertainty for each transmission observation.".into(),
                 ));
             }
-            for (i, (missing, frame)) in all_missing.iter_mut().zip(sigma.outer_iter()).enumerate()
-            {
-                *missing = valid
-                    .iter()
-                    .all(|&p| omitted(i, p) || frame[p] == f64::INFINITY);
-            }
-        }
-        Measurement::Transmission { .. } => {
-            for (i, m) in all_missing.iter_mut().enumerate() {
-                *m = valid.iter().all(|&p| omitted(i, p));
-            }
+            use dataset::check_map_pixels;
+            (absent, shared_absent, shared_data) =
+                check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
         }
         Measurement::Counts {
             sample, open_beam, ..
@@ -591,22 +512,35 @@ pub(super) fn map(
                     true
                 });
             }
-            for (i, (missing, frame)) in all_missing
-                .iter_mut()
-                .zip(open_beam.outer_iter())
-                .enumerate()
+            for (i, (missing, frame)) in missing.iter_mut().zip(open_beam.outer_iter()).enumerate()
             {
                 *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
             }
         }
     }
+    if let Some(r) = region
+        && (!shared_data || !valid.iter().any(|&p| r.included[p]))
+    {
+        let w = out.status.ncols();
+        let reason = out
+            .failure_messages
+            .iter()
+            .find(|&(&i, _)| r.included[(i / w, i % w)])
+            .map_or("All selected points are dead or excluded.", |(_, e)| {
+                e.as_str()
+            });
+        return Err(AnalysisError::Input(
+            format!("No usable pixel remains for the shared regional fit. {reason}").into(),
+        ));
+    }
+    out.region_warning = dataset::region_warning(false, absent);
     if valid.is_empty() {
         return Ok(RegionalFit::default());
     }
     out.domain_excluded = input
         .excluded
         .iter()
-        .zip(all_missing)
+        .zip(missing)
         .map(|(&user, missing)| user || missing)
         .collect();
     let groups = groups(input)?;
@@ -615,14 +549,6 @@ pub(super) fn map(
         groups: &groups,
         layout: layout(input, &[])?,
     };
-    let region = input.settings.region_nuisance.as_ref();
-    if region
-        .is_some_and(|r| r.included.dim() != (input.dataset.shape().1, input.dataset.shape().2))
-    {
-        return Err(AnalysisError::Input(
-            "Supply a regional selection matching the detector dimensions.".into(),
-        ));
-    }
     let active = region.map(|r| valid.iter().map(|&p| r.included[p]).collect::<Vec<_>>());
     let nuisance = region.zip(active.as_deref()).map(|(r, pixels)| {
         nereids_transmission::fit::RegionNuisance {
@@ -659,8 +585,9 @@ pub(super) fn map(
                     *flag |= cube[[j, y, x]];
                 }
             }
-            let data = dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), &flags)
-                .map_err(|_| TransmissionError::InvalidInput)?;
+            let data =
+                dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), Some(&flags))
+                    .map_err(|_| TransmissionError::InvalidInput)?;
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {
@@ -689,13 +616,12 @@ pub(super) fn map(
         for &p in &valid {
             included[p] = selected.included[p];
         }
-        report(
-            input,
-            Selection::Map(included),
-            &data.values,
-            &data.sigma,
-            fit,
-        )
+        let selection = Selection::Map(included);
+        let mut result = report(input, selection, &data.values, &data.sigma, fit);
+        let averaged = result.region_warning.is_some();
+        out.region_warning = dataset::region_warning(averaged, absent);
+        result.region_warning = dataset::region_warning(averaged, shared_absent);
+        result
     });
     let held = held
         .into_iter()

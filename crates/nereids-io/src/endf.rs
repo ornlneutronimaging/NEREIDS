@@ -14,7 +14,7 @@ const NNDC_ENDF_BASE_URL: &str = "https://www.nndc.bnl.gov/endf-data/ENDF";
 const ENDF_USER_AGENT: &str = concat!(
     "NEREIDS/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/ornlneutronimaging/NEREIDS; contact: zhangc@ornl.gov)",
+    " (https://github.com/ornlneutronimaging/NEREIDS)",
 );
 const IAEA_MIN_REQUEST_INTERVAL: Duration = Duration::from_secs(3);
 

@@ -221,11 +221,25 @@ counts in each bin before normalizing and propagating Poisson uncertainty.
 Both arms use the same exclusions. A pixel with zero open counts can still
 contribute sample counts. A zero summed open beam drops the bin.
 
+Positive infinite uncertainty omits any point, whatever its transmission.
+NaN transmission is missing, as is zero with zero or NaN uncertainty.
+A measured zero needs positive, finite uncertainty. A negative uncertainty
+makes it invalid. Omitting measured zeros can bias a regional mean upward.
+In the fit window, any remaining infinite transmission or invalid uncertainty
+fails a spectrum fit. Maps flag failed pixels and reject a shared region
+with no usable pixels. `a.spectrum` shows gaps at invalid bins and explains
+them in `region_warning`. Desktop **Analyze** and **Results** show warnings.
+The missing-point warning gives only a count. The invalid-point error also
+gives the first zero-based (row, column) and one-based bin.
+Correct the file, change regions or mask pixels with Python `pixel_mask`
+or MCP `data.dead_pixels` or `data.mask_path`.
+
 Without counts, a region uses the arithmetic mean of pixel transmissions in
 each bin. With more than one selected, unmasked pixel, `region_warning` on the
 spectrum, fit, calibration or map report explains that low-count bias cannot
-be checked. On a transmission map,
-`region_fit.region_warning` carries the same warning when a regional fit is used.
+be checked. A transmission map and its MCP summary count missing observations
+across all selected pixels in `region_warning`, separately from `dropped_bins`.
+`region_fit.region_warning` counts only the pixels used in the shared fit.
 
 For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. A pixel inclusion mask alone gives independent fits in `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
 

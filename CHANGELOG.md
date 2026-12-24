@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Nuclear data download requests no longer include an email address.
+
 - Desktop fit results show the reduced statistic and degrees of freedom
   without a rating. The Rust type `Quality` and function `convergence_count`
   are removed. HDF5 map exports replace `chi_squared` with

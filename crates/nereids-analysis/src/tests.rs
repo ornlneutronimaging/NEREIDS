@@ -1,5 +1,6 @@
 use super::*;
 mod adapters;
+mod maps;
 mod parsed;
 mod pooled;
 use ndarray::{Array2, arr3};
@@ -685,7 +686,7 @@ fn embedded_project_matches_library_calls() {
         .unwrap();
         assert!(!stopped.complete);
         assert_eq!(stopped.status_counts["fitted"], 2);
-        adapters::parallel_maps(corrupt, &tile_mask, &isotopes, settings);
+        maps::parallel_maps(corrupt, &tile_mask, &isotopes, settings);
         let bad = corrupt_map(corrupt, settings);
         assert!(bad.complete);
         assert!(bad.pixel(0, 4).unwrap().is_err());

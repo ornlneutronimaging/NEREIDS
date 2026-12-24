@@ -239,7 +239,8 @@ def test_density_map_and_cancellation():
     with pytest.raises(a.AnalysisError) as failed:
         partial.pixel(0, 1)
     assert failed.value.kind == "Model"
-    assert str(failed.value) == str(cases.error(partial, 1)) == "Check the uncertainty at bin 1."
+    assert str(failed.value) == str(cases.error(partial, 1))
+    assert "pixel (0, 1), bin 1" in str(failed.value) and "positive infinity" in str(failed.value)
 
     flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
     errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
@@ -305,12 +306,7 @@ def test_density_map_and_cancellation():
     warning = region.region_fit.region_warning
     assert "low-count bias" in warning and "cannot be checked" in warning
     assert region.region_warning == warning
-    roi = a.Selection.region([(0, 1, 0, 2)])
-    ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
-    settings.region_nuisance = None
-    assert a.spectrum(ratios, roi).region_warning == warning
-    assert a.fit(ratios, roi, isotope, settings).region_warning == warning
-    assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
+    cases.check_region_uncertainties(flat, errors, times, isotope, settings, mask, warning)
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = engine.map(*cases.transmission("map", times, np.broadcast_to(levels, (len(times), 2, 2)),
                                       np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],

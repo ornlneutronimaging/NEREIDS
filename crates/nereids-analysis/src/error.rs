@@ -123,6 +123,15 @@ impl From<nereids_io::error::IoError> for AnalysisError {
     fn from(error: nereids_io::error::IoError) -> Self {
         use nereids_io::error::IoError;
         let message = match &error {
+            IoError::InvalidUncertainty { bin, .. } => {
+                return Self::Model {
+                    message: error.to_string().into(),
+                    context: Box::new(ModelContext {
+                        bin: Some(*bin),
+                        ..Default::default()
+                    }),
+                };
+            }
             IoError::BadPixelValue {
                 frame,
                 index,

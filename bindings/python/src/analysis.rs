@@ -540,16 +540,22 @@ impl _Dataset {
                     py.detach(|| Replay {
                         missing: match &dataset.measurement {
                             Measurement::Transmission {
-                                uncertainty: analysis::Uncertainty::Supplied(sigma),
-                                ..
+                                values,
+                                uncertainty,
                             } if map.dropped_bins.iter().any(|&n| n > 0) => {
-                                pack(sigma, |v| *v == f64::INFINITY)
+                                let sigma = uncertainty.supplied();
+                                pack(values.indexed_iter().map(|(p, &v)| {
+                                    nereids_io::reduce::missing_transmission(
+                                        v,
+                                        sigma.map_or(1., |s| s[p]),
+                                    )
+                                }))
                             }
                             _ => Vec::new(),
                         },
                         excluded: excluded
                             .as_ref()
-                            .map(|m| pack(m, |v| *v))
+                            .map(|m| pack(m.iter().copied()))
                             .unwrap_or_default(),
                         isotopes,
                         map,
@@ -621,12 +627,13 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     Ok(d)
 }
 
-fn pack<T>(cube: &ndarray::Array3<T>, flag: impl Fn(&T) -> bool) -> Vec<u8> {
+fn pack(flags: impl ExactSizeIterator<Item = bool>) -> Vec<u8> {
+    let n = flags.len();
     let mut bits = Vec::new();
-    for (i, v) in cube.iter().enumerate() {
-        if flag(v) {
+    for (i, flag) in flags.enumerate() {
+        if flag {
             if bits.is_empty() {
-                bits.resize(cube.len().div_ceil(8), 0);
+                bits.resize(n.div_ceil(8), 0);
             }
             bits[i / 8] |= 1 << (i % 8);
         }

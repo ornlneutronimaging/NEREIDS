@@ -104,31 +104,26 @@ fn selected(
 }
 
 pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData, AnalysisError> {
-    masked_spectrum(dataset, selection, &[])
+    masked_spectrum(dataset, selection, None)
 }
 
 pub(crate) fn masked_spectrum(
     dataset: &Dataset,
     selection: &Selection,
-    excluded: &[bool],
+    excluded: Option<&[bool]>,
 ) -> Result<SpectrumData, AnalysisError> {
     match &dataset.measurement {
         Measurement::Transmission {
             values,
             uncertainty,
-        } => {
-            let supplied = match uncertainty {
-                Uncertainty::Supplied(c) => Some(c.as_ref()),
-                Uncertainty::Unweighted => None,
-            };
-            transmission_spectrum(
-                &dataset.axis,
-                dataset.pixel_mask.as_ref(),
-                selection,
-                values,
-                supplied,
-            )
-        }
+        } => transmission_spectrum(
+            &dataset.axis,
+            dataset.pixel_mask.as_ref(),
+            selection,
+            values,
+            uncertainty.supplied(),
+            excluded,
+        ),
         Measurement::Counts {
             sample,
             open_beam,
@@ -141,6 +136,7 @@ pub(crate) fn masked_spectrum(
                     "Supply paired sample and open-beam cubes with the same dimensions.".into(),
                 ));
             }
+            let excluded = excluded.unwrap_or_default();
             let arms = [
                 reduce::pool_signal_masked(sample.view(), &pixels, excluded)?,
                 reduce::pool_signal_masked(open_beam.view(), &pixels, excluded)?,
@@ -167,7 +163,7 @@ pub fn normalized_spectrum(
     values: &Array3<f64>,
     uncertainty: Option<&Array3<f64>>,
 ) -> Result<SpectrumData, AnalysisError> {
-    transmission_spectrum(axis, mask, selection, values, uncertainty)
+    transmission_spectrum(axis, mask, selection, values, uncertainty, None)
 }
 
 fn transmission_spectrum(
@@ -176,6 +172,7 @@ fn transmission_spectrum(
     selection: &Selection,
     values: &Array3<f64>,
     supplied: Option<&Array3<f64>>,
+    excluded: Option<&[bool]>,
 ) -> Result<SpectrumData, AnalysisError> {
     let pixels = selected(axis, values.dim(), mask, selection)?;
     let unit = ndarray::arr0(1.);
@@ -188,24 +185,24 @@ fn transmission_spectrum(
             ));
         }
     };
-    let (mut means, mut errors, missing) = if let Selection::Pixel(y, x) = *selection {
-        let v = values.slice(ndarray::s![.., y, x]).to_vec();
-        let sigma = weights.slice(ndarray::s![.., y, x]).to_vec();
-        let missing = sigma.iter().map(|v| *v == f64::INFINITY).collect();
-        (v, sigma, missing)
-    } else {
-        reduce::region_spectrum(values.view(), weights, pixels.iter().copied())?
-    };
+    let (mut means, mut errors, missing, support) =
+        reduce::region_spectrum(values.view(), weights, pixels.iter().copied(), excluded)?;
     for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
         if absent {
-            *v = 0.;
+            *v = if excluded.is_some() { 0. } else { f64::NAN };
             *e = f64::INFINITY;
         } else if supplied.is_none() {
             *e = 1.;
         }
     }
+    let mut warning = region_warning(pixels.len() > 1, support.missing);
+    if excluded.is_none()
+        && let Err(e) = support.check()
+    {
+        warning = Some(warning.map_or_else(|| e.to_string(), |w| format!("{w} {e}")));
+    }
     Ok(SpectrumData {
-        region_warning: (pixels.len() > 1).then(|| crate::PIXEL_MEAN_WARNING.into()),
+        region_warning: warning,
         selection: selection.clone(),
         axis: axis.clone(),
         values: means,
@@ -214,6 +211,19 @@ fn transmission_spectrum(
         counts: None,
         pixels: pixels.len(),
     })
+}
+
+pub(super) fn region_warning(averaged: bool, absent: usize) -> Option<String> {
+    let mut message = averaged.then(|| crate::PIXEL_MEAN_WARNING.to_owned());
+    if absent > 0 {
+        let noun = if absent == 1 { "value" } else { "values" };
+        let text = message.get_or_insert_default();
+        if averaged {
+            text.push(' ');
+        }
+        text.push_str(&format!("Omitted {absent} missing transmission {noun}. Give measured zero-count bins a positive uncertainty."));
+    }
+    message
 }
 
 pub fn region_mask(
@@ -347,4 +357,45 @@ pub(crate) fn pooled_region(
         sigma,
         excluded,
     }))
+}
+
+pub(super) fn check_map_pixels(
+    input: &crate::run::Inputs<'_>,
+    values: &Array3<f64>,
+    sigma: Option<&Array3<f64>>,
+    valid: &mut Vec<(usize, usize)>,
+    out: &mut crate::MapReport,
+    omitted: impl Fn(usize, (usize, usize)) -> bool,
+    all_missing: &mut [bool],
+) -> (usize, usize, bool) {
+    let selected = input.settings.region_nuisance.as_ref().map(|r| &r.included);
+    let mut absent = 0;
+    let mut shared_absent = 0;
+    let mut shared_data = false;
+    let mut used = vec![false; all_missing.len()];
+    all_missing.fill(true);
+    valid.retain(|&p| {
+        let mut support = reduce::TransmissionSupport::default();
+        for (i, &skip) in input.excluded.iter().enumerate() {
+            let at = [i, p.0, p.1];
+            used[i] = !skip
+                && !omitted(i, p)
+                && support.record(p, i, values[at], sigma.map_or(1., |s| s[at]));
+        }
+        absent += support.missing;
+        if let Err(e) = support.check() {
+            let err = crate::transmission::at_bin(input, e.into());
+            crate::report::store_pixel(out, p, Err(err));
+            return false;
+        }
+        for (missing, &present) in all_missing.iter_mut().zip(&used) {
+            *missing &= !present;
+        }
+        if selected.is_some_and(|r| r[p]) {
+            shared_data |= used.contains(&true);
+            shared_absent += support.missing;
+        }
+        true
+    });
+    (absent, shared_absent, shared_data)
 }

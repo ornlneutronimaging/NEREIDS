@@ -109,6 +109,8 @@ def _reference(path, values, other, axis, options):
         "reference_energy_ev": report.reference_energy_ev,
         "errors_scaled_by_residual_variance": report.errors_scaled_by_residual_variance,
         "exposure_source": report.exposure_source, "detected_count": report.detected_count}
+    if report.region_warning:
+        statistics["region_warning"] = report.region_warning
     calibration = report.calibration.as_dict()
     rows = zip(calibration["covariance_roles"], report.standard_errors, calibration["active_bounds"], strict=True)
     statistics.update(_errors(rows, report))

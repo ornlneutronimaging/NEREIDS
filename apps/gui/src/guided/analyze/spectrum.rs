@@ -250,6 +250,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             return;
         }
     };
+    if let Some(warning) = &data.region_warning {
+        crate::guided::warning_label(ui, warning);
+    }
     let (measured, counts_scale) = if show_counts && let Some([sample, open]) = &data.counts {
         (
             sample.clone(),

@@ -133,8 +133,9 @@ fn test_region_spectrum_mean() {
     }
 
     let sigma = Array3::ones(data.dim());
-    let (avg, _, _) =
-        region_spectrum(data.view(), sigma.view(), [(1, 1), (1, 2), (2, 1), (2, 2)]).unwrap();
+    let pixels = [(1, 1), (1, 2), (2, 1), (2, 2)];
+    assert!(region_spectrum(data.view(), sigma.view(), pixels, Some(&[false])).is_err());
+    let (avg, _, _, _) = region_spectrum(data.view(), sigma.view(), pixels, Some(&[])).unwrap();
     assert_eq!(avg.len(), 2);
     assert!((avg[0] - 100.0).abs() < 1e-10);
     assert!((avg[1] - 200.0).abs() < 1e-10);
