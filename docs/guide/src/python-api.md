@@ -221,6 +221,13 @@ counts in each bin before normalizing and propagating Poisson uncertainty.
 Both arms use the same exclusions. A pixel with zero open counts can still
 contribute sample counts. A zero summed open beam drops the bin.
 
+For supplied transmission data, a NaN observation is missing. A positive infinite
+uncertainty also omits a point. Otherwise each selected finite value needs a
+positive uncertainty when weights are supplied. An invalid uncertainty fails
+the spectrum or the affected map pixel. The message gives the number of bad
+points, the first zero-based (row, column) and the one-based bin. Mask dead
+pixels before fitting if their uncertainty stack contains zeros.
+
 Without counts, a region uses the arithmetic mean of pixel transmissions in
 each bin. With more than one selected, unmasked pixel, `region_warning` on the
 spectrum, fit, calibration or map report explains that low-count bias cannot

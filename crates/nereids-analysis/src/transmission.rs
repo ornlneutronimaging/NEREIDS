@@ -209,7 +209,10 @@ pub(super) fn analysis_error(error: TransmissionError) -> AnalysisError {
 }
 
 fn fit_failure(input: &Inputs<'_>, err: TransmissionError) -> AnalysisError {
-    let mut error = analysis_error(err);
+    at_bin(input, analysis_error(err))
+}
+
+pub(super) fn at_bin(input: &Inputs<'_>, mut error: AnalysisError) -> AnalysisError {
     if let AnalysisError::Model { context, .. } = &mut error
         && let Some(bin) = context.bin
         && let Some(&t) = input.times.get(bin)
@@ -494,15 +497,16 @@ pub(super) fn fit(
         layout: layout(input, &[])?,
     };
     fit_transmission_with_control(&observations(input, data), &config, control)
-        .map(|mut f| {
-            f.region_warning = data.region_warning.as_ref().map(|_| PIXEL_MEAN_WARNING);
-            report(
+        .map(|f| {
+            let mut result = report(
                 input,
                 data.selection.clone(),
                 &data.values,
                 &data.uncertainty,
                 f,
-            )
+            );
+            result.region_warning.clone_from(&data.region_warning);
+            result
         })
         .map_err(|e| fit_failure(input, e))
 }
@@ -544,27 +548,29 @@ pub(super) fn map(
     let bins = input.times.len();
     let mut valid = coords.to_vec();
     let mut all_missing = vec![false; bins];
+    let mut absent = 0;
     let omitted = |i, (r, c)| excluded.is_some_and(|m| m[[i, r, c]]);
     match &input.dataset.measurement {
         Measurement::Transmission {
-            uncertainty: Uncertainty::Supplied(sigma),
             values,
+            uncertainty,
         } => {
-            if sigma.dim() != values.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply one uncertainty for each transmission observation.".into(),
-                ));
-            }
-            for (i, (missing, frame)) in all_missing.iter_mut().zip(sigma.outer_iter()).enumerate()
-            {
-                *missing = valid
-                    .iter()
-                    .all(|&p| omitted(i, p) || frame[p] == f64::INFINITY);
-            }
-        }
-        Measurement::Transmission { .. } => {
+            let sigma = match uncertainty {
+                Uncertainty::Unweighted => None,
+                Uncertainty::Supplied(s) if s.dim() == values.dim() => Some(s.as_ref()),
+                _ => {
+                    return Err(AnalysisError::Input(
+                        "Supply one uncertainty for each transmission observation.".into(),
+                    ));
+                }
+            };
+            absent = dataset::check_map_pixels(input, values, sigma, &mut valid, out, omitted)?;
             for (i, m) in all_missing.iter_mut().enumerate() {
-                *m = valid.iter().all(|&p| omitted(i, p));
+                *m = valid.iter().all(|&p| {
+                    omitted(i, p)
+                        || values[[i, p.0, p.1]].is_nan()
+                        || sigma.is_some_and(|s| s[[i, p.0, p.1]] == f64::INFINITY)
+                });
             }
         }
         Measurement::Counts {
@@ -689,13 +695,15 @@ pub(super) fn map(
         for &p in &valid {
             included[p] = selected.included[p];
         }
-        report(
+        let mut result = report(
             input,
             Selection::Map(included),
             &data.values,
             &data.sigma,
             fit,
-        )
+        );
+        result.region_warning = dataset::region_warning(result.region_warning.is_some(), absent);
+        result
     });
     let held = held
         .into_iter()

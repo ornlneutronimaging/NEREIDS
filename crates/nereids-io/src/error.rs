@@ -17,6 +17,15 @@ fn format_edge(value: &Option<f64>) -> String {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IoError {
+    /// Invalid uncertainties at finite transmission values.
+    #[error("Found {count} invalid {noun}, first at pixel ({row}, {column}), bin {number}. Supply positive uncertainties, mask the pixel or use positive infinity to omit a point.", noun = if *count == 1 { "uncertainty" } else { "uncertainties" }, number = bin + 1)]
+    InvalidUncertainty {
+        count: usize,
+        row: usize,
+        column: usize,
+        bin: usize,
+    },
+
     /// File not found or could not be opened.
     #[error("File not found: {0}: {1}")]
     FileNotFound(String, #[source] std::io::Error),
@@ -123,7 +132,7 @@ impl IoError {
             Self::ShapeMismatch(_) => {
                 "The data do not line up. Check the dimensions and bin edges."
             }
-            Self::InvalidParameter(_) => {
+            Self::InvalidParameter(_) | Self::InvalidUncertainty { .. } => {
                 "An input value is invalid. Check the selected data and units."
             }
             Self::TiffEncode(_) | Self::WriteError(_) => {

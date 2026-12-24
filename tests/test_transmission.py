@@ -239,7 +239,8 @@ def test_density_map_and_cancellation():
     with pytest.raises(a.AnalysisError) as failed:
         partial.pixel(0, 1)
     assert failed.value.kind == "Model"
-    assert str(failed.value) == str(cases.error(partial, 1)) == "Check the uncertainty at bin 1."
+    assert str(failed.value) == str(cases.error(partial, 1))
+    assert "pixel (0, 1), bin 1" in str(failed.value) and "positive infinity" in str(failed.value)
 
     flat = np.broadcast_to([[[.5, 1., 9.]]], (len(times), 1, 3))
     errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
@@ -306,8 +307,29 @@ def test_density_map_and_cancellation():
     assert "low-count bias" in warning and "cannot be checked" in warning
     assert region.region_warning == warning
     roi = a.Selection.region([(0, 1, 0, 2)])
+    weights = errors.copy()
+    weights[:4, 0, 1] = [0., -.1, np.nan, -np.inf]
+    bad = a.Dataset.transmission(flat, weights, times_us=times, t0_us=0., flight_path_m=10.)
+    partial = a.map(bad, mask, isotope, settings)
+    assert partial.status_counts.fitted == 2 and partial.status_counts.model == 1
+    assert partial.region_fit.estimates[2].value == pytest.approx(.5)
+    with pytest.raises(a.AnalysisError, match="4 invalid uncertainties"):
+        partial.pixel(0, 1)
+    with pytest.raises(a.AnalysisError, match="No usable pixel remains.*4 invalid uncertainties"):
+        a.map(bad, [[False, True, True]], isotope, settings)
+    values, weights = flat.copy(), errors.copy()
+    values[1, 0, 1] = weights[1, 0, 1] = np.nan
+    missing = a.Dataset.transmission(values, weights, times_us=times, t0_us=0., flight_path_m=10.)
+    assert a.spectrum(missing, roi).values[1] == .5
+    mapped = a.map(missing, mask, isotope, settings)
+    assert "Omitted 1 missing transmission value" in mapped.region_warning
+    assert mapped.pixel(0, 1).dropped_bins == 1
+    assert np.isnan(mapped.pixel(0, 1).predicted[1])
     ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
     settings.region_nuisance = None
+    for selection in (roi, a.Selection.pixel(0, 1)):
+        with pytest.raises(a.AnalysisError, match=r"4 invalid uncertainties.*pixel \(0, 1\), bin 1"):
+            a.fit(bad, selection, isotope, settings)
     assert a.spectrum(ratios, roi).region_warning == warning
     assert a.fit(ratios, roi, isotope, settings).region_warning == warning
     assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None

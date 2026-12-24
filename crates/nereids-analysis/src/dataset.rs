@@ -127,6 +127,7 @@ pub(crate) fn masked_spectrum(
                 selection,
                 values,
                 supplied,
+                excluded,
             )
         }
         Measurement::Counts {
@@ -167,7 +168,7 @@ pub fn normalized_spectrum(
     values: &Array3<f64>,
     uncertainty: Option<&Array3<f64>>,
 ) -> Result<SpectrumData, AnalysisError> {
-    transmission_spectrum(axis, mask, selection, values, uncertainty)
+    transmission_spectrum(axis, mask, selection, values, uncertainty, &[])
 }
 
 fn transmission_spectrum(
@@ -176,6 +177,7 @@ fn transmission_spectrum(
     selection: &Selection,
     values: &Array3<f64>,
     supplied: Option<&Array3<f64>>,
+    excluded: &[bool],
 ) -> Result<SpectrumData, AnalysisError> {
     let pixels = selected(axis, values.dim(), mask, selection)?;
     let unit = ndarray::arr0(1.);
@@ -188,13 +190,20 @@ fn transmission_spectrum(
             ));
         }
     };
-    let (mut means, mut errors, missing) = if let Selection::Pixel(y, x) = *selection {
+    let ((mut means, mut errors, missing), absent) = if let Selection::Pixel(y, x) = *selection {
         let v = values.slice(ndarray::s![.., y, x]).to_vec();
         let sigma = weights.slice(ndarray::s![.., y, x]).to_vec();
-        let missing = sigma.iter().map(|v| *v == f64::INFINITY).collect();
-        (v, sigma, missing)
+        let mut support = reduce::TransmissionSupport::default();
+        let mut missing = Vec::with_capacity(v.len());
+        for (i, (&value, &s)) in v.iter().zip(&sigma).enumerate() {
+            if excluded.get(i) != Some(&true) {
+                support.record((y, x), i, value, s);
+            }
+            missing.push(s == f64::INFINITY || value.is_nan());
+        }
+        ((v, sigma, missing), support.missing()?)
     } else {
-        reduce::region_spectrum(values.view(), weights, pixels.iter().copied())?
+        reduce::region_spectrum_masked(values.view(), weights, pixels.iter().copied(), excluded)?
     };
     for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
         if absent {
@@ -205,7 +214,7 @@ fn transmission_spectrum(
         }
     }
     Ok(SpectrumData {
-        region_warning: (pixels.len() > 1).then(|| crate::PIXEL_MEAN_WARNING.into()),
+        region_warning: region_warning(pixels.len() > 1, absent),
         selection: selection.clone(),
         axis: axis.clone(),
         values: means,
@@ -213,6 +222,19 @@ fn transmission_spectrum(
         missing,
         counts: None,
         pixels: pixels.len(),
+    })
+}
+
+pub(super) fn region_warning(averaged: bool, absent: usize) -> Option<String> {
+    averaged.then(|| {
+        let mut message = crate::PIXEL_MEAN_WARNING.to_owned();
+        if absent > 0 {
+            message.push_str(&format!(
+                " Omitted {absent} missing transmission value{}.",
+                if absent == 1 { "" } else { "s" }
+            ));
+        }
+        message
     })
 }
 
@@ -347,4 +369,54 @@ pub(crate) fn pooled_region(
         sigma,
         excluded,
     }))
+}
+
+pub(super) fn check_map_pixels(
+    input: &crate::run::Inputs<'_>,
+    values: &Array3<f64>,
+    sigma: Option<&Array3<f64>>,
+    valid: &mut Vec<(usize, usize)>,
+    out: &mut crate::MapReport,
+    omitted: impl Fn(usize, (usize, usize)) -> bool,
+) -> Result<usize, AnalysisError> {
+    let selected = input.settings.region_nuisance.as_ref().map(|r| &r.included);
+    let mut absent = 0;
+    let mut first_failure = None;
+    valid.retain(|&p| {
+        let mut support = nereids_io::reduce::TransmissionSupport::default();
+        for (i, &skip) in input.excluded.iter().enumerate() {
+            if !skip && !omitted(i, p) {
+                let at = [i, p.0, p.1];
+                support.record(p, i, values[at], sigma.map_or(1., |s| s[at]));
+            }
+        }
+        match support.missing() {
+            Err(e) => {
+                if selected.is_some_and(|r| r.get(p) == Some(&true)) {
+                    first_failure.get_or_insert_with(|| e.to_string());
+                }
+                crate::report::store_pixel(
+                    out,
+                    p,
+                    Err(crate::transmission::at_bin(input, e.into())),
+                );
+                false
+            }
+            Ok(n) => {
+                if selected.is_some_and(|r| r.get(p) == Some(&true)) {
+                    absent += n;
+                }
+                true
+            }
+        }
+    });
+    if !valid.is_empty()
+        && let Some(message) = first_failure
+        && selected.is_some_and(|r| valid.iter().all(|&p| r.get(p) != Some(&true)))
+    {
+        return Err(AnalysisError::Input(
+            format!("No usable pixel remains for the shared regional fit. {message}").into(),
+        ));
+    }
+    Ok(absent)
 }
