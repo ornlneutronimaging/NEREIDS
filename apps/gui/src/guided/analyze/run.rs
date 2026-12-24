@@ -53,7 +53,7 @@ fn dataset(
     let axis = measured_axis(state)?;
     Ok(Dataset {
         axis,
-        geometry: state.geometry,
+        geometry: state.fit_geometry(),
         incident_flux: None,
         measurement,
         endf_library: Some(crate::widgets::design::library_name(state.endf_library).into()),
@@ -149,7 +149,9 @@ pub(crate) fn calibrate_pixel(
     state: &AppState,
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), nereids_analysis::AnalysisError> {
     use nereids_analysis::AnalysisError;
-    if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
+    if let Some(reason) =
+        nereids_analysis::FlightPathReason::Calibration.missing(state.fit_geometry())
+    {
         return Err(AnalysisError::Geometry(reason.into()));
     }
     let (y, x) = state
@@ -363,6 +365,33 @@ mod tests {
         );
     }
 
+    fn check_energy_calibration(norm: &NormalizedData) {
+        use nereids_core::units::EnergyScale;
+        use nereids_physics::resolution::{GaussianParams, Resolution};
+        let mut s = AppState::default();
+        s.axis.unit = SpectrumUnit::EnergyEv;
+        s.axis.kind = SpectrumValueKind::BinCenters;
+        s.axis.values = vec![10., 12.];
+        s.geometry.flight_path_m = Some(20.);
+        s.geometry.time_zero_us = Some(0.);
+        s.apply_calibration(
+            Calibration::new(
+                EnergyScale::nominal(20.2),
+                Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
+            ),
+            None,
+        );
+        s.fit_energy_scale = true;
+        let panel = crate::panel_settings::transmission(&s);
+        assert_eq!(panel.flight_path_m.unwrap().start(), 20.);
+        let data = dataset(&s, Some(norm)).unwrap();
+        let (energies, _) =
+            nereids_analysis::fit_observations(&data, &panel, s.calibration.as_ref(), None)
+                .unwrap();
+        let time = EnergyScale::nominal(20.).tof_us(10.);
+        assert_eq!(energies[0], EnergyScale::nominal(20.2).energy_ev(time));
+    }
+
     #[test]
     fn region_excludes_empty_bins() {
         let norm = NormalizedData {
@@ -398,6 +427,7 @@ mod tests {
         assert_eq!(missing, [false, true]);
         assert_eq!(t[0], 0.5);
         assert!((s[0] - 5_f64.sqrt() / 2.).abs() < 1e-14);
+        check_energy_calibration(&norm);
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
         state.proton_charge_sample = Some(2.);

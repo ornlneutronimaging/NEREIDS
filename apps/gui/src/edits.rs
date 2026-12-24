@@ -191,7 +191,7 @@ impl Inputs {
             FitInput::NormalizedTransmission => crate::panel_settings::transmission(s),
         };
         Self {
-            geometry: s.geometry,
+            geometry: s.fit_geometry(),
             calibration: s.calibration.as_ref().map(crate::project_calibration::save),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
@@ -288,6 +288,7 @@ fn capture(s: &AppState) -> Change {
         geometry,
         file_geometry,
         before_calibration,
+        calibration_source,
         calibration,
         calibration_report,
         fit_input,
@@ -366,6 +367,7 @@ pub(crate) fn undo(s: &mut AppState, redo: bool) {
         }
         let exposure = s.exposure().ok();
         restore(s);
+        s.check_calibration_axis();
         if exposure != s.exposure().ok() {
             s.normalized = None;
         }

@@ -122,6 +122,7 @@ pub(super) fn write_data_links(
         .map_err(|e| hdf5_err("create /data/links", e))?;
     for (name, path) in [
         ("sample_path", &snap.sample_path),
+        ("calibration_source", &snap.calibration_source),
         ("open_beam_path", &snap.open_beam_path),
         ("spectrum_path", &snap.spectrum_path),
         ("hdf5_path", &snap.hdf5_path),
@@ -134,6 +135,8 @@ pub(super) fn write_data_links(
 
     if let Some(emb) = embedded {
         write_embedded_data(&data, emb)?;
+    } else if let Some(axis) = &snap.spectrum_values {
+        fields::values(&data, "spectrum", axis)?;
     }
 
     Ok(())

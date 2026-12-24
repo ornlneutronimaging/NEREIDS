@@ -64,8 +64,7 @@ fn fits_embedded_project_in_both_panels() {
     state.reference.densities = vec![Some(0.4)];
     let mut worker = crate::jobs::snapshot(state)();
     let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
-    worker.apply_calibration(calibration);
-    worker.calibration_report = Some(report);
+    worker.apply_calibration(calibration, Some(report));
     check_undetermined(crate::jobs::snapshot(&worker)(), temp.path());
     let mut clear = crate::jobs::snapshot(&worker)();
     clear.clear_calibration();
@@ -379,6 +378,26 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
         .write_scalar(&"unknown".parse::<hdf5::types::VarLenUnicode>().unwrap())
         .unwrap();
     assert!(nereids_analysis::load_project(&file).is_err());
+
+    restored.calibration_report = worker.calibration_report;
+    let expected = serde_json::to_value(restored.calibration_report.as_ref().unwrap()).unwrap();
+    for name in ["report.nrd.h5", "resaved.nrd.h5"] {
+        let path = dir.join(name);
+        crate::project::on_save_project_picked(
+            &mut restored,
+            path.clone(),
+            crate::state::SaveDataMode::Embedded,
+        );
+        crate::jobs::wait(&mut restored);
+        restored = crate::state::AppState::default();
+        crate::project::load_project_from_path(&mut restored, &path);
+        crate::jobs::wait(&mut restored);
+        assert!(restored.calibration.is_none());
+        assert_eq!(
+            serde_json::to_value(&restored.calibration_report).unwrap(),
+            expected
+        );
+    }
 }
 
 fn check_statistics(report: &nereids_analysis::MapReport) {

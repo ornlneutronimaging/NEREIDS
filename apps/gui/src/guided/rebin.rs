@@ -37,9 +37,6 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                         state.sample_data = None;
                         state.open_beam_data = None;
                         state.open_beam_tof_axis = None;
-                        state.axis.values.clear();
-                        state.rebin_applied = false;
-                        state.rebin_factor = 1;
                         state.load_error = false;
                         state.invalidate_results();
                         state.log_provenance(
@@ -173,7 +170,6 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), nereids_analysis::
     }
 
     state.rebin_applied = true;
-    state.energies = None;
     state.notices.info(format!("Rebinned by factor {factor}"));
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,

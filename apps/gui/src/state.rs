@@ -90,6 +90,7 @@ pub(crate) struct AppState {
     pub(crate) reference: nereids_analysis::ReferenceValues,
     pub(crate) exposure_beam: Option<PathBuf>,
     pub(crate) reference_source: Option<(InputMode, PathBuf)>,
+    pub(crate) calibration_source: CalibrationSource,
     pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
     pub(crate) counts_max_iterations: usize,
     pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
@@ -305,7 +306,7 @@ impl AppState {
                 || nereids_analysis::has_broadening(&self.transmission_settings),
             self.fit_energy_scale,
         )
-        .and_then(|reason| reason.missing(self.geometry))
+        .and_then(|reason| reason.missing(self.fit_geometry()))
     }
 
     pub(crate) fn exposure_entered(&self) -> bool {
@@ -637,6 +638,7 @@ impl Default for AppState {
             reference: Default::default(),
             exposure_beam: None,
             reference_source: None,
+            calibration_source: Default::default(),
             reference_groups: Vec::new(),
             counts_max_iterations: nereids_analysis::defaults::COUNTS_ITERATIONS,
             calibration_report: None,

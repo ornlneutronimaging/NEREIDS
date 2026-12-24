@@ -461,7 +461,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     };
     ui.checkbox(&mut settings.calibrate_time_zero, q::CALIBRATE_ORIGIN);
     ui.checkbox(&mut settings.calibrate_flight_path, q::CALIBRATE_PATH);
-    if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
+    if let Some(reason) =
+        nereids_analysis::FlightPathReason::Calibration.missing(state.fit_geometry())
+    {
         ui.label(reason);
     }
     if state.missing_pair() {
@@ -480,7 +482,6 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             }
             match calibrate_pixel(state) {
                 Ok((c, quality)) => {
-                    state.apply_calibration(c);
                     let (label, value) = match quality.statistic {
                         nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
                         nereids_analysis::Statistic::Deviance(v) => (q::DEVIANCE, v),
@@ -490,7 +491,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                         q::QUALITY.value(value),
                         quality.degrees_of_freedom
                     ));
-                    state.calibration_report = Some(quality);
+                    state.apply_calibration(c, Some(quality));
                 }
                 Err(e) => state
                     .notices

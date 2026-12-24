@@ -20,7 +20,7 @@ pub(super) fn state_from_snapshot(
     state.map_changed = Ok(false);
     state.pixel_changed = Ok(false);
     state.calibration = None;
-    state.calibration_report = snap.reports.calibration;
+    state.calibration_source = Default::default();
     state.unweighted = snap.unweighted;
 
     state.is_saving = false;
@@ -105,7 +105,10 @@ pub(super) fn state_from_snapshot(
     if let Some(c) = calibration {
         state.geometry.flight_path_m = (snap.flight_path_m > 0.).then_some(snap.flight_path_m);
         state.geometry.time_zero_us = snap.delay_us.is_finite().then_some(snap.delay_us);
-        state.apply_calibration(c);
+        state.apply_calibration(c, snap.reports.calibration);
+        state.calibration_source.path = snap.calibration_source.map(Into::into);
+    } else {
+        state.calibration_report = snap.reports.calibration;
     }
     let geometry_changed = state.calibration.is_none()
         && (length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits());
@@ -192,19 +195,17 @@ pub(super) fn state_from_snapshot(
         "energy_ev" => SpectrumUnit::EnergyEv,
         _ => SpectrumUnit::TofMicroseconds,
     };
-    if let Some(edges) = snap.measured_edges_us {
-        state.axis.values = edges;
-    }
+    state.axis.values = snap
+        .spectrum_values
+        .or(snap.measured_edges_us)
+        .unwrap_or_default();
 
     state.fit_input = saved_input;
     if snap.data_mode == "embedded" {
         state.sample_data = snap.sample_data.map(Arc::new);
         state.open_beam_data = snap.open_beam_data.map(Arc::new);
-        if let Some(data) = snap.spectrum_values {
-            state.axis.values = data;
-            if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
-                state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
-            }
+        if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
+            state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
         }
         state.last_save_mode = SaveDataMode::Embedded;
     } else {
@@ -233,11 +234,12 @@ pub(super) fn state_from_snapshot(
     let missing_reference = panel.reference.is_none() && !panel.spectrum.groups.is_empty();
     state.reference = panel.reference.take().unwrap_or_default();
     state.reference_groups = panel.spectrum.groups.clone();
+    let geometry = state.fit_geometry();
     state.transmission_settings = snap.transmission;
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
-        state.geometry,
+        geometry,
     );
     let mut geometry_notices = Vec::new();
     if saved_input != state.fit_input {
@@ -378,8 +380,8 @@ pub(super) fn state_from_snapshot(
         energies.reverse();
     }
 
-    if geometry_changed
-        && state.axis.unit == SpectrumUnit::TofMicroseconds
+    if (geometry_changed && state.axis.unit == SpectrumUnit::TofMicroseconds
+        || state.calibration.is_some() && state.axis.unit == SpectrumUnit::EnergyEv)
         && state.spectrum_values().is_some()
         && let Some(norm) = &state.normalized
     {
@@ -559,7 +561,6 @@ pub(super) fn state_from_snapshot(
     };
     let settings = crate::panel_settings::settings(state, fit_path);
     let exposure = state.exposure();
-    let geometry = state.geometry;
     let library = library_name(state.endf_library);
     let changed = |source: &nereids_analysis::Provenance| -> Result<bool, String> {
         let settings = settings.as_ref().map_err(ToString::to_string)?;
@@ -632,6 +633,7 @@ pub(super) fn state_from_snapshot(
 
     state.project_file_path = Some(path.to_path_buf());
     state.reference_source = state.measurement();
+    state.check_calibration_axis();
 
     let unnormalized_counts = matches!(
         state.input_mode,

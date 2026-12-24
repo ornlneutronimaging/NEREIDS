@@ -41,9 +41,10 @@ fn raw_counts_and_bin_edges() {
             .contains("unweighted")
     );
     state.unweighted = true;
+    state.fm_stale = false;
     state.preparation_error = None;
     super::super::normalize::prepare_transmission(&mut state);
-    assert!(state.normalized.is_some());
+    assert!(state.normalized.is_some() && state.fm_stale);
     state.axis.unit = SpectrumUnit::EnergyEv;
     assert!(apply_rebin(&mut state).is_err());
     state.input_mode = InputMode::Hdf5Histogram;

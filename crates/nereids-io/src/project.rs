@@ -1,7 +1,8 @@
 //! HDF5 project archives for neutron imaging analyses.
 //!
 //! The analysis document uses named HDF5 groups with datasets for arrays.
-//! The optional float64 dataset `/data/bin_edges_us` contains measured detector-time edges in microseconds.
+//! Linked and embedded projects can store detector-time edges in `/data/bin_edges_us` (µs).
+//! Linked projects keep measured centres or energy edges in `/data/spectrum`.
 
 mod controls;
 mod fields;
@@ -123,6 +124,8 @@ pub struct ProjectSnapshot {
     /// Linked or embedded acquisition data.
     pub data_mode: String,
     pub sample_path: Option<String>,
+    /// Reference sample path, if known, for detecting edits to its original geometry.
+    pub calibration_source: Option<String>,
     pub open_beam_path: Option<String>,
     pub spectrum_path: Option<String>,
     pub hdf5_path: Option<String>,
@@ -329,6 +332,7 @@ impl Default for ProjectSnapshot {
             endf_library: String::new(),
             data_mode: String::new(),
             sample_path: None,
+            calibration_source: None,
             open_beam_path: None,
             spectrum_path: None,
             hdf5_path: None,

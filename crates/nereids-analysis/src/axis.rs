@@ -97,7 +97,19 @@ pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisE
         t0_us: c.time_zero_us,
         flight_path_m: c.flight_path_m,
     };
-    Ok(fit_axis(&source.axis, scale, measured, &[], None)?.energies)
+    calibrated_energies(&source.axis, scale, measured)
+}
+
+/// Calibrated energies in eV, with NaN for bins at or before light arrival.
+///
+/// # Errors
+/// Invalid geometry, an empty axis, invalid input energies or all bins excluded by light arrival.
+pub fn calibrated_energies(
+    axis: &crate::Axis,
+    scale: EnergyScale,
+    measured: EnergyScale,
+) -> Result<Vec<f64>, AnalysisError> {
+    Ok(fit_axis(axis, scale, measured, &[], None)?.energies)
 }
 
 pub(crate) struct FitAxis {
@@ -163,6 +175,14 @@ pub(crate) fn fit_axis(
     window: Option<(f64, f64)>,
 ) -> Result<FitAxis, AnalysisError> {
     use nereids_io::spectrum::{SpectrumUnit, SpectrumValueKind};
+    if [scale, measured]
+        .iter()
+        .any(|s| !s.t0_us.is_finite() || !s.flight_path_m.is_finite() || s.flight_path_m <= 0.)
+    {
+        return Err(AnalysisError::Geometry(
+            "Enter a time origin and a positive flight path.".into(),
+        ));
+    }
     let tof = axis.unit == SpectrumUnit::TofMicroseconds;
     let edges = if tof {
         (axis.kind == SpectrumValueKind::BinEdges).then(|| axis.values.clone())
@@ -195,7 +215,7 @@ pub(crate) fn fit_axis(
                     return f64::NAN;
                 }
                 let first = edges.as_ref().map_or(time, |e| e[i].min(e[i + 1]));
-                if tof && first.is_finite() && first <= limit {
+                if first.is_finite() && first <= limit {
                     early.push(i);
                     flags[i] = true;
                     return f64::NAN;

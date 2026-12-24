@@ -43,34 +43,48 @@ fn geometry_field(
 /// Draw the Configure step content.
 pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
     super::continue_to(ui, state, GuidedStep::Normalize);
-    let previous_beamline = state.geometry;
-    design::card_with_header(ui, "Geometry", None, |ui| {
+    let file_scale = state.calibration.is_some()
+        && state.axis.unit == nereids_io::spectrum::SpectrumUnit::EnergyEv;
+    let title = if file_scale {
+        "Geometry used for the file’s energies"
+    } else {
+        "Geometry"
+    };
+    let previous_beamline = state.fit_geometry();
+    let mut geometry = previous_beamline;
+    design::card_with_header(ui, title, None, |ui| {
         geometry_field(
             ui,
             q::PATH.name,
             q::PATH.unit,
-            &mut state.geometry.flight_path_m,
+            &mut geometry.flight_path_m,
             &mut state.file_geometry.flight_path_m,
-            state.calibration.is_some(),
+            state.calibration.is_some() && !file_scale,
         );
         geometry_field(
             ui,
             q::ORIGIN.name,
             q::ORIGIN.unit,
-            &mut state.geometry.time_zero_us,
+            &mut geometry.time_zero_us,
             &mut state.file_geometry.time_zero_us,
-            state.calibration.is_some(),
+            state.calibration.is_some() && !file_scale,
         );
-        if previous_beamline != state.geometry {
+        if previous_beamline != geometry {
             if let Some(typed) = &mut state.before_calibration {
-                if previous_beamline.flight_path_m != state.geometry.flight_path_m {
-                    typed.flight_path_m = state.geometry.flight_path_m;
+                if previous_beamline.flight_path_m != geometry.flight_path_m {
+                    typed.flight_path_m = geometry.flight_path_m;
                 }
-                if previous_beamline.time_zero_us != state.geometry.time_zero_us {
-                    typed.time_zero_us = state.geometry.time_zero_us;
+                if previous_beamline.time_zero_us != geometry.time_zero_us {
+                    typed.time_zero_us = geometry.time_zero_us;
                 }
+            } else {
+                state.geometry = geometry;
             }
-            state.clear_calibration();
+            if file_scale && state.other_sample() {
+                super::normalize::beamline_changed(state);
+            } else {
+                state.clear_calibration();
+            }
         }
     });
     let prev_lib = state.endf_library;

@@ -183,8 +183,46 @@ pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &
     let p = &result.provenance;
     let plotted = result_energies(p).unwrap();
     assert!(plotted[0].is_nan() && result.residuals.values[0].is_none());
+    let span = Some((*plotted.last().unwrap(), plotted[1]));
+    assert_eq!(crate::defaults::full_window(&plotted), span);
+    assert_eq!(crate::defaults::full_window(&[f64::NAN]), None);
     let time = p.axis.values[1].midpoint(p.axis.values[2]);
     assert_eq!(plotted[1], cal.energy_scale.energy_ev(time));
+    let nominal = energy_scale(shifted.geometry, true).unwrap();
+    for bad in [
+        nereids_core::units::EnergyScale::nominal(0.),
+        nereids_core::units::EnergyScale {
+            t0_us: f64::NAN,
+            ..nominal
+        },
+    ] {
+        assert!(crate::calibrated_energies(&shifted.axis, nominal, bad).is_err());
+        assert!(crate::calibrated_energies(&shifted.axis, bad, nominal).is_err());
+    }
+    shifted.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
+    shifted.axis.values.pop();
+    for unit in [
+        nereids_io::spectrum::SpectrumUnit::TofMicroseconds,
+        nereids_io::spectrum::SpectrumUnit::EnergyEv,
+    ] {
+        shifted.axis.unit = unit;
+        if unit == nereids_io::spectrum::SpectrumUnit::EnergyEv {
+            for t in &mut shifted.axis.values {
+                *t = nominal.energy_ev(*t);
+            }
+        }
+        let fit = fit(
+            &shifted,
+            &Selection::Pixel(0, 0),
+            isotopes,
+            &settings,
+            Some(&cal),
+            &|_, _, _| false,
+        )
+        .unwrap();
+        assert!(fit.residuals.values[0].is_none());
+        assert_eq!(fit.provenance.light_time_note, p.light_time_note);
+    }
 
     let mut d = d.clone();
     let limit =

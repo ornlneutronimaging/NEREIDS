@@ -46,11 +46,9 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         let shape = norm.transmission.shape();
         let bins = format!("{}", shape[0]);
         let pixels = format!("{}", shape[1] * shape[2]);
-        let mut valid = energies.iter().copied().filter(|e| e.is_finite());
-        let first = valid.next().unwrap_or_default();
-        let last = valid.next_back().unwrap_or(first);
-        let e_min = q::ENERGY.value(first.min(last));
-        let e_max = q::ENERGY.value(first.max(last));
+        let (lo, hi) = nereids_analysis::defaults::full_window(energies).unwrap_or_default();
+        let e_min = q::ENERGY.value(lo);
+        let e_max = q::ENERGY.value(hi);
         design::stat_row(
             ui,
             &[
@@ -310,8 +308,8 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
         spectrum_unit: state.axis.unit,
         spectrum_kind: state.axis.kind,
-        flight_path_m: state.geometry.flight_path_m.unwrap_or_default(),
-        delay_us: state.geometry.time_zero_us.unwrap_or(f64::NAN),
+        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
+        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
         n_tof,
     }) else {
         return;
@@ -389,6 +387,11 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
+fn set_energies(state: &mut AppState, energies: Vec<f64>) {
+    state.fm_stale |= state.energies.as_ref() != Some(&energies);
+    state.energies = Some(energies);
+}
+
 /// Standard normalization: sample + open beam → transmission.
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
@@ -419,7 +422,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
 
             let n_tof = sample.shape()[0];
             match compute_energies(state, n_tof) {
-                Ok(energies) => state.energies = Some(energies),
+                Ok(energies) => set_energies(state, energies),
                 Err(e) => {
                     state.normalized = None;
                     state.energies = None;
@@ -482,7 +485,7 @@ fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> 
     state.normalized = Some(Arc::new(
         nereids_analysis::prepare_transmission(&uncertainty, sample)?.into(),
     ));
-    state.energies = Some(energies);
+    set_energies(state, energies);
     if let Some(message) = state.set_detected_dead_pixels(None) {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
     }
@@ -539,7 +542,7 @@ fn normalize_hdf5_with_ob(
         state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
     }
 
-    state.energies = Some(energies);
+    set_energies(state, energies);
     state.normalized = Some(Arc::new(normalized.into()));
     state.uncertainty_is_estimated = false;
     state.log_provenance(
@@ -604,10 +607,14 @@ pub(crate) fn compute_energies(
         })?;
     }
     let scale = nereids_analysis::energy_scale(
-        state.geometry,
-        state.axis.unit == SpectrumUnit::TofMicroseconds,
+        state.fit_geometry(),
+        state.axis.unit == SpectrumUnit::TofMicroseconds || state.calibration.is_some(),
     )?;
-    let energies = nereids_analysis::display_energies(&state.axis, scale)?;
+    let energies = if let Some(c) = &state.calibration {
+        nereids_analysis::calibrated_energies(&state.axis, scale, c.energy_scale)?
+    } else {
+        nereids_analysis::display_energies(&state.axis, scale)?
+    };
     if energies.len() != n_tof {
         return Err(crate::notice::operation::invalid_bin_count(
             energies.len(),

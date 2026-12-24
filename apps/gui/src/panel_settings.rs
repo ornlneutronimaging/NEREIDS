@@ -98,7 +98,7 @@ pub(crate) fn transmission(state: &AppState) -> FitSettings {
     } else {
         active_transmission(state)
     };
-    sync_geometry(&mut panel, state.fit_energy_scale, state.geometry);
+    sync_geometry(&mut panel, state.fit_energy_scale, state.fit_geometry());
     panel
 }
 

@@ -15,8 +15,8 @@ pub use error::{AnalysisError, Diagnostic, IoFailure, Remedy, map_failure};
 pub use nereids_core::records::*;
 
 pub use axis::{
-    Spacing, detector_time, display_energies, energy_grid, energy_scale, fit_observations,
-    result_energies,
+    Spacing, calibrated_energies, detector_time, display_energies, energy_grid, energy_scale,
+    fit_observations, result_energies,
 };
 pub use dataset::{
     NormalizationResult, detected_mask, effective_pixel_mask, member_density, normalize,
