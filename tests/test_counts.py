@@ -741,15 +741,18 @@ def _check_count_correlations():
     # Five products sum to 7 and both endpoint sums of squares total 48.
     assert [r.correlation for r in result.sample.horizontal] == pytest.approx([7/24, -7/24, 7/24])
     assert [r.pairs for r in result.sample.horizontal] == [320, 630, 620]
-    assert [r.correlation for r in result.sample.same_pixel] == [-1., 1.]
+    assert [r.correlation for r in result.sample.same_pixel] == pytest.approx([-1., 1.])
     assert result.open_beam.horizontal[0].correlation is None
     assert result.sample.vertical[0].pairs == 0
-    short = engine.count_correlations(data(cube), roi, np.arange(64) == 3)
-    assert "32 nonempty" in short.sample.unavailable
-    assert short.sample.same_pixel[0].correlation is None
+    assert result.sample.horizontal[0].expected == pytest.approx(-1/5)
+    assert result.sample.same_pixel[0].expected == pytest.approx(-1/63)
+    for size in (2, 3):
+        narrow = engine.count_correlations(data(cube), roi, np.arange(64) >= size).sample
+        assert bool(narrow.unavailable) == (size == 2)
+    pair = engine.Selection.region([(0, 1, 0, 2)])
+    assert engine.count_correlations(data(cube), pair).sample.unavailable
     cube[1] = 0
-    empty = engine.count_correlations(data(cube), roi)
-    assert empty.sample.unavailable and not empty.open_beam.unavailable
+    assert engine.count_correlations(data(cube), roi).sample.same_pixel[0].pairs == 61 * 6
     cube[1] = cube[3]
     cube, flat = (np.tile(x, (2, 1, 1)) for x in (cube, flat))
     axis = np.arange(100., 229.)
@@ -759,7 +762,13 @@ def _check_count_correlations():
     assert arm.horizontal[0].pairs == 126 * 3
     assert arm.same_pixel[0].pairs == 124 * 5
     assert arm.same_pixel[1].pairs == 122 * 5
-    assert engine.count_correlations(masked, roi, np.arange(128) % 64 >= 32).sample.unavailable
+    gain = np.array([1, 4, 25, 1, 4, 25])
+    peak = 10 + 150*np.exp(-((np.arange(128)-40)/9)**2)
+    noisy = np.random.default_rng(82).poisson(peak[:, None, None]*gain)
+    control = engine.count_correlations(data(noisy), roi).sample
+    for point in (control.horizontal[0], control.same_pixel[0]):
+        assert abs(point.correlation - point.expected) < .12
+    assert engine.count_correlations(data(noisy[::2].repeat(2, axis=0)), roi).sample.same_pixel[0].correlation > .3
     cube[2] = -1
     with pytest.raises(engine.AnalysisError) as bad:
         engine.count_correlations(data(cube), roi)

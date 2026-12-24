@@ -43,10 +43,6 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         _check_tiff_frame_order(tmp_path, monkeypatch)
         _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
-        cube = [[[12, 8]], [[8, 12]]] * 32
-        report = server.count_correlations(cube, cube, list(range(1, 66)), 1., [(0, 1, 0, 2)])
-        assert report["sample"]["horizontal"][0] == {"pairs": 64, "correlation": -1.}
-        assert report["open_beam"]["same_pixel"][1]["correlation"] == 1.
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
         with pytest.raises(ValueError, match="instrument response"):

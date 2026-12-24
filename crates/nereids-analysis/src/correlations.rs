@@ -6,17 +6,22 @@ use serde::Serialize;
 pub struct Correlation {
     pub pairs: usize,
     pub correlation: Option<f64>,
+    pub expected: Option<f64>,
     #[serde(skip)]
-    xy: f64,
-    #[serde(skip)]
-    squares: f64,
+    sums: [f64; 4],
 }
 
 impl Correlation {
-    fn add(&mut self, x: f64, y: f64) {
+    fn add(&mut self, (x, t, g): (f64, f64, f64), (y, u, h): (f64, f64, f64), cov: f64) {
+        if g == 0. || h == 0. {
+            return;
+        }
+        let [xy, squares, baseline, variance] = &mut self.sums;
+        *variance += t * (1. - t) * (1. - g) + u * (1. - u) * (1. - h);
+        *baseline += 2. * cov;
         self.pairs += 1;
-        self.xy += 2. * x * y;
-        self.squares += x * x + y * y;
+        *xy += 2. * x * y;
+        *squares += x * x + y * y;
     }
 }
 
@@ -57,11 +62,6 @@ pub fn count_correlations(
         ));
     }
     let pixels = dataset::selected_pixels(data, selection)?;
-    if pixels.len() < 2 {
-        return Err(AnalysisError::Input(
-            "Select at least two pixels from a uniform patch.".into(),
-        ));
-    }
     let index: std::collections::HashMap<_, _> =
         pixels.iter().enumerate().map(|(i, &p)| (p, i)).collect();
     let neighbours: Vec<_> = pixels
@@ -77,68 +77,64 @@ pub fn count_correlations(
         let totals = nereids_io::reduce::pool_counts_masked(cube.view(), &pixels, excluded)?;
         let mut out = ArmCorrelations::default();
         let n = pixels.len();
-        let mut gains = vec![[0.; 2]; n];
-        let mut sums = [0.; 2];
-        let mut bins = [0; 2];
-        let fold = |i: usize| i / 32 % 2;
+        let mut gains = vec![0.; n];
         for (i, &total) in totals.iter().enumerate() {
-            if total == 0 {
-                continue;
-            }
-            bins[fold(i)] += 1;
-            sums[fold(i)] += total as f64;
-            for (g, &(y, x)) in gains.iter_mut().zip(&pixels) {
-                g[fold(i)] += cube[[i, y, x]];
+            if total > 0 {
+                for (g, &(y, x)) in gains.iter_mut().zip(&pixels) {
+                    *g += cube[[i, y, x]];
+                }
             }
         }
-        // An imprecise gain shared across many bins can mimic serial correlation.
-        if bins.iter().any(|&count| count < 32) {
+        if totals.iter().filter(|&&v| v > 0).count() < 3
+            || gains.iter().filter(|&&v| v > 0.).count() < 3
+        {
             out.unavailable = Some(
-                "Gain estimation needs 32 nonempty, included bins in each alternating set of blocks. Shorter sets can create apparent correlations.",
+                "Need three nonempty pixels and bins. With two, the fitted totals force opposite residuals.",
             );
             return Ok(out);
         }
-        if gains.iter().flatten().any(|&g| g == 0.) {
-            out.unavailable =
-                Some("Each pixel needs counts in both alternating sets of 32-bin blocks.");
-            return Ok(out);
+        let sum = gains.iter().sum::<f64>();
+        for g in &mut gains {
+            *g /= sum;
         }
         let mut rows = vec![vec![0.; n]; 3];
         for (i, &total) in totals.iter().enumerate() {
             if total == 0 {
                 continue;
             }
-            // Estimate relative gains on the opposite set of blocks.
-            let f = 1 - fold(i);
+            let t = total as f64 / sum;
             for (j, &(y, x)) in pixels.iter().enumerate() {
-                let g = gains[j][f];
-                let expected = total as f64 * g / sums[f];
-                let observed = cube[[i, y, x]];
-                let delta = observed - expected;
-                rows[i % 3][j] = if delta.abs() <= 4. * f64::EPSILON * observed {
+                let v = cube[[i, y, x]];
+                let delta = v - total as f64 * gains[j];
+                rows[i % 3][j] = if delta.abs() <= 4. * f64::EPSILON * v {
                     0.
                 } else {
-                    delta / (n as f64 * g / sums[f]).sqrt()
+                    delta / gains[j].sqrt()
                 };
             }
-            let current = &rows[i % 3];
             for lag in 0..=i.min(2) {
                 if totals[i - lag] == 0 {
                     continue;
                 }
-                let prior = &rows[(i - lag) % 3];
+                let u = totals[i - lag] as f64 / sum;
+                let current = |k: usize| (rows[i % 3][k], t, gains[k]);
+                let prior = |k: usize| (rows[(i - lag) % 3][k], u, gains[k]);
+                // Conditioned on row and column totals, the null covariance separates
+                // into a time factor and a gain factor (common multiplier cancels).
+                let time = if lag == 0 { t * (1. - t) } else { -t * u };
                 for (j, &[right, below]) in neighbours.iter().enumerate() {
                     if lag > 0 {
-                        out.same_pixel[lag - 1].add(prior[j], current[j]);
+                        out.same_pixel[lag - 1].add(prior(j), current(j), time * (1. - gains[j]));
                     }
                     for (other, pair) in [
                         (right, &mut out.horizontal[lag]),
                         (below, &mut out.vertical[lag]),
                     ] {
                         if let Some(k) = other {
-                            pair.add(prior[j], current[k]);
+                            let cov = -time * (gains[j] * gains[k]).sqrt();
+                            pair.add(prior(j), current(k), cov);
                             if lag > 0 {
-                                pair.add(prior[k], current[j]);
+                                pair.add(prior(k), current(j), cov);
                             }
                         }
                     }
@@ -151,8 +147,10 @@ pub fn count_correlations(
             .chain(&mut out.vertical)
             .chain(&mut out.same_pixel)
         {
-            if pair.squares > 0. {
-                pair.correlation = Some((pair.xy / pair.squares).clamp(-1., 1.));
+            let [xy, squares, baseline, variance] = pair.sums;
+            if squares > 0. {
+                pair.expected = Some(baseline / variance);
+                pair.correlation = Some((xy / squares).clamp(-1., 1.));
             }
         }
         Ok(out)
@@ -161,6 +159,6 @@ pub fn count_correlations(
         pixels: pixels.len(),
         sample: arm(sample)?,
         open_beam: arm(open_beam)?,
-        note: "Neighbour lags are 0, 1, 2 bins. Same-pixel lags are 1, 2. Missing values mean no pairs or no residual variation. Use a uniform patch. Subtracting the bin mean can induce negative correlations, especially with very few pixels.",
+        note: "Neighbour lags are 0, 1, 2 bins. Same-pixel lags are 1, 2. Missing values mean no pairs or no residual variation. Use a uniform patch. Expected uses the fitted totals under independence and is approximate for sparse data.",
     })
 }
