@@ -354,40 +354,41 @@ pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label("Shift-drag to draw a region first.");
         return;
     }
-    if !super::counts_available(state)
-        || !ui
-            .button("Count correlations")
-            .on_hover_text(
-                "Use a uniform region. Compare nearby pixels and bins in each count cube.",
-            )
-            .clicked()
+    let tip = "All drawn rectangles together, using this panel’s bin selection and pixel mask. Use a uniform patch.";
+    if super::counts_available(state)
+        && ui.button("Count correlations").on_hover_text(tip).clicked()
     {
-        return;
+        start_correlations(state);
     }
-    let measure = || -> Result<nereids_analysis::CountCorrelations, _> {
-        let data = dataset(state, None)?;
-        let mut skip = vec![];
-        if let Some((lo, hi)) = state.fit_energy_range {
-            let energies = state
-                .energies
-                .as_ref()
-                .ok_or_else(crate::notice::operation::missing_spectrum)?;
-            skip = energies.iter().map(|e| !(lo..=hi).contains(e)).collect();
+}
+
+fn start_correlations(state: &mut AppState) {
+    state.notices.details = None;
+    state.notices.info("Measuring count correlations…".into());
+    crate::jobs::start(state, crate::notice::Operation::Correlate, |s| {
+        if let Err(e) = measure(s) {
+            s.notices.analysis(crate::notice::Operation::Correlate, e);
         }
-        nereids_analysis::count_correlations(&data, &selected_region(state), &skip)
+    });
+}
+
+fn measure(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
+    let data = dataset(state, None)?;
+    let panel = if display_as_counts(state) {
+        crate::panel_settings::counts(state)
+    } else {
+        crate::panel_settings::transmission(state)
     };
-    let r = match measure() {
-        Ok(r) => r,
-        Err(e) => return state.notices.analysis(crate::notice::Operation::Region, e),
-    };
+    let (energies, _) =
+        nereids_analysis::fit_observations(&data, &panel, state.calibration.as_ref(), None)?;
+    let skip: Vec<_> = energies.iter().map(|e| e.is_nan()).collect();
+    let r = nereids_analysis::count_correlations(&data, &selected_region(state), &skip)?;
     let row = |pairs: &[nereids_analysis::Correlation]| {
         pairs
             .iter()
-            .map(|p| {
-                let value = p
-                    .correlation
-                    .map_or_else(|| "—".into(), |v| format!("{v:.3}"));
-                format!("{value} ({})", p.pairs)
+            .map(|p| match (p.correlation, p.expected) {
+                (Some(x), Some(e)) => format!("{x:.3} / {e:.3} ({})", p.pairs),
+                _ => "—".into(),
             })
             .collect::<Vec<_>>()
             .join("   ")
@@ -402,16 +403,16 @@ pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
         ),
     };
     state.notices.info(format!(
-        "Count correlations for {} pixels (pair counts in parentheses)",
+        "Count correlations for {} pixels, all rectangles together",
         r.pixels
     ));
     state.notices.latest.detail = format!(
-        "Sample\n{}\n\nOpen beam\n{}\n\n{}",
+        "Observed / independent (pairs)\nSample\n{}\n\nOpen beam\n{}\n\n{}",
         arm(&r.sample),
         arm(&r.open_beam),
         r.note
     );
-    state.notices.details = Some(state.notices.latest.clone());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -458,6 +459,38 @@ mod tests {
                 .unwrap();
         let time = EnergyScale::nominal(20.).tof_us(10.);
         assert_eq!(energies[0], EnergyScale::nominal(20.2).energy_ev(time));
+    }
+
+    fn check_correlations(state: &mut AppState) {
+        let counts = Arc::new(ndarray::Array3::from_shape_fn((6, 1, 5), |(i, _, x)| {
+            (10 + i * x) as f64
+        }));
+        state.sample_data = Some(counts.clone());
+        state.open_beam_data = Some(counts);
+        state.energies = Some(vec![1., 2., 3., 4., 5., 6.]);
+        state.rois[0].x_end = 3;
+        state.rois[1].x_end = 5;
+        state.rois[1].x_start = 3;
+        state.dead_pixels = Some(ndarray::arr2(&[[false, true, false, false, false]]));
+        state.fit_input = crate::state::FitInput::RawCounts;
+        state.geometry.flight_path_m = Some(10.);
+        state.fit_energy_range = Some((2., 6.));
+        state.counts_settings.spectrum.excluded = vec![false, false, false, true, false, false];
+        start_correlations(state);
+        crate::jobs::wait(state);
+        let notice = &state.notices.latest;
+        assert!(
+            notice.summary.contains("4 pixels") && notice.detail.contains("(8)"),
+            "{} {}",
+            notice.summary,
+            notice.detail
+        );
+        assert!(state.notices.details.is_some());
+        state.sample_data = None;
+        start_correlations(state);
+        assert!(state.notices.details.is_none());
+        crate::jobs::wait(state);
+        assert!(state.notices.details.is_none());
     }
 
     #[test]
@@ -508,6 +541,7 @@ mod tests {
             ..
         } = region_data(&state, &norm).unwrap();
         assert_eq!(missing, [false, true]);
+        check_correlations(&mut state);
         assert!((t[0] - 5. / 12.).abs() < 1e-14);
         assert!((s[0] - t[0] * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);
     }

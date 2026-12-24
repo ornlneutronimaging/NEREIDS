@@ -416,29 +416,27 @@ In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pas
 
 ## Count correlations
 
-To check a uniform patch of raw counts, use
-`a.count_correlations(dataset, selection, excluded=None)`, MCP
-`count_correlations` or **Analyze → Region → Count correlations** on desktop.
-Use at least two pixels. Each alternating set of 32-bin blocks needs at
-least 32 nonempty bins after exclusions. With fewer, uncertainty in the
-shared gain can look like a correlation between bins. Even at 64 bins,
-independent Poisson counts gave an average next-bin coefficient of about
-+0.03 in simulations. A longer spectrum reduces this effect.
-The desktop uses the drawn region and fit window. A summed trace alone
-cannot reveal pixel correlations.
+For a uniform patch of raw counts, call
+`a.count_correlations(dataset, selection, excluded=None)` or choose
+**Analyze → Region → Count correlations** on desktop. All drawn rectangles
+are taken together, with the active panel's bin selection and pixel mask.
+Each arm needs three nonempty pixels and three nonempty bins. With two,
+the fitted totals force opposite residuals. Gaps stay in place.
 
-The sample and open beam are checked separately. Each pixel's relative gain
-comes from the opposite set of blocks. Subtract its expected share of the
-bin total and divide by the square root of relative gain. The reported
-correlation is twice the sum of paired residual products divided by the
-sum of both squared residuals. Horizontal and vertical neighbours use
-lags 0, 1 and 2, including both directions at nonzero lags. Same-pixel
-pairs use lags 1 and 2. Missing pixels, excluded bins and empty bins
-leave gaps. A missing estimate means insufficient gain data, no pairs
-or no residual variation. Gradients and centering over a finite field
-can affect the result. For example, with just two pixels the bin mean forces
-their residuals to have opposite signs. Use a larger patch for interpretation.
-Near-zero values do not establish independence.
+Each pixel's share of all included counts estimates its gain. Subtract
+its share of each bin total and divide by the square root of the gain.
+The coefficient is twice the sum of paired residual products divided by
+the sum of their squares. Horizontal and vertical neighbours use lags
+0, 1 and 2 in both directions. Same-pixel pairs use lags 1 and 2.
+No pairs or no variation gives no coefficient.
+
+Compare `correlation` with `expected` for independent counts, separately
+for sample and beam. Estimating the margins induces correlations. With
+n equal pixels and b equal bins expect about −1/(n−1) across pixels,
+−1/(b−1) across bins and the product across both. The displayed reference
+uses the observed margins and can be less accurate with few counts, narrow
+windows or sharp peaks. Gradients and changing gains can mimic dependence.
+
 
 ## Pixel Masks
 

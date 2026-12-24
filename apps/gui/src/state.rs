@@ -414,6 +414,7 @@ impl AppState {
 
     pub(crate) fn reset_data_pauses(&mut self) {
         use crate::notice::Operation::*;
+        self.paused.remove(&Correlate);
         self.paused.retain(|op| {
             !matches!(
                 op,

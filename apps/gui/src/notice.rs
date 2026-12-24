@@ -79,6 +79,7 @@ pub(crate) fn operation_name(operation: Operation) -> &'static str {
         Operation::Save => "Save project",
         Operation::Crash => "Unexpected shutdown",
         Operation::Inspect => "Inspect pixel",
+        Operation::Correlate => "Count correlations",
     }
 }
 
