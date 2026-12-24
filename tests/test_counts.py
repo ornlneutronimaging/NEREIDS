@@ -727,7 +727,39 @@ def test_grouped_fixed_density_has_held_covariance():
         np.testing.assert_allclose(fit.counts.expected_open, beam[:, 0, pixel], rtol=1e-6)
 
 
+def _check_count_correlations():
+    axis = np.arange(100., 165.)
+    roi = engine.Selection.region([(0, 1, 0, 6)])
+    sign = np.tile([1, -1], 32)[:, None, None]
+    cube = 100 + sign * np.array([2, 1, -3, -3, 1, 2])
+    flat = 100 + sign * 10 + np.zeros_like(cube)
+
+    def data(values, mask=None):
+        return engine.Dataset.counts(values, flat, axis, exposure_ratio=1., pixel_mask=mask, detect_pixels=False)
+
+    result = engine.count_correlations(data(cube), roi)
+    # Five products sum to 7 and both endpoint sums of squares total 48.
+    assert [r.correlation for r in result.sample.horizontal] == pytest.approx([7/24, -7/24, 7/24])
+    assert [r.pairs for r in result.sample.horizontal] == [320, 630, 620]
+    assert [r.correlation for r in result.sample.same_pixel] == [-1., 1.]
+    assert result.open_beam.horizontal[0].correlation is None
+    assert result.sample.vertical[0].pairs == 0
+    skip = np.isin(np.arange(64), [2, 3])
+    masked = data(cube, [[False, False, True, False, False, False]])
+    arm = engine.count_correlations(masked, roi, skip).sample
+    assert arm.horizontal[0].pairs == 62 * 3
+    assert arm.same_pixel[0].pairs == 60 * 5
+    assert arm.same_pixel[1].pairs == 58 * 5
+    assert engine.count_correlations(masked, roi, np.arange(64) >= 32).sample.unavailable
+    cube[2] = -1
+    with pytest.raises(engine.AnalysisError) as bad:
+        engine.count_correlations(data(cube), roi)
+    assert "integer counts" in bad.value.detail
+    assert engine.count_correlations(data(cube), roi, skip).sample.horizontal[0].pairs == 62 * 5
+
+
 def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
+    _check_count_correlations()
     from nereids import analysis
     calls = []
     create = analysis._native._Dataset

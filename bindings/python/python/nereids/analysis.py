@@ -518,6 +518,12 @@ class DetectabilityReport(_Record):
         self.delta_t_spectrum = np.asarray(self.delta_t_spectrum)
 
 
+def count_correlations(dataset, selection, excluded=None):
+    """Compare neighbouring pixels and time bins in a uniform patch of raw counts."""
+    flags = [] if excluded is None else np.asarray(excluded, dtype=bool).tolist()
+    return _Record(**dataset._data.count_correlations(_json(selection), flags))
+
+
 def spectrum(dataset, selection):
     return SpectrumData(**dataset._data.spectrum(_json(selection)), detected_count=dataset.detected_count,
                         exposure_source=dataset.exposure_source)

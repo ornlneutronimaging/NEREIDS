@@ -144,6 +144,21 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
 
 
 @mcp.tool()
+def count_correlations(sample: list[list[list[int]]], open_beam: list[list[list[int]]],
+                       bin_edges_us: list[float], exposure_ratio: float, region: list[tuple[int, int, int, int]],
+                       pixel_mask: list[list[bool]] | None = None, excluded: list[bool] | None = None) -> dict:
+    """Measure correlations on a uniform patch of raw bin, row, column count cubes.
+
+    Each rectangle gives row start, row end, column start and column end with exclusive ends.
+    True mask entries omit pixels or bins without joining the gaps.
+    """
+    a = nereids.analysis
+    data = a.Dataset.counts(sample, open_beam, bin_edges_us, exposure_ratio=exposure_ratio,
+                            pixel_mask=pixel_mask, detect_pixels=False)
+    return a.count_correlations(data, a.Selection.region(region), excluded).as_dict()
+
+
+@mcp.tool()
 def list_isotopes(z: int) -> list[dict]:
     """List naturally occurring isotopes for element Z with their abundances.
 

@@ -346,6 +346,74 @@ pub(crate) fn execute(
     state.results_tab = 0;
     Ok(())
 }
+pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
+    if state.target != Selection::Region {
+        return;
+    }
+    if state.rois.is_empty() {
+        ui.label("Shift-drag to draw a region first.");
+        return;
+    }
+    if !super::counts_available(state)
+        || !ui
+            .button("Count correlations")
+            .on_hover_text(
+                "Use a uniform region. Compare nearby pixels and bins in each count cube.",
+            )
+            .clicked()
+    {
+        return;
+    }
+    let measure = || -> Result<nereids_analysis::CountCorrelations, _> {
+        let data = dataset(state, None)?;
+        let mut skip = vec![];
+        if let Some((lo, hi)) = state.fit_energy_range {
+            let energies = state
+                .energies
+                .as_ref()
+                .ok_or_else(crate::notice::operation::missing_spectrum)?;
+            skip = energies.iter().map(|e| !(lo..=hi).contains(e)).collect();
+        }
+        nereids_analysis::count_correlations(&data, &selected_region(state), &skip)
+    };
+    let r = match measure() {
+        Ok(r) => r,
+        Err(e) => return state.notices.analysis(crate::notice::Operation::Region, e),
+    };
+    let row = |pairs: &[nereids_analysis::Correlation]| {
+        pairs
+            .iter()
+            .map(|p| {
+                let value = p
+                    .correlation
+                    .map_or_else(|| "—".into(), |v| format!("{v:.3}"));
+                format!("{value} ({})", p.pairs)
+            })
+            .collect::<Vec<_>>()
+            .join("   ")
+    };
+    let arm = |a: &nereids_analysis::ArmCorrelations| match a.unavailable {
+        Some(message) => message.to_owned(),
+        None => format!(
+            "Horizontal  {}\nVertical  {}\nSame pixel  {}",
+            row(&a.horizontal),
+            row(&a.vertical),
+            row(&a.same_pixel)
+        ),
+    };
+    state.notices.info(format!(
+        "Count correlations for {} pixels (pair counts in parentheses)",
+        r.pixels
+    ));
+    state.notices.latest.detail = format!(
+        "Sample\n{}\n\nOpen beam\n{}\n\n{}",
+        arm(&r.sample),
+        arm(&r.open_beam),
+        r.note
+    );
+    state.notices.details = Some(state.notices.latest.clone());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

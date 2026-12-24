@@ -1,5 +1,7 @@
 mod axis;
 pub mod calibration;
+mod correlations;
+pub use correlations::{ArmCorrelations, Correlation, CountCorrelations, count_correlations};
 mod dataset;
 pub mod defaults;
 #[cfg(any(feature = "hdf5", test))]

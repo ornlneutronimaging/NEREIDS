@@ -414,6 +414,28 @@ In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pas
 - `pixel_mask`, when supplied, uses shape `(height, width)` with `True`
   marking pixels to skip.
 
+## Count correlations
+
+To check a uniform patch of raw counts, use
+`a.count_correlations(dataset, selection, excluded=None)`, MCP
+`count_correlations` or **Analyze → Region → Count correlations** on desktop.
+Use at least two pixels and include both alternating sets of 32-bin blocks.
+The desktop uses the drawn region and fit window. A summed trace alone
+cannot reveal pixel correlations.
+
+The sample and open beam are checked separately. Each pixel's relative gain
+comes from the opposite set of blocks. Subtract its expected share of the
+bin total and divide by the square root of relative gain. The reported
+correlation is twice the sum of paired residual products divided by the
+sum of both squared residuals. Horizontal and vertical neighbours use
+lags 0, 1 and 2, including both directions at nonzero lags. Same-pixel
+pairs use lags 1 and 2. Missing pixels, excluded bins and empty bins
+leave gaps. A missing estimate means insufficient gain data, no pairs
+or no residual variation. Gradients and centering over a finite field
+can affect the result. For example, with just two pixels the bin mean forces
+their residuals to have opposite signs. Use a larger patch for interpretation.
+Near-zero values do not establish independence.
+
 ## Pixel Masks
 
 Pixel masks exist **only to exclude pipeline-corrupting pixels** (dead or

@@ -159,6 +159,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
         }
+        run::correlations(ui, state);
         if state.target == Selection::Map && !state.rois.is_empty() {
             ui.label("Map only the drawn regions.");
         }
