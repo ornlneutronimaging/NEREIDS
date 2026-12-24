@@ -412,8 +412,28 @@ pub(super) fn check_panel_change(state: &AppState, transmission: PathBuf) {
     });
     picked.transmission_settings.time_zero_us = time;
     picked.transmission_settings.flight_path_m = flight;
-    recognize(&mut picked, transmission);
+    picked.guided_step = GuidedStep::Load;
+    picked.proton_charge_sample = Some(3.);
+    let choose = |s: &mut AppState, path| {
+        crate::jobs::start(s, crate::notice::Operation::Tiff, move |w| {
+            recognize(w, path)
+        });
+        crate::jobs::wait(s);
+    };
+    choose(
+        &mut picked,
+        transmission.with_file_name("missing-transmission.tif"),
+    );
+    assert_eq!(picked.fit_input, RawCounts);
+    assert_eq!(picked.proton_charge_sample, Some(3.));
+    assert!(picked.notices.latest.severity == crate::notice::Severity::Error);
+    assert!(!notified(&picked, q::FIT_DIRECT));
+    choose(&mut picked, transmission);
     assert_eq!(picked.fit_input, NormalizedTransmission);
+    assert_eq!(picked.proton_charge_sample, None);
+    assert!(!notified(&picked, "proton charges"));
+    assert_eq!(picked.notices.latest.step, GuidedStep::Load);
+    assert!(picked.notices.latest.summary.contains(q::FIT_DIRECT));
     assert!(notified(&picked, q::FIT_DIRECT));
     assert!(picked.geometry.flight_path_m.is_none());
     recognize(&mut picked, state.sample_path.clone().unwrap());

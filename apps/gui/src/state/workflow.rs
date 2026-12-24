@@ -86,7 +86,7 @@ impl AppState {
 
     pub(crate) fn clear_exposure(&mut self) {
         self.exposure_beam = None;
-        if self.exposure_entered() {
+        if self.input_mode != InputMode::TransmissionTiff && self.exposure_entered() {
             self.notices.warn(
                 "Enter the proton charges or exposure ratio again.",
                 "Enter both proton charges or the exposure ratio again in Normalize.".into(),

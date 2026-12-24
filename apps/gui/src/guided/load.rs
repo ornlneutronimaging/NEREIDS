@@ -59,9 +59,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     state.load_error = false;
     if state.input_mode != kind {
         state.input_mode = kind;
-        if state.panels_initialized {
-            state.select_estimator();
-        } else {
+        if !state.panels_initialized {
             state.fit_input = kind.fit_input();
         }
     }
@@ -163,8 +161,9 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
             let name = KINDS.iter().find(|(k, _)| *k == kind).unwrap().1;
             crate::edits::replace(state, format!("switch to {name}"), move |state| {
                 state.kind_override = Some(kind);
-                state.clear_exposure();
                 select_kind(state, kind);
+                state.clear_exposure();
+                state.select_estimator();
                 state.reset_data_pauses();
                 state.history = Default::default();
                 state.unsaved = false;
