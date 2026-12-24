@@ -1,4 +1,4 @@
-use nereids_analysis::{Quality, defaults};
+use nereids_analysis::defaults;
 use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy)]
@@ -276,29 +276,22 @@ pub(crate) fn temperature_input(value: &mut f64) -> egui::DragValue<'_> {
         .speed(0.1)
 }
 
-pub(crate) fn metric(counts: bool) -> &'static str {
+pub(crate) fn metric(counts: bool, unweighted: bool) -> &'static str {
     if counts {
         "deviance per degree of freedom"
+    } else if unweighted {
+        "residual variance"
     } else {
         "χ² per degree of freedom"
     }
 }
-pub(crate) fn judgement(q: Quality) -> &'static str {
-    match q {
-        Quality::Good => "Good",
-        Quality::Caution => "Caution",
-        Quality::Poor => "Poor",
-        Quality::Unknown => "Unknown",
-        Quality::Unweighted => "Unweighted · not judged",
-    }
-}
 pub(crate) fn quality(counts: bool, reduced: Option<f64>, unweighted: bool) -> String {
-    let verdict = judgement(Quality::from_reduced(reduced, unweighted));
-    let value = reduced.map_or_else(|| "—".into(), |x| QUALITY.value(x));
+    let value = QUALITY.value(reduced.unwrap_or(f64::NAN));
+    let note = if unweighted { " · Unweighted" } else { "" };
     format!(
-        "{}   {verdict}   ·   {}   {value}",
+        "{} · {} {value}{note}",
         QUALITY.name,
-        metric(counts)
+        metric(counts, unweighted)
     )
 }
 

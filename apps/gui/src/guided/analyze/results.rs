@@ -170,27 +170,25 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
 
     let c = crate::theme::ThemeColors::from_ctx(ui.ctx());
     let bg_color = c.bg3;
-    let border_color = if matches!(
+    let (status, color) = if matches!(
         fb.summary.as_str(),
         nereids_analysis::ROUNDOFF | nereids_analysis::SEARCH_STOP
     ) {
-        c.warning
+        (fb.summary.as_str(), c.warning)
     } else if fb.success {
-        c.success
+        ("Converged", c.success)
     } else {
-        c.error
+        ("Did not converge", c.error)
     };
     egui::Frame::default()
         .fill(bg_color)
-        .stroke(egui::Stroke::new(1.5_f32, border_color))
         .corner_radius(4.0)
         .inner_margin(6.0)
         .show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(&fb.summary)
-                    .color(border_color)
-                    .strong(),
-            );
+            ui.label(egui::RichText::new(status).color(color).strong());
+            if fb.summary != status {
+                ui.label(&fb.summary);
+            }
             for (symbol, density) in &fb.densities {
                 ui.label(format!("{symbol}: {}", q::DENSITY.with_unit(*density)));
             }
@@ -376,8 +374,12 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     if let Some(warning) = report.and_then(|r| r.region_warning.as_deref()) {
         ui.label(warning);
     }
-    if report.is_some_and(|r| r.errors_scaled_by_residual_variance) {
-        ui.label("Standard errors scaled by the residual variance");
+    if let Some(r) = report.filter(|r| r.errors_scaled_by_residual_variance) {
+        ui.label(if r.degrees_of_freedom == 0 {
+            "No scaled errors are available with zero degrees of freedom."
+        } else {
+            "Standard errors scaled by the residual standard deviation"
+        });
     }
     if state.expert {
         ui.horizontal_wrapped(|ui| {
@@ -421,12 +423,27 @@ pub(super) fn conditional_errors(ui: &mut egui::Ui, names: &str) {
     ui.label(format!("Parameters at a bound ({names}) have no standard error. Other errors assume these values are held constant."));
 }
 
-pub(super) fn calibration_summary(
+pub(crate) fn undetermined(
+    cal: &nereids_physics::calibration::Calibration,
+) -> impl Iterator<Item = String> + '_ {
+    cal.covariance_roles
+        .iter()
+        .zip(&cal.active_bounds)
+        .filter(|(_, bound)| {
+            **bound == Some(nereids_physics::calibration::CalibrationBound::Undetermined)
+        })
+        .map(|(role, _)| format!("The calibration could not determine the {role}."))
+}
+
+pub(crate) fn calibration_summary(
     ui: &mut egui::Ui,
     cal: &nereids_physics::calibration::Calibration,
 ) {
     use nereids_physics::calibration::CalibrationRole;
     let errors = nereids_analysis::calibration::standard_errors(cal);
+    for warning in undetermined(cal) {
+        crate::guided::warning_label(ui, &warning);
+    }
     for (role, label, value, unit) in [
         (
             CalibrationRole::TimeZero,

@@ -427,13 +427,19 @@ def test_temperature_second_minimum():
         assert cases.estimate(result, "temperature").value == pytest.approx(293.6, abs=.2)
 
 
+def _retry_data(sample, beam, edges):
+    geometry = dict(t0_us=0., flight_path_m=10.)
+    ratio = sample / beam
+    sigma = np.sqrt(ratio * (1 + ratio) / beam)
+    return (engine.Dataset.counts(sample, beam, edges, exposure_ratio=1., **geometry),
+            engine.Dataset.transmission(ratio, sigma, bin_edges_us=edges, **geometry))
+
+
 def _temperature_retry_limits():
     isotope = nereids.create_resonance_data(26, 56, 55., .5, [(20., .5, .02, .1)], formalism="slbw")
     sample = np.array([6309, 1977, 1580, 5397, 8660, 9460])
-    data = engine.Dataset.counts(sample, np.full(6, 10000), 160. + .8 * np.arange(7),
-                                 exposure_ratio=1., t0_us=0., flight_path_m=10.)
-    for path in ("counts", "transmission"):
-        settings = engine.defaults.fit(data, [isotope], path=path)
+    for data in _retry_data(sample, np.full(6, 10000), 160. + .8 * np.arange(7)):
+        settings = engine.defaults.fit(data, [isotope])
         settings.instrument = "None"
         settings.spectrum.temperature = engine.Param.free(293.6, 1., None)
         args = data, engine.Selection.pixel(0, 0), [isotope], settings
@@ -470,8 +476,8 @@ def test_temperature_retry_keeps_better_statistic():
             truth.instrument = "None"
             truth.spectrum.temperature = engine.Param.fixed(temperature)
             expected = engine.predict_bins(template, items, truth, expected_open=beam, level=1)[1]
-            data = engine.Dataset.counts(np.rint(expected).astype(int), beam, edges, **geometry)
-            for path in ("counts", "transmission"):
+            counts, ratios = _retry_data(np.rint(expected).astype(int), beam, edges)
+            for path, data in (("counts", counts), ("transmission", ratios)):
                 settings = engine.defaults.fit(data, [isotope], path=path)
                 settings.instrument = "None"
                 settings.spectrum.temperature = engine.Param.free(293.6, 1., None)
@@ -486,12 +492,12 @@ def test_temperature_retry_keeps_better_statistic():
                                 won.add(path)
                             break
             if temperature == 2000. and exposure == 10000:
-                settings = engine.defaults.fit(data, items, path="counts")
+                settings = engine.defaults.fit(counts, items, path="counts")
                 settings.instrument = "None"
                 settings.spectrum.groups[0].density = engine.Param.fixed(.0003)
                 settings.spectrum.normalization[0] = engine.Param.fixed(1.)
                 settings.spectrum.temperature = engine.Param.free(3., 1., None)
-                result = engine.fit(data, pixel, items, settings)
+                result = engine.fit(counts, pixel, items, settings)
                 assert result.grid.level == 1 and result.statistic < .001
                 assert cases.estimate(result, "temperature").value == pytest.approx(2000., abs=.2)
     assert won == {"counts", "transmission"}

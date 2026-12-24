@@ -6,63 +6,42 @@ use crate::widgets::image_view::{apply_colormap, data_range, render_to_rgba};
 use nereids_io::error::IoError;
 
 /// Summary statistics card showing convergence and density stats.
-///
-/// When uncertainty is estimated from residuals, the fit has no quality judgement.
 pub(crate) fn summary_card(
     ui: &mut egui::Ui,
     result: &crate::fit_display::MapDisplay,
     uncertainty_is_estimated: bool,
     counts: Option<&crate::counts::PixelFits>,
 ) {
-    let uncertainty_is_estimated = result
-        .report
-        .as_ref()
-        .map_or(uncertainty_is_estimated, |map| map.unweighted);
-    let (pct, convergence) =
-        nereids_analysis::convergence_count(result.n_converged, result.n_total);
-    let badge = |q| match q {
-        nereids_analysis::Quality::Good => BadgeVariant::Green,
-        nereids_analysis::Quality::Caution => BadgeVariant::Orange,
-        _ => BadgeVariant::Red,
-    };
-    let conv_badge = badge(convergence);
-
+    let uncertainty_is_estimated = result.unweighted(uncertainty_is_estimated);
+    let pct = 100. * result.n_converged as f64 / result.n_total.max(1) as f64;
     design::card_with_header(
         ui,
         "Summary Statistics",
         Some((
-            &format!("{} · {}%", q::judgement(convergence), q::NUMBER.value(pct)),
-            conv_badge,
+            &format!("{}% converged", q::NUMBER.value(pct)),
+            BadgeVariant::Neutral,
         )),
         |ui| {
             if result.partial() {
                 ui.label(crate::state::MAP_CANCELLED);
             }
             ui.label(format!(
-                "Converged: {} / {} ({}%)",
-                result.n_converged,
-                result.n_total,
-                q::NUMBER.value(pct)
+                "Converged: {} / {}",
+                result.n_converged, result.n_total
             ));
 
             if let Some(mean_chi2) =
                 nereids_analysis::map_mean(&result.chi_squared_map, &result.converged_map)
             {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "Mean {}",
-                        q::quality(
-                            counts.is_some(),
-                            Some(mean_chi2),
-                            uncertainty_is_estimated && counts.is_none()
-                        )
-                    ));
-                });
+                let metric = q::metric(counts.is_some(), uncertainty_is_estimated);
+                ui.label(format!("Mean {metric} {}", q::QUALITY.value(mean_chi2)));
                 if uncertainty_is_estimated && counts.is_none() {
                     ui.label(
-                        egui::RichText::new("Standard errors scaled by the residual variance")
-                            .small()
-                            .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
+                        egui::RichText::new(
+                            "Unweighted · standard errors scaled by the residual standard deviation",
+                        )
+                        .small()
+                        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning),
                     );
                 }
             }
@@ -464,15 +443,9 @@ fn write_export(
         ExportFormat::Tiff => {
             export_tiff(stage, &density, labels, maps.temperature_plane(), model)?
         }
-        ExportFormat::Hdf5 => export_hdf5(
-            stage,
-            maps,
-            state.counts_spatial.as_ref(),
-            labels,
-            &density,
-            &planes(true)?,
-            model,
-        )?,
+        ExportFormat::Hdf5 => {
+            export_hdf5(stage, maps, state, labels, &density, &planes(true)?, model)?
+        }
         ExportFormat::Markdown => {
             let mut names = labels.clone();
             if let Some(report) = &maps.report {
@@ -501,8 +474,11 @@ fn write_export(
         }
     }
     if let Some(report) = &maps.report {
-        let data = serde_json::to_vec_pretty(&report.provenance)
+        let mut settings = serde_json::to_value(&report.provenance)
             .map_err(|e| IoError::WriteError(e.to_string()))?;
+        settings["unweighted"] = report.unweighted.into();
+        let data =
+            serde_json::to_vec_pretty(&settings).map_err(|e| IoError::WriteError(e.to_string()))?;
         std::fs::write(stage.join("fit-settings.json"), data).map_err(FileError::Destination)?;
     }
     let entries = std::fs::read_dir(stage)
@@ -619,24 +595,34 @@ fn export_tiff(
 fn export_hdf5(
     dir: &std::path::Path,
     maps: &crate::fit_display::MapDisplay,
-    counts: Option<&crate::counts::PixelFits>,
+    state: &AppState,
     labels: &[String],
     density: &[ndarray::Array2<f64>],
     uncertainty: &[ndarray::Array2<f64>],
     model: &str,
 ) -> Result<(), IoError> {
     let path = dir.join("nereids_results.hdf5");
-    let half_deviance;
-    let degrees_of_freedom;
-    let stats = if let Some(fits) = counts {
-        (half_deviance, degrees_of_freedom) = nereids_analysis::counts_statistic_maps(fits);
+    let half;
+    let dof;
+    let mut stats = if let Some(fits) = &state.counts_spatial {
+        (half, dof) = nereids_analysis::counts_statistic_maps(fits);
         vec![
-            ("half_deviance", &half_deviance),
-            ("degrees_of_freedom", &degrees_of_freedom),
+            ("half_deviance", &half),
+            ("reduced_deviance", &maps.chi_squared_map),
         ]
     } else {
-        vec![("chi_squared", &maps.chi_squared_map)]
+        dof = maps.report.as_deref().map_or_else(
+            || maps.chi_squared_map.mapv(|_| f64::NAN),
+            nereids_analysis::degrees_of_freedom_map,
+        );
+        let name = match &maps.report {
+            None => "reduced_statistic",
+            Some(report) if report.unweighted => "residual_variance",
+            Some(_) => "reduced_chi_squared",
+        };
+        vec![(name, &maps.chi_squared_map)]
     };
+    stats.push(("degrees_of_freedom", &dof));
     if model == nereids_analysis::TEMPERATURE_MODEL {
         return nereids_io::export::export_fit_maps_hdf5(
             &path,
@@ -713,9 +699,11 @@ pub(crate) fn fit_status(
 }
 
 pub(crate) fn quality(report: &nereids_analysis::FitReport) -> String {
-    q::quality(
+    let dof = report.degrees_of_freedom;
+    let reduced = q::quality(
         matches!(report.statistic, nereids_analysis::Statistic::Deviance(_)),
-        report.statistic.reduced(report.degrees_of_freedom),
+        report.statistic.reduced(dof),
         report.errors_scaled_by_residual_variance,
-    )
+    );
+    format!("{reduced} · {dof} degrees of freedom")
 }

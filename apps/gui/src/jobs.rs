@@ -408,6 +408,10 @@ fn commit(
             }
             let stale = (s.fm_stale, s.detect_stale);
             update(s);
+            if op == Calibrate {
+                s.notices
+                    .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
+            }
             if matches!(op, Fetch | Normalize | Calibrate | Pulse) {
                 s.fm_stale |= stale.0;
                 s.detect_stale |= stale.1;

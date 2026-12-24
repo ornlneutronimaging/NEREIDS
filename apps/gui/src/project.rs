@@ -218,8 +218,17 @@ fn execute_save_with_dialog(state: &mut AppState) {
 
 /// Save the selected project with the requested embedding mode.
 pub(crate) fn on_save_project_picked(state: &mut AppState, path: PathBuf, mode: SaveDataMode) {
-    let path = ensure_extension(path);
-    execute_save(state, &path, mode);
+    let target = ensure_extension(path.clone());
+    if target != path && target.symlink_metadata().is_ok() {
+        crate::edits::request(
+            state,
+            true,
+            format!("Replace the existing project at {}?", target.display()),
+            move |s| execute_save(s, &target, mode),
+        );
+    } else {
+        execute_save(state, &target, mode);
+    }
 }
 
 /// Write the project on a background thread.

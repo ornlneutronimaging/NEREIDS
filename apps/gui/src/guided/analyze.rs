@@ -544,8 +544,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(geometry) = state.before_calibration.take() {
                 state.geometry = geometry;
             }
-            state.calibration = None;
-            state.calibration_report = None;
+            state.clear_calibration();
             super::normalize::beamline_changed(state);
         }
     }

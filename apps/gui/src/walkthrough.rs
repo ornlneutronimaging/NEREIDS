@@ -420,7 +420,7 @@ fn open_transmission(gui: &Gui) -> Gui {
     tx
 }
 
-fn save(gui: &mut Gui, saved: &std::path::Path) {
+fn pick_save(gui: &mut Gui, saved: &std::path::Path) {
     press(gui, "Save");
     activate(gui, Role::RadioButton, "Embed all data (for sharing)");
     let label = gui
@@ -429,6 +429,10 @@ fn save(gui: &mut Gui, saved: &std::path::Path) {
         .label()
         .unwrap();
     pick(gui, &label, saved);
+}
+
+fn save(gui: &mut Gui, saved: &std::path::Path) {
+    pick_save(gui, saved);
     feedback::settle(gui);
     assert!(
         saved.is_file(),
@@ -472,6 +476,19 @@ fn both_panels_fit_and_restore_a_pixel() {
         let error = fit.uncertainties.as_ref().unwrap()[0];
         assert!(error.is_finite() && error > 0.);
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
+        let dof = fit.report.as_ref().unwrap().degrees_of_freedom;
+        gui.get_by_label_contains(&format!("· {dof} degrees of freedom"));
+        if gui.state().state.fit_input == crate::state::FitInput::NormalizedTransmission {
+            let mut view = fit.clone();
+            let r = std::sync::Arc::make_mut(view.report.as_mut().unwrap());
+            r.degrees_of_freedom = 0;
+            r.errors_scaled_by_residual_variance = true;
+            let mut h = Harness::builder().build_ui(|ui| {
+                crate::guided::analyze::results::fit_results_panel(ui, &gui.state().state, &view);
+            });
+            h.run_steps(2);
+            h.get_by_label("No scaled errors are available with zero degrees of freedom.");
+        }
         let reason = fit.termination.unwrap();
         let grid = fit.grid.unwrap();
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
@@ -490,7 +507,49 @@ fn both_panels_fit_and_restore_a_pixel() {
         delta_l_m: Some(0.014),
     };
     gui.state_mut().state.uncertainty_is_estimated = true;
-    save(&mut gui, &saved);
+    std::fs::write(&saved, b"earlier document").unwrap();
+    for (name, key) in [
+        ("pixel", Some(egui::Key::Enter)),
+        ("pixel.h5", Some(egui::Key::Enter)),
+        ("pixel.h5", Some(egui::Key::Escape)),
+        ("pixel.hdf5", None),
+    ] {
+        let typed = dir.path().join(name);
+        pick_save(&mut gui, &typed);
+        gui.get_by_label_contains("pixel.nrd.h5?");
+        assert_eq!(std::fs::read(&saved).unwrap(), b"earlier document");
+        assert!(
+            gui.get(By::new().role(Role::Button).label("Cancel"))
+                .is_focused()
+        );
+        if name == "pixel" {
+            gui.get_by_label("Replace").focus();
+            gui.step();
+            assert!(gui.get_by_label("Replace").is_focused());
+            gui.input_mut()
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .events
+                .push(egui::ViewportEvent::Close);
+            gui.run_steps(3);
+            gui.get_by_label("Close project?");
+            assert!(gui.get_by_label("Cancel").is_focused());
+        }
+        if let Some(key) = key {
+            gui.state_mut().state.close_after_save = true;
+            gui.key_press(key);
+            gui.step();
+            assert!(!gui.state().state.close_after_save);
+            gui.run_steps(2);
+            assert!(gui.state().state.confirm.is_none());
+            assert!(gui.state().state.job.is_none());
+            assert_eq!(std::fs::read(&saved).unwrap(), b"earlier document");
+        } else {
+            press(&mut gui, "Replace");
+        }
+        assert!(!typed.exists());
+    }
     let before = pixel_fit(&gui).clone();
     if gui.query_by_label("Close window").is_some() {
         press(&mut gui, "Close window");
@@ -511,10 +570,7 @@ fn both_panels_fit_and_restore_a_pixel() {
         }
     ));
     gui.get_by_label_contains("deviance per degree of freedom");
-    assert!(
-        gui.query_by_label_contains("Unweighted · not judged")
-            .is_none()
-    );
+    assert!(gui.query_by_label_contains("Unweighted").is_none());
     let restored = pixel_fit(&gui);
     assert_eq!(restored.densities, before.densities);
     assert_eq!(restored.uncertainties, before.uncertainties);

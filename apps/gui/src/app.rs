@@ -194,7 +194,7 @@ impl eframe::App for NereidsApp {
             before,
             ctx.input(|i| i.pointer.primary_down()),
         );
-        crate::edits::prompts(&ctx, &mut self.state, self.dialog_focus.is_none());
+        crate::edits::prompts(&ctx, &mut self.state);
         crate::notice::log_view(&ctx, &mut self.state);
         let s = &self.state;
         let dialog = help.is_some()

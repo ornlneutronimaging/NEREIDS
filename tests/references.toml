@@ -2109,7 +2109,7 @@ source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)).
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"
-source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square and deviance use their degrees of freedom and thresholds at 2 and 5."
+source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square and deviance divide by their degrees of freedom. For 180 and 100 this gives 1.8. Zero degrees of freedom give no reduced value."
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"

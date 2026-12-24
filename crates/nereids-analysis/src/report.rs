@@ -1,35 +1,6 @@
 use crate::*;
 use ndarray::Array2;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Quality {
-    Good,
-    Caution,
-    Poor,
-    Unknown,
-    Unweighted,
-}
-
-impl Quality {
-    pub fn from_reduced(value: Option<f64>, unweighted: bool) -> Self {
-        if unweighted {
-            return Self::Unweighted;
-        }
-        match value {
-            Some(v) if v.is_finite() && v >= 0. => {
-                if v < 2. {
-                    Self::Good
-                } else if v < 5. {
-                    Self::Caution
-                } else {
-                    Self::Poor
-                }
-            }
-            _ => Self::Unknown,
-        }
-    }
-}
 
 pub(crate) fn stop_message(distance: f64) -> String {
     format!(
@@ -302,22 +273,14 @@ pub fn map_mean(values: &Array2<f64>, converged: &Array2<bool>) -> Option<f64> {
     (n > 0).then(|| sum / n as f64)
 }
 
-pub fn convergence_count(fitted: usize, total: usize) -> (f64, Quality) {
-    let pct = if total > 0 {
-        100. * fitted as f64 / total as f64
-    } else {
-        0.
-    };
-    (
-        pct,
-        if pct > 95. {
-            Quality::Good
-        } else if pct > 50. {
-            Quality::Caution
+pub fn degrees_of_freedom_map(report: &MapReport) -> Array2<f64> {
+    Array2::from_shape_fn(report.status.dim(), |p| {
+        if report.status[p] == FITTED {
+            report.degrees_of_freedom[p] as f64
         } else {
-            Quality::Poor
-        },
-    )
+            f64::NAN
+        }
+    })
 }
 
 pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
@@ -328,13 +291,7 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
                 .half_deviance()
                 .unwrap_or(f64::NAN)
         }),
-        Array2::from_shape_fn(report.status.dim(), |p| {
-            if report.status[p] == FITTED {
-                report.degrees_of_freedom[p] as f64
-            } else {
-                f64::NAN
-            }
-        }),
+        degrees_of_freedom_map(report),
     )
 }
 

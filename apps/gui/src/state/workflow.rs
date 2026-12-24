@@ -41,6 +41,13 @@ pub(crate) enum FitInput {
 }
 
 impl AppState {
+    pub(crate) fn clear_calibration(&mut self) {
+        self.calibration_report = None;
+        self.calibration = None;
+        self.notices
+            .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
+    }
+
     pub(crate) fn reference_for(
         &self,
         panel: &nereids_analysis::FitSettings,

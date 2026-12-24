@@ -47,7 +47,7 @@ pub(crate) fn replace(s: &mut AppState, action: String, run: impl FnOnce(&mut Ap
     );
 }
 
-pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
+pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
@@ -58,6 +58,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
     }
     if s.close_after_save
         && !s.is_saving
+        && s.confirm.is_none()
         && !s.show_save_modal
         && !s.file_dialogs.dialog_in_flight()
     {
@@ -67,7 +68,15 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
         return;
     };
     let mut choice = 0;
-    let response = egui::Modal::new(egui::Id::new("confirm")).show(ctx, |ui| {
+    let id = egui::Id::new((
+        "confirm",
+        match &prompt {
+            Confirm::Replace(text, _) => Some(text),
+            Confirm::Close => None,
+        },
+    ));
+    let opening = ctx.memory(|m| m.top_modal_layer().is_none_or(|layer| layer.id != id));
+    let response = egui::Modal::new(id).show(ctx, |ui| {
         ui.set_max_width(420.);
         match &prompt {
             Confirm::Replace(text, _) => {
@@ -114,7 +123,11 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
                     {
                         choice = 3;
                     }
-                    if ui.button("Cancel").clicked() {
+                    let cancel = ui.button("Cancel");
+                    if opening {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() {
                         choice = 4;
                     }
                 });
@@ -125,6 +138,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
         1 => {
             if let Confirm::Replace(_, run) = prompt {
                 run(s);
+                s.close_after_save &= s.is_saving;
             }
         }
         2 => {
@@ -140,7 +154,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState, opening: bool) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         0 if !response.should_close() => s.confirm = Some(prompt),
-        _ => {}
+        _ => s.close_after_save = false,
     }
 }
 

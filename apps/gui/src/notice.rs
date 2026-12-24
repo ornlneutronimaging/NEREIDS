@@ -24,6 +24,7 @@ impl Severity {
 pub(crate) enum Action {
     Fit,
     Repeat,
+    Calibration,
     Folder,
     Project,
     SaveAs,
@@ -246,7 +247,10 @@ impl Notices {
     }
 
     pub(crate) fn clear_refusals(&mut self, op: Operation) {
-        let expired = |n: &Notice| n.action == Some(Action::Repeat) && n.operation == Some(op);
+        self.clear_where(|n| n.action == Some(Action::Repeat) && n.operation == Some(op));
+    }
+
+    pub(crate) fn clear_where(&mut self, expired: impl Fn(&Notice) -> bool) {
         self.active.retain(|n| !expired(n));
         if expired(&self.latest) {
             self.latest = Self::default().latest;
@@ -461,12 +465,11 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
 
 pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
     let step = state.guided_step;
-    if let Some(n) = state
-        .notices
-        .active
-        .iter()
-        .find(|n| n.step == step && n.action == Some(Action::Repeat))
-    {
+    for action in [Action::Repeat, Action::Calibration] {
+        let matches = |n: &Notice| n.step == step && n.action == Some(action);
+        let Some(n) = state.notices.active.iter().find(|n| matches(n)) else {
+            continue;
+        };
         let dismiss = ui
             .horizontal_wrapped(|ui| {
                 ui.strong(n.severity.label()).on_hover_text(&n.summary);
@@ -475,13 +478,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
             })
             .inner;
         if dismiss {
-            state
-                .notices
-                .active
-                .retain(|v| v.step != step || v.action != Some(Action::Repeat));
-            if state.notices.latest.action == Some(Action::Repeat) {
-                state.notices.latest = Notices::default().latest;
-            }
+            state.notices.clear_where(matches);
         }
     }
     let notice = state
@@ -491,12 +488,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
         .rev()
         .find(|v| v.step == step && v.severity == Severity::Error)
         .or_else(|| {
-            state
-                .notices
-                .active
-                .iter()
-                .rev()
-                .find(|v| v.step == step && v.action != Some(Action::Repeat))
+            state.notices.active.iter().rev().find(|v| {
+                v.step == step && !matches!(v.action, Some(Action::Repeat | Action::Calibration))
+            })
         })
         .cloned();
     if let Some(n) = notice {

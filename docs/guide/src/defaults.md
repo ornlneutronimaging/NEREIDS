@@ -19,7 +19,7 @@
 | Resolution | required for fits, maps and calibration. Select None for no broadening | GUI starts with no selection |
 | Predictions and detectability | choose an instrument response, including None for no broadening | none unless chosen |
 | Flight path, time origin | no default; supply both for measured times, broadening, calibration or an energy-scale fit | 25 m in places |
-| Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual variance and labelled so | GUI 1.0, MCP 0.01 |
+| Uncertainty of pre-normalized transmission | must be supplied, or the user chooses "unweighted", in which case reported errors are scaled by the residual standard deviation and labelled so | GUI 1.0, MCP 0.01 |
 | Degrees of freedom | Included bins minus all parameters declared free, floored at zero. Counts use informative bin pairs. | Transmission subtracted only sensitive interior parameters |
 | Errors at bounds | A fitted parameter at either bound has no standard error. Remaining errors condition on its fitted value. Unweighted transmission scales covariance by the reported reduced chi-square. | Transmission used the interior count for scaling |
 | Region transmission | Sum both count arms before normalization. Without counts, warn about unchecked low-count bias when averaging multiple pixel transmissions. | Map nuisance fits averaged pixel transmissions |

@@ -659,6 +659,12 @@ pub(super) fn state_from_snapshot(
         }
     }
     state.file_geometry = state.geometry;
+    let calibration_notice = state
+        .calibration
+        .iter()
+        .flat_map(crate::guided::analyze::results::undetermined)
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
@@ -687,14 +693,23 @@ pub(super) fn state_from_snapshot(
         || !snap.endf_cache_notices.is_empty()
         || snap.load_notice.is_some()
         || detected_drift.is_some();
-    if warning {
+    state.notices.source = state.guided_step;
+    if !calibration_notice.is_empty() {
         state.notices.warn(
-            response_notice
-                .or(exposure_notice)
-                .unwrap_or(crate::notice::operation::PROJECT_WARNING),
-            status,
-            crate::notice::Action::Review,
+            &calibration_notice,
+            calibration_notice.clone(),
+            crate::notice::Action::Calibration,
         );
+    }
+    if warning {
+        let summary = match (response_notice, exposure_notice) {
+            (Some(a), Some(b)) => format!("{a} {b}"),
+            (Some(s), _) | (_, Some(s)) => s.into(),
+            _ => crate::notice::operation::PROJECT_WARNING.into(),
+        };
+        state
+            .notices
+            .warn(&summary, status, crate::notice::Action::Review);
     } else {
         state.notices.info(status);
     }

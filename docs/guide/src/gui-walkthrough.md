@@ -32,7 +32,7 @@ If a file has moved, the report explains why the load stopped. Use
 
 For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
-fit. Unweighted fits scale the reported errors by the residual variance.
+fit. Unweighted fits scale the reported errors by the residual standard deviation.
 
 ## Set up
 
@@ -109,8 +109,11 @@ numbers. If matching the error would require more than 17 significant digits,
 each number gets its own exponent to keep the label short without losing
 precision. Display rounding leaves stored results and exports unchanged.
 
-**Fit quality** reports deviance per degree of freedom for
-counts or χ² per degree of freedom for transmission. Check **Residuals** for
+**Fit quality** shows the degrees of freedom and the reduced deviance for
+counts, reduced χ² for weighted transmission or residual variance for
+unweighted transmission. With zero degrees of freedom, there are no scaled
+errors. The same reduced statistic can mean different things with different
+numbers of bins. Check **Residuals** for
 structure the model missed and **Provenance** for the settings used.
 
 ![Results showing the fitted spectrum and parameter estimates](images/counts-results-light-1440.png)
@@ -129,9 +132,17 @@ edit with Cmd/Ctrl + Z. Exporting a stale fit retains its original settings.
 
 ![Results with a changed flight path and the Fit again action](images/counts-stale-fit-light-1440.png)
 
-Choose **Export**, select a folder and choose **Export results**. Use
-**Save** to keep the project. Embed the data if the original files will
-be unavailable when you reopen it.
+Choose **Export**, select a folder and choose **Export results**. HDF5 maps
+store each pixel’s `degrees_of_freedom` beside `reduced_deviance` for counts,
+`reduced_chi_squared` for weighted transmission or `residual_variance` for
+unweighted transmission. The HDF5 file and `fit-settings.json` both record
+the `unweighted` flag. For older maps without a report, HDF5 writes
+`reduced_statistic` and omits the flag. Counts also retain `half_deviance`. Missing values
+are NaN. Older exports called the reduced transmission statistic `chi_squared`.
+
+Use **Save** to keep the project. Embed the data if the original files will
+be unavailable when you reopen it. If adding the project suffix would
+replace a file, check the final name before choosing **Replace**.
 
 ## Regenerate the figures
 
