@@ -244,6 +244,8 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         for (s, count) in sigma.iter_mut().zip(contributors) {
             if count == 0 {
                 *s = f64::INFINITY;
+            } else if control.relative_weights {
+                *s = 1.;
             }
         }
         Ok(RegionSpectrum {
