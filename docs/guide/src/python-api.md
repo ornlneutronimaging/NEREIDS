@@ -370,10 +370,12 @@ pixels omit this sensitivity.
 
 `effective_bins` estimates how many bins determine each value. If their
 expected squared influences are v, this is (Σv)² / Σ(v²). Below 10, the
-report gives a reason instead of a second error. Even above this cutoff
-the estimate can run small. In a synthetic example with a 15-bin line and
-independent counts, roughly 92% of estimates fell within two robust errors
-of the truth, compared with 95% for two Poisson errors.
+report gives a reason instead of a second error. It also withholds the
+second error if a bin with zero fitted beam depends on both free background
+scales. Even above the cutoff the estimate can run small. In a synthetic
+example with a 15-bin line and independent counts, roughly 92% of estimates
+fell within two robust errors of the truth, compared with 95% for two
+Poisson errors.
 
 `report.counts.sensitivity` counts supported bins and pairs one and two
 bins apart. A selected bin needs an observed count or a positive fitted

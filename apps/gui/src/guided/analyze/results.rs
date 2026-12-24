@@ -240,7 +240,7 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 }
 
 pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
-    use nereids_analysis::{Bound, EstimateRole};
+    use nereids_analysis::{Bound, CountSensitivity, EstimateRole};
     let report = result.report.as_deref();
     ui.horizontal_wrapped(|ui| {
         let (label, color) = crate::guided::result_widgets::fit_status(ui, result);
@@ -340,7 +340,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                                 }
                             }
                             if let Some(n) = t.effective_bins {
-                                ui.label(format!("Effective bins {n:.1}"));
+                                if n >= 9.95 && !CountSensitivity::enough_bins(n) {
+                                    ui.label("Effective bins <10");
+                                } else {
+                                    ui.label(format!("Effective bins {n:.1}"));
+                                }
                             }
                         });
                     } else {

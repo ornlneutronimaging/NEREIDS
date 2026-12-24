@@ -53,12 +53,16 @@ pub(crate) fn estimate(
     let free: Vec<_> = (0..fit.parameters.len())
         .filter(|&j| fit.active_bounds[j].is_none())
         .collect();
+    let mut separate_arms = false;
     let mut lev = vec![0.; n];
-    // Project each arm through the same covariance as the Poisson error.
-    // Sum paired scores before windowing, keeping holes at their original indices.
+    // Pair scores before windowing, keeping holes at their original indices.
     let mut project = || {
         let mu = means.as_ref()?;
         let jac = model.jacobian(&fit.parameters).ok()?;
+        // At zero beam each free background needs its own leverage.
+        let only = |a: usize, b: usize| free.iter().any(|&j| jac[a][j] != 0. && jac[b][j] == 0.);
+        separate_arms = data.background.iter().all(Option::is_some)
+            && (0..n).any(|i| included(i) && only(i, n + i) && only(n + i, i));
         let mut rows = vec![Vec::new(); fit.parameters.len()];
         for &k in &free {
             let mut row = vec![(0., 0.); n];
@@ -99,6 +103,11 @@ pub(crate) fn estimate(
         }
         let count = concentration.recip().clamp(1., bins as f64);
         *effective = Some(count);
+        if separate_arms {
+            return Err(
+                "A bin with zero fitted beam depends on both free background scales.".into(),
+            );
+        }
         report.support(free.len(), count)?;
         // HC3 (MacKinnon and White, 1985), with the profiled pair as one observation.
         let mut h = Vec::with_capacity(n);

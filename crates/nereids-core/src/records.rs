@@ -245,13 +245,17 @@ impl CountSpectra {
 }
 
 impl CountSensitivity {
+    pub fn enough_bins(effective: f64) -> bool {
+        effective >= 10. - 1e-12
+    }
+
     pub fn support(&self, free: usize, effective: f64) -> Result<(), String> {
         if self.bins <= free || self.pairs.contains(&0) {
             return Err(
                 "Need residual degrees of freedom and pairs one and two bins apart.".into(),
             );
         }
-        if effective < 10. {
+        if !Self::enough_bins(effective) {
             return Err("Fewer than 10 effective bins determine this value.".into());
         }
         Ok(())
