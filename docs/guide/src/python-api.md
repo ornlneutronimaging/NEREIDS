@@ -245,6 +245,14 @@ For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_pa
 
 Use the counts fit for whole, nonnegative sample and open-beam counts with bin edges in increasing time order, including calibration and maps. Fitting their ratio can bias the density at low counts. Transmission remains available for fractional pairs, bin centres alone, decreasing time edges and maps where the per-pixel mask excludes a bin on a selected, unmasked pixel. Paired ratios use propagated Poisson errors. For other errors, supply transmission and its uncertainties directly.
 
+A weighted transmission fit warns when the median of `(T/σ)²` across the fitted
+bins is below 1.5 times their number. This estimates the effective count per
+bin only when uncertainties came from the same counts. Independent errors
+can trigger the warning too. Deep lines and narrow windows can still give
+biased densities above this threshold. The warning leaves the fit unchanged.
+Use the original counts or combine counts into fewer, wider bins before
+normalizing. A map reports how many fitted pixels meet the condition.
+
 To share a normalization across a counts map, fit the region, then hold its estimate fixed at the same reference energy. With counts settings and a free first normalization coefficient:
 
 ```python

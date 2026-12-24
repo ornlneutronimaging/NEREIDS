@@ -563,6 +563,7 @@ pub(super) fn map(
     let domain = out.domain_excluded.clone();
     let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     control.relative_weights = input.unweighted();
+    let mut low = 0;
     let (regional, held) = visit_transmission_pixels_with_spectrum(
         PixelAxis {
             count: valid.len(),
@@ -595,21 +596,22 @@ pub(super) fn map(
                 out.threads_used = Some(control.pixel_workers(valid.len()));
             }
             let p = valid[i];
+            let y = data.transmission;
             let result = f
                 .map(|f| {
-                    report(
-                        input,
-                        Selection::Pixel(p.0, p.1),
-                        data.transmission,
-                        data.sigma,
-                        f,
-                    )
+                    if !control.relative_weights
+                        && crate::report::low_counts(y, data.sigma, data.excluded).is_some()
+                    {
+                        low += 1;
+                    }
+                    report(input, Selection::Pixel(p.0, p.1), y, data.sigma, f)
                 })
                 .map_err(|e| fit_failure(input, e));
             crate::report::store_pixel(out, p, result);
         },
     )
     .map_err(|e| fit_failure(input, e))?;
+    crate::report::warn_map(out, low);
     let fit = regional.map(|(fit, data)| {
         let selected = region.expect("regional fit requires a selection");
         let mut included = ndarray::Array2::from_elem(selected.included.dim(), false);

@@ -319,3 +319,36 @@ pub(super) fn evaluation_library(
         None
     }
 }
+
+pub(crate) fn low_counts(
+    values: &[f64],
+    sigma: &[f64],
+    excluded: Option<&[bool]>,
+) -> Option<(f64, usize)> {
+    let mut counts: Vec<_> = values
+        .iter()
+        .zip(sigma)
+        .enumerate()
+        .filter(|(i, (_, s))| s.is_finite() && !excluded.is_some_and(|mask| mask[*i]))
+        .map(|(_, (&t, &s))| (t / s).powi(2))
+        .collect();
+    let n = counts.len();
+    if n == 0 {
+        return None;
+    }
+    let (left, middle, _) = counts.select_nth_unstable_by(n / 2, f64::total_cmp);
+    let mut median = *middle;
+    if n.is_multiple_of(2) {
+        median = median.midpoint(left.iter().copied().fold(0., f64::max));
+    }
+    (median < 1.5 * n as f64).then_some((median, n))
+}
+
+pub(crate) fn warn_map(out: &mut MapReport, low: usize) {
+    if low > 0 {
+        let unit = if low == 1 { "pixel" } else { "pixels" };
+        std::sync::Arc::make_mut(&mut out.provenance).warnings.push(format!(
+            "If uncertainties came from the same counts, the fit is probably biased in {low} {unit} — fit the original counts or use fewer, wider bins."
+        ));
+    }
+}
