@@ -197,7 +197,7 @@ fn delta_bins_and_analytic_jacobian() {
     let loss = |v: &[f64]| {
         let (mut open, sample) = m.predict(v).unwrap();
         open.extend(sample);
-        crate::poisson::half_deviance(&d.observed(&cfg), &open).unwrap()
+        crate::poisson::half_deviance(&d.observed(), &open).unwrap()
     };
     for i in (0..p.len()).filter(|&i| i != cfg.groups.len()) {
         let mut a = p.clone();
@@ -208,7 +208,7 @@ fn delta_bins_and_analytic_jacobian() {
         let gradient = jac
             .iter()
             .zip(o.iter().chain(&s))
-            .zip(d.observed(&cfg))
+            .zip(d.observed())
             .map(|((row, mu), y)| row[i] * (1. - y.unwrap() as f64 / mu))
             .sum();
         close(gradient, (loss(&b) - loss(&a)) / (2. * h), 1e-6);

@@ -120,13 +120,9 @@ pub(crate) fn singular_parameters(names: &[String], indices: &[usize]) -> Poisso
 
 pub(crate) fn check_observations(
     free: impl Iterator<Item = bool> + Clone,
-    observed: &[Option<u64>],
+    bins: usize,
     names: impl FnOnce() -> Vec<String>,
 ) -> Result<(), CountsError> {
-    let bins = crate::profile::paired_bins(observed);
-    if bins == 0 {
-        return Err(CountsError::NoCounts);
-    }
     if free.clone().filter(|&is_free| is_free).count() > bins {
         let involved = names()
             .into_iter()
@@ -355,10 +351,7 @@ fn solve_once<'a>(
         levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
     }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
-    let observed = &data.observed(config);
-    check_observations(first.parameters.iter().map(|p| p.free()), observed, || {
-        counts_parameter_names(config, data)
-    })?;
+    crate::profile::check(data, &first.parameters, config)?;
     let mut start = first.fit_start();
     let bounds: Vec<_> = first
         .parameters
@@ -372,6 +365,7 @@ fn solve_once<'a>(
         level = fit.refinement_level;
         fit.seed_temperature(&mut start, temperature);
     }
+    let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
         let model = CountsModel::for_region(data, config, levels[level].clone())?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {

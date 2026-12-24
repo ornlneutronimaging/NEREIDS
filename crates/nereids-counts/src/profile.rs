@@ -1,4 +1,4 @@
-use crate::{CountsConfig, CountsData, CountsError};
+use crate::{CountsConfig, CountsData, CountsError, Parameter};
 use std::sync::Arc;
 
 pub(crate) fn rates(
@@ -31,9 +31,18 @@ impl CountsConfig {
     }
 }
 
-pub(crate) fn paired_bins(observed: &[Option<u64>]) -> usize {
-    // The arms share a mask and each pair has one profiled beam rate.
-    observed[..observed.len() / 2].iter().flatten().count()
+pub(crate) fn check(
+    data: &CountsData,
+    parameters: &[Parameter],
+    config: &CountsConfig,
+) -> Result<(), CountsError> {
+    let n = data.informative_bins();
+    if n == 0 {
+        return Err(CountsError::NoCounts);
+    }
+    crate::fit::check_observations(parameters.iter().map(|p| p.free()), n, || {
+        crate::fit::counts_parameter_names(config, data)
+    })
 }
 
 pub(crate) fn interpolate(points: &[(f64, f64)], t: f64) -> f64 {
@@ -107,8 +116,7 @@ impl Pair {
         let (u, v) = self.means();
         let den = v + self.r * self.r * u;
         if den == 0. {
-            // At zero transmission the interior beam can offset any change to the open floor.
-            return (0., ds);
+            return (da, ds);
         }
         let contrast = ds - self.r * da;
         (-self.r * u / den * contrast, v / den * contrast)
