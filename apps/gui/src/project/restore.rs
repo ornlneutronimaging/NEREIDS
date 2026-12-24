@@ -665,9 +665,6 @@ pub(super) fn state_from_snapshot(
         .flat_map(crate::guided::analyze::results::undetermined)
         .collect::<Vec<_>>()
         .join(" ");
-    if !calibration_notice.is_empty() {
-        geometry_notices.push(calibration_notice.clone());
-    }
     let mut status = geometry_notices.join(" ");
     if !status.is_empty() {
         status.push(' ');
@@ -697,26 +694,22 @@ pub(super) fn state_from_snapshot(
         || snap.load_notice.is_some()
         || detected_drift.is_some();
     state.notices.source = state.guided_step;
-    if warning {
-        let summary = [
-            Some(calibration_notice.as_str()),
-            response_notice,
-            exposure_notice,
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    if !calibration_notice.is_empty() {
         state.notices.warn(
-            if summary.is_empty() {
-                crate::notice::operation::PROJECT_WARNING
-            } else {
-                &summary
-            },
-            status,
-            crate::notice::Action::Review,
+            &calibration_notice,
+            calibration_notice.clone(),
+            crate::notice::Action::Calibration,
         );
+    }
+    if warning {
+        let summary = match (response_notice, exposure_notice) {
+            (Some(a), Some(b)) => format!("{a} {b}"),
+            (Some(s), _) | (_, Some(s)) => s.into(),
+            _ => crate::notice::operation::PROJECT_WARNING.into(),
+        };
+        state
+            .notices
+            .warn(&summary, status, crate::notice::Action::Review);
     } else {
         state.notices.info(status);
     }

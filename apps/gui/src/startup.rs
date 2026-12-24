@@ -270,6 +270,7 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     worker.calibration_report = Some(report);
     worker.input_mode = crate::state::InputMode::TiffPair;
     worker.restore_exposure(1., 1., None, Some(false));
+    worker.file_dead_pixels = Some(ndarray::Array2::from_elem((2, 2), true));
     let file = dir.join("reference.nrd.h5");
     crate::project::on_save_project_picked(
         &mut worker,
@@ -283,8 +284,10 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
     let mut page = Harness::builder().build_ui(|ui| crate::notice::present(ui, &mut restored));
     page.run_steps(3);
     page.get_by_label_contains("The calibration could not determine the time origin.");
+    page.get_by_label_contains("no exposure");
     drop(page);
-    assert!(restored.notices.latest.summary.contains("no exposure"));
+    let warning = restored.notices.latest.detail.clone();
+    assert!(warning.contains("declared mask dropped"), "{warning}");
     let cal = restored.calibration.clone().unwrap();
     restored.clear_calibration();
     let mut page = Harness::builder().build_ui(|ui| crate::notice::present(ui, &mut restored));
@@ -295,6 +298,8 @@ fn check_undetermined(mut worker: crate::state::AppState, dir: &std::path::Path)
             .is_none()
     );
     drop(page);
+    assert_eq!(restored.notices.latest.detail, warning);
+    assert!(restored.notices.active.iter().any(|n| n.detail == warning));
     assert_eq!(
         cal.active_bounds,
         [Some(

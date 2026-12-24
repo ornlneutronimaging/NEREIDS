@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   are removed. HDF5 map exports replace `chi_squared` with
   `reduced_chi_squared` or, for unweighted fits, `residual_variance`.
   They include `degrees_of_freedom` and the `unweighted` flag. Counts maps
-  add `reduced_deviance` alongside `half_deviance`.
+  add `reduced_deviance` alongside `half_deviance`. Older maps without a
+  report use `reduced_statistic` and omit the weighting flag.
 - Save As asks before replacing a project at a different final filename.
   Projects can retain undetermined calibration parameters.
   Earlier development builds cannot open a project saved with such a value.
