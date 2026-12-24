@@ -166,8 +166,8 @@ jobs:
             # gtk-sys's v3_24 feature (gtk+-3.0 >= 3.24 at build time),
             # which broke the v0.2.0 build on this image and pushed
             # 0.2.1 to manylinux_2_34 — uninstallable on glibc 2.28 and
-            # carrying a vendored 64-library GTK stack.  The portal
-            # backend + in-app fallback need no build-time system libs.
+            # carrying a vendored 64-library GTK stack. The portal
+            # backend and path field do not link GTK.
             # (manylinux_2_31 is NOT in maturin-action's container map —
             # it silently falls back to a host build; never use it.)
             manylinux: "2_28"

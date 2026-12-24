@@ -53,7 +53,7 @@ pub(crate) fn save_project_quick(state: &mut AppState) {
 }
 
 /// Ensure the path ends with `.nrd.h5`.
-fn ensure_extension(path: PathBuf) -> PathBuf {
+pub(crate) fn ensure_extension(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     if s.ends_with(".nrd.h5") {
         path

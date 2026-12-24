@@ -3,6 +3,7 @@ use crate::state::ResolutionMode;
 
 #[test]
 fn native_dialog_lifecycle() {
+    path_field::exercise();
     let mut dialogs = FileDialogs::default();
     dialogs.inject(DialogIntent::ExportDirectory, PathBuf::from("/tmp/x"));
     assert!(dialogs.take_any().is_some());
@@ -213,6 +214,7 @@ fn dispatch_save_tile_png(state: &mut AppState, tile_idx: usize, label: &str, pa
         DialogIntent::SaveTilePng {
             tile_idx,
             label: label.to_string(),
+            replace: false,
         },
         path,
     );
@@ -266,7 +268,21 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
         "expected success, got {:?}",
         state.notices.latest.detail
     );
-    assert!(path.exists());
+    let image = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"original").unwrap();
+    dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    state.file_dialogs.inject(
+        DialogIntent::SaveTilePng {
+            tile_idx: 0,
+            label: "Fe56".into(),
+            replace: true,
+        },
+        path.clone(),
+    );
+    dispatch_results(&mut state);
+    crate::jobs::wait(&mut state);
+    assert_eq!(std::fs::read(path).unwrap(), image);
 }
 
 #[test]
@@ -316,7 +332,7 @@ fn broken_canary_with_zenity_keeps_native_tier() {
     assert!(dialogs.linux.tier == Some(LinuxTier::Native));
     assert!(dialogs.warning.is_none());
     assert!(dialogs.linux.active_native.is_some());
-    assert!(dialogs.linux.active_in_app.is_none());
+    assert!(dialogs.active_in_app.is_none());
 }
 
 #[cfg(target_os = "linux")]
@@ -335,7 +351,7 @@ fn broken_canary_without_zenity_downgrades_and_reopens_in_app() {
     );
     assert!(dialogs.linux.active_native.is_none());
     assert!(
-        dialogs.linux.active_in_app.is_some(),
+        dialogs.active_in_app.is_some(),
         "pending request must reopen in-app"
     );
 }
@@ -397,15 +413,9 @@ fn zenity_leg_failure_downgrades_and_reopens_in_app() {
     assert!(!dialogs.linux.canary_may_upgrade);
     let warning = dialogs.take_warning().expect("warning must be set");
     assert!(warning.contains("zenity"), "got {warning:?}");
+    assert!(warning.contains("enter the path"), "got {warning:?}");
     assert!(
-        warning.contains("switched to the built-in file browser"),
-        "got {warning:?}"
-    );
-    assert!(
-        matches!(
-            &dialogs.linux.active_in_app,
-            Some((DialogIntent::OpenProject, _))
-        ),
+        matches!(&dialogs.active_in_app, Some((DialogIntent::OpenProject, _))),
         "the pending request must reopen in-app"
     );
     assert!(dialogs.take_any().is_none());
@@ -422,7 +432,7 @@ fn portal_only_latch_on_cancel_keeps_native_tier() {
     );
     assert!(dialogs.linux.tier == Some(LinuxTier::Native));
     assert!(dialogs.take_warning().is_none());
-    assert!(dialogs.linux.active_in_app.is_none());
+    assert!(dialogs.active_in_app.is_none());
     assert!(dialogs.take_any().is_none());
 }
 

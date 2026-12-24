@@ -122,6 +122,7 @@ pub(crate) fn tile_toolbelt(
                 crate::file_dialog::DialogIntent::SaveTilePng {
                     tile_idx,
                     label: label.to_string(),
+                    replace: false,
                 },
                 crate::file_dialog::DialogOptions {
                     file_name: Some(format!("{label}.png")),
@@ -139,6 +140,7 @@ pub(crate) fn save_tile_png(
     tile_idx: usize,
     label: &str,
     path: &std::path::Path,
+    replace: bool,
 ) {
     let mut changed = |detail| {
         state.notices.io(
@@ -198,6 +200,9 @@ pub(crate) fn save_tile_png(
             image::save_buffer(&file, &rgba, w, h, image::ColorType::Rgba8)
                 .map_err(|e| IoError::WriteError(e.to_string()))?;
             state.progress.publish().map_err(IoError::WriteError)?;
+            if replace {
+                return std::fs::rename(file, path).map_err(FileError::Destination);
+            }
             publish_files(
                 path.parent().unwrap_or_else(|| std::path::Path::new(".")),
                 &[file],

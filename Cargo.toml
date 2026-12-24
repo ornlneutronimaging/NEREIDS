@@ -87,7 +87,6 @@ egui_plot = "0.35"
 # and update both classifiers AND their tests.
 rfd = { version = "=0.17.2", default-features = false }
 # The fallback browser must use the same egui minor as the desktop application.
-egui-file-dialog = "0.13"
 hdf5 = { package = "hdf5-metno", version = "0.15.5", features = ["static", "zlib"] }
 tracing = "0.1"
 # log-crate facade: bridged into tracing by apps/gui/src/logging.rs so

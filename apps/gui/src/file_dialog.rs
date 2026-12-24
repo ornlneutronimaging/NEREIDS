@@ -1,4 +1,7 @@
-//! Native and built-in file pickers for desktop sessions.
+//! Native file pickers and a path field for Linux sessions without one.
+
+#[cfg(any(test, target_os = "linux"))]
+mod path_field;
 
 use std::path::PathBuf;
 
@@ -19,6 +22,7 @@ pub(crate) enum DialogIntent {
     /// Save one result tile as a colormapped PNG (tile toolbelt).
     SaveTilePng {
         tile_idx: usize,
+        replace: bool,
         label: String,
     },
     /// Install a local ENDF file into the selected library.
@@ -116,11 +120,13 @@ pub(crate) struct FileDialogs {
     warning: Option<String>,
     /// Last directory selected in this session.
     last_dir: Option<PathBuf>,
+    #[cfg(any(test, target_os = "linux"))]
+    active_in_app: Option<(DialogIntent, path_field::PathField)>,
     #[cfg(target_os = "linux")]
     linux: LinuxTiers,
 }
 
-/// Linux-only backend state: tier decision + the two dialog mechanisms.
+/// Linux portal checks and native dialog requests.
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct LinuxTiers {
@@ -130,8 +136,6 @@ struct LinuxTiers {
     ctx: Option<egui::Context>,
     /// Native request in flight (worker thread).
     active_native: Option<NativeRequest>,
-    /// Retained in-app dialog in flight.
-    active_in_app: Option<(DialogIntent, egui_file_dialog::FileDialog)>,
     /// Portal-health canary result channel (worker thread).
     canary_rx: Option<std::sync::mpsc::Receiver<CanaryVerdict>>,
     /// Probe warning held until the portal canary returns.
@@ -145,7 +149,7 @@ struct LinuxTiers {
 enum LinuxTier {
     /// rfd portal backend (+ its zenity fallback) on a worker thread.
     Native,
-    /// Pure-egui in-app browser.
+    /// Path entry when no dialog is available.
     InApp,
 }
 
@@ -176,6 +180,10 @@ impl FileDialogs {
     }
 
     fn open(&mut self, mode: Mode, intent: DialogIntent, opts: DialogOptions) {
+        #[cfg(any(test, target_os = "linux"))]
+        if self.active_in_app.is_some() || self.pending.is_some() {
+            return;
+        }
         #[cfg(test)]
         if let Some(picks) = &mut self.test_picks {
             let path = picks.pop_front().expect("unexpected file dialog");
@@ -198,8 +206,6 @@ impl FileDialogs {
                 req.overlay_forced = true;
                 return;
             }
-            self.pending = None;
-            self.linux.active_in_app = None;
             match self.linux.tier.unwrap_or(LinuxTier::Native) {
                 LinuxTier::Native => self.open_native_worker(mode, intent, opts),
                 LinuxTier::InApp => self.open_in_app(mode, intent, opts),
@@ -245,7 +251,7 @@ impl FileDialogs {
     pub(crate) fn dialog_in_flight(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.linux.active_native.is_some() || self.linux.active_in_app.is_some()
+            self.linux.active_native.is_some() || self.active_in_app.is_some()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -319,8 +325,7 @@ impl FileDialogs {
                     } else {
                         self.linux.tier = Some(LinuxTier::InApp);
                         self.warning = Some(format!(
-                            "Native file dialogs disabled: {msg}. Using the built-in \
-                             file browser. Install zenity or run inside a desktop \
+                            "Native file dialogs disabled: {msg}. Enter the path. Install zenity or run inside a desktop \
                              session for native dialogs."
                         ));
                         if let Some(req) = self.linux.active_native.take() {
@@ -366,7 +371,7 @@ impl FileDialogs {
         });
     }
 
-    /// Poll the native picker and offer the built-in browser after the grace period.
+    /// Poll the native picker and offer path entry after the grace period.
     fn poll_native(&mut self, ctx: &egui::Context) {
         use std::sync::mpsc::TryRecvError;
 
@@ -393,7 +398,7 @@ impl FileDialogs {
                                     ctx.request_repaint_after(std::time::Duration::from_secs(1));
                                 }
                                 ui.label("Waiting for the system file dialog\u{2026}");
-                                if ui.small_button("Use built-in browser").clicked() {
+                                if ui.small_button("Enter path").clicked() {
                                     escape = true;
                                 }
                             });
@@ -433,7 +438,7 @@ impl FileDialogs {
                 self.linux.tier = Some(LinuxTier::InApp);
                 self.linux.canary_may_upgrade = false;
                 self.warning = Some(format!(
-                    "Native file dialog failed: {msg} — switched to the built-in file browser."
+                    "Native file dialog failed: {msg} — enter the path."
                 ));
                 self.open_in_app(req.mode, req.intent, req.opts);
             }
@@ -446,66 +451,31 @@ impl FileDialogs {
             None => {}
         }
     }
+}
 
+#[cfg(any(test, target_os = "linux"))]
+impl FileDialogs {
     fn open_in_app(&mut self, mode: Mode, intent: DialogIntent, opts: DialogOptions) {
-        use egui_file_dialog::FileDialog;
-
-        let mut dlg = FileDialog::new().as_modal(true).allow_file_overwrite(true);
-        if let Some(t) = opts.title {
-            dlg = dlg.title(t);
-        }
-        match mode {
-            Mode::SaveFile => {
-                if opts.file_name.is_none() {
-                    for (name, exts) in &opts.filters {
-                        if let Some(ext) = exts.first() {
-                            dlg = dlg.add_save_extension(name, ext);
-                        }
-                    }
-                    if let Some((name, _)) = opts.filters.first() {
-                        dlg = dlg.default_save_extension(name);
-                    }
-                }
-            }
-            _ => {
-                for (name, exts) in &opts.filters {
-                    dlg = dlg.add_file_filter_extensions(name, exts.to_vec());
-                }
-                if let Some((name, _)) = opts.filters.first() {
-                    dlg = dlg.default_file_filter(name);
-                }
-            }
-        }
-        if let Some(dir) = opts.directory.or_else(|| self.last_dir.clone()) {
-            dlg = dlg.initial_directory(dir);
-        }
-        if let Some(name) = &opts.file_name {
-            dlg = dlg.default_file_name(name);
-        }
-        match mode {
-            Mode::PickFile => dlg.pick_file(),
-            Mode::PickFolder => dlg.pick_directory(),
-            Mode::SaveFile => dlg.save_file(),
-        }
-        self.linux.active_in_app = Some((intent, dlg));
+        let field = path_field::PathField::new(mode, opts, self.last_dir.clone());
+        self.active_in_app = Some((intent, field));
     }
 
     fn drive_in_app(&mut self, ctx: &egui::Context) {
-        let Some((intent, dlg)) = self.linux.active_in_app.as_mut() else {
+        let Some((intent, field)) = &mut self.active_in_app else {
             return;
         };
-        dlg.update(ctx);
-        if let Some(path) = dlg.take_picked() {
-            let intent = intent.clone();
-            self.linux.active_in_app = None;
-            self.remember_dir(&path);
-            self.pending = Some((intent, path));
-        } else if matches!(
-            dlg.state(),
-            egui_file_dialog::DialogState::Cancelled | egui_file_dialog::DialogState::Closed
-        ) {
-            self.linux.active_in_app = None;
+        match field.show(ctx, intent) {
+            path_field::Step::Waiting => return,
+            path_field::Step::Cancel => {}
+            path_field::Step::Picked(path) => {
+                self.last_dir = match field.mode {
+                    Mode::PickFolder => Some(path.clone()),
+                    _ => path.parent().map(PathBuf::from),
+                };
+                self.pending = Some((intent.clone(), path));
+            }
         }
+        self.active_in_app = None;
     }
 }
 
@@ -545,7 +515,7 @@ fn native_chain_viable(
     };
     Err(format!(
         "Native file dialogs unavailable ({detail}, and no 'zenity' on PATH). \
-         Using the built-in file browser. Install zenity (dnf/apt install \
+         Enter the path. Install zenity (dnf/apt install \
          zenity) or run inside a desktop session for native dialogs."
     ))
 }
@@ -665,9 +635,13 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             match intent {
                 OpenData => load::recognize(state, path),
                 Uncertainties => load::uncertainties(state, path),
-                SaveTilePng { tile_idx, label } => {
-                    crate::guided::result_widgets::save_tile_png(state, tile_idx, &label, &path)
-                }
+                SaveTilePng {
+                    tile_idx,
+                    label,
+                    replace,
+                } => crate::guided::result_widgets::save_tile_png(
+                    state, tile_idx, &label, &path, replace,
+                ),
                 InstallLocalEndf { library } => {
                     crate::guided::configure::install_local_endf(state, &path, library)
                 }
