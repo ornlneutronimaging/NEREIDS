@@ -169,6 +169,10 @@ under the corresponding `_map` names and encode each list in `undetermined_map` 
 With `fit.keep_map_spectra` enabled, counts archives include `expected_open` and `expected_sample` in frame order.
 Both arrays use NaN for excluded bins, leaving gaps in the predicted spectra.
 
+Fits and calibrations give `standard_errors` and `missing_error_reasons`. Map summaries give `limit_counts` by parameter. The archive indexes `standard_errors`, `at_limit` and `error_status` by `parameter_names`, then row and column. Read the status codes with `error_status_labels`.
+
+In `fit_param_stats.temperature_k`, `mean_count` counts the temperatures used. The mean and standard deviation are null when none qualify. See `excluded_at_limit` and `excluded_undetermined` for the two exclusion counts. Fixed and regional temperatures have a single `value`, `source` and `state` with no spread.
+
 Counts manifests accept `open_beam_background_shape` and `sample_background_shape` in
 `fit`, with one background count per measured bin per pixel. Summing a region multiplies each template by the number of live pixels in that region. Set `open_beam_background_scale`
 and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` triples.

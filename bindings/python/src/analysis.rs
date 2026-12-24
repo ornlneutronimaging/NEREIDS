@@ -612,7 +612,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         fields.set_item("bound", plane.bound.to_pyarray(py))?;
         fields.set_item(
             "at_limit",
-            numpy::PyArray2::from_owned_array(py, map.at_limit(plane)),
+            numpy::PyArray2::from_owned_array(py, map.at_limit(name).unwrap()),
         )?;
         fields.set_item("determined", plane.determined.to_pyarray(py))?;
         estimates.set_item(name, fields)?;

@@ -32,7 +32,7 @@ pub(crate) struct SpectrumDisplay {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MapDisplay {
     pub(crate) limit_counts: std::collections::BTreeMap<String, usize>,
-    pub(crate) mean_temperature: Option<f64>,
+    pub(crate) summary_notes: Vec<String>,
     pub(crate) rois: Vec<crate::state::RoiSelection>,
     pub(crate) report: Option<std::sync::Arc<nereids_analysis::MapReport>>,
     pub(crate) grid: Array2<Option<GridDiagnostics>>,
@@ -163,27 +163,6 @@ impl MapDisplay {
         .get(index)
     }
 
-    pub(crate) fn limit_notes(&self) -> impl Iterator<Item = String> + '_ {
-        self.limit_counts
-            .iter()
-            .filter(|(_, n)| **n != 0)
-            .map(|(name, n)| {
-                let note = if name == &E::Temperature.name() {
-                    " (excluded from mean temperature)"
-                } else {
-                    ""
-                };
-                let unit = if *n == 1 { "pixel" } else { "pixels" };
-                format!("{name} at a limit in {n} {unit}{note}")
-            })
-            .chain(
-                self.report
-                    .iter()
-                    .filter(|r| r.provenance.calibration.is_some())
-                    .map(|_| nereids_analysis::CALIBRATION_NOTE.to_owned()),
-            )
-    }
-
     pub(crate) fn temperature_plane(&self) -> Option<&Array2<f64>> {
         match &self.report {
             Some(map) => map.estimate(E::Temperature).map(|e| &e.value),
@@ -217,22 +196,28 @@ impl MapDisplay {
         let n_total = map.status.len() - map.status_counts.get("masked").copied().unwrap_or(0);
         let counts = (map.provenance.settings.path == nereids_analysis::FitPath::Counts)
             .then(|| map.clone());
-        let mut mean_temperature = None;
+        let mut summary_notes = vec![];
         let limit_counts = map
             .estimates
-            .iter()
-            .map(|(name, estimate)| {
-                let limited = map.at_limit(estimate);
-                if name == &E::Temperature.name() {
-                    mean_temperature =
-                        nereids_analysis::map_mean(&estimate.value, &(&converged_map & !&limited));
+            .keys()
+            .map(|name| {
+                let n = map.at_limit(name).unwrap().iter().filter(|&&b| b).count();
+                if n > 0 {
+                    let unit = if n == 1 { "pixel" } else { "pixels" };
+                    summary_notes.push(format!("{name} at a limit in {n} {unit}"));
                 }
-                (name.clone(), limited.iter().filter(|&&b| b).count())
+                (name.clone(), n)
             })
             .collect();
+        if let Some(t) = map.estimate(E::Temperature) {
+            temperature_notes(t, &map.status, &converged_map, &mut summary_notes);
+        }
+        if map.provenance.calibration.is_some() {
+            summary_notes.push(nereids_analysis::CALIBRATION_NOTE.into());
+        }
         let view = Self {
             limit_counts,
-            mean_temperature,
+            summary_notes,
             chi_squared_map: map.reduced_statistics(),
             converged_map,
             warnings: (roundoff > 0)
@@ -274,5 +259,41 @@ impl MapDisplay {
             ..Default::default()
         };
         (view, counts)
+    }
+}
+
+pub(crate) fn temperature_notes(
+    t: &nereids_analysis::EstimateMap,
+    status: &Array2<u8>,
+    converged: &Array2<bool>,
+    notes: &mut Vec<String>,
+) {
+    let mut measured = vec![];
+    let mut unknown = 0;
+    for (p, &value) in t.value.indexed_iter() {
+        if status[p] != nereids_analysis::FITTED {
+            continue;
+        }
+        match t.bound[p] {
+            3 => {
+                notes.push(format!("Temperature held at {value} K"));
+                return;
+            }
+            0 if t.determined[p] == 0 => unknown += 1,
+            0 if converged[p] && value.is_finite() => measured.push(value),
+            _ => {}
+        }
+    }
+    if unknown > 0 {
+        notes.push(format!("Pixels with undetermined temperature: {unknown}"));
+    }
+    let values = ndarray::Array1::from(measured);
+    if let Some(mean) = values.mean() {
+        notes.push(format!(
+            "Mean {} {mean:.2} K ({} pixels, standard deviation {:.2} K)",
+            crate::quantity::TEMPERATURE.name,
+            values.len(),
+            values.std(0.)
+        ));
     }
 }

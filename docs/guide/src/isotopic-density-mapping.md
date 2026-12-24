@@ -57,7 +57,9 @@ axis = dict(flight_path_m=geometry.flight_path_m, t0_us=geometry.t0_us, pixel_ma
 counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exposure_ratio=1., **axis))
 ```
 
-`counts_map.estimates` is a dictionary. Each of the five background coefficients has a named entry. For example, `first = counts_map.estimates["background coefficient 1"]` gives four arrays of shape (row, column) — `first.value`, `first.standard_error`, `first.bound` and `first.determined`.
+`counts_map.estimates` is a dictionary. Each of the five background coefficients has a named entry. For example, `first = counts_map.estimates["background coefficient 1"]` gives five arrays of shape (row, column) — `first.value`, `first.standard_error`, `first.bound`, `first.at_limit` and `first.determined`.
+
+The desktop and Markdown report show how many pixels reached each limit. The temperature mean and standard deviation use only converged, determined, free temperatures away from limits. Both are absent if none qualify. Zero densities still count in the density mean. Desktop exports include `limit_counts` in `fit-settings.json`. HDF5 also stores `temperature_standard_error` and an `at_limit_<parameter>` mask for each affected parameter.
 
 For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
 

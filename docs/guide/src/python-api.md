@@ -260,7 +260,7 @@ Use `settings.as_dict()` and `report.as_dict()` to list public record fields. Ac
 | Report | Where to read results |
 | --- | --- |
 | Fit | Each entry in `estimates` has a `name`, `value`, `standard_error` and `bound`. Use `parameter_names` for the ordered labels and `termination_code` for the short stop label. Read `residuals.values` and, for counts, `counts.expected_open` and `counts.expected_sample`. |
-| Map | Look up `estimates` by name for the `value`, `standard_error` and `determined` planes. Use `fitted`, `converged` and `failed` to select pixels. Read `region_fit` and `held_nuisance` for the regional fit. |
+| Map | Look up `estimates` by name for the `value`, `standard_error`, `bound`, `at_limit` and `determined` planes. A missing error alone does not imply an undetermined value. Use `fitted`, `converged` and `failed` to select pixels. Read `region_fit` and `held_nuisance` for the regional fit. |
 | Fit or calibration | Read `statistic` and `statistic_kind`, `degrees_of_freedom`, `iterations` and `termination`. The `grid` record gives `level`, `max_shift`, `max_pre_origin_fraction` and `uniform_fallback_bins`. |
 
 The former `n_total` is `report.fitted.sum() + report.failed.sum()`. If a callback stops the map early, `report.status_counts.unvisited` counts the pixels not reached. Integer planes retain values outside `report.fitted` where the old arrays had NaN. Use `np.where(report.fitted, report.degrees_of_freedom, np.nan)` to restore that convention. `report.unweighted` indicates residual-variance scaling.

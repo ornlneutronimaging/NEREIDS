@@ -161,19 +161,26 @@ def _safe_npz_key(name: str) -> str:
     return key or "isotope"
 
 
-def _errors(rows):
+_NO_DOF = "no residual degrees of freedom"
+
+
+def _errors(rows, report):
+    fallback = _NO_DOF if report.errors_scaled_by_residual_variance and not report.degrees_of_freedom else "unavailable"
     errors, reasons = {}, {}
     for name, value, state in rows:
         errors[name] = None if value is None else _finite_float_or_none(value)
         if errors[name] is None:
             reasons[name] = {"Lower": "lower limit", "Upper": "upper limit", "Fixed": "held",
-                             "Undetermined": "not determined"}.get(state, "unavailable")
+                             "Undetermined": "not determined"}.get(state, fallback)
     return dict(standard_errors=errors, missing_error_reasons=reasons)
 
 
+def _state(e, report):
+    return "Undetermined" if e.bound == "Free" and e.name in report.undetermined else e.bound
+
+
 def _fit_errors(result):
-    return _errors((e.name, e.standard_error, "Undetermined" if e.name in result.undetermined else e.bound)
-                   for e in result.estimates)
+    return _errors(((e.name, e.standard_error, _state(e, result)) for e in result.estimates), result)
 
 
 def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
@@ -461,10 +468,11 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
                               standard_errors=np.stack([e.standard_error for e in estimates]),
                               at_limit=np.stack([e.at_limit for e in estimates]),
                               error_status_labels=np.array(["available", "lower limit", "upper limit", "held",
-                                                            "not determined", "unavailable", "not fitted"]),
+                                                            "not determined", "unavailable", "not fitted", _NO_DOF]),
                               error_status=np.stack([np.select(
-                                  [~result.fitted, np.isfinite(e.standard_error), e.bound != 0, e.determined == 0],
-                                  [6, 0, e.bound.astype(int), 4], default=5).astype(np.uint8) for e in estimates]))
+                                  [~result.fitted, np.isfinite(e.standard_error), e.bound != 0, e.determined == 0,
+                                   result.unweighted & (result.degrees_of_freedom == 0)],
+                                  [6, 0, e.bound.astype(int), 4, 7], default=5).astype(np.uint8) for e in estimates]))
 
     def crop_plane(plane):
         return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
@@ -503,14 +511,23 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             array = crop_plane(np.stack(stack(key.title(), size)) if size else estimate(role))
             arrays_to_save[key + "_map"] = array
             fit_param_stats[key] = _array_stats(array)
-    if "Temperature" in planes and ("temperature_map" in arrays_to_save or "temperature_k_map" in arrays_to_save):
-        t = crop_plane(estimate("Temperature"))
-        limited = crop_plane(planes["Temperature"].at_limit)
-        measured = t[np.isfinite(t) & ~limited]
-        stats = fit_param_stats.setdefault("temperature_k", _array_stats(t))
-        stats["excluded_at_limit"] = int(limited.sum())
-        stats["mean"] = float(measured.mean()) if measured.size else None
-        stats["std"] = float(measured.std()) if measured.size else None
+    if "Temperature" in planes:
+        t = planes["Temperature"]
+        stats = fit_param_stats.setdefault("temperature_k", _array_stats(crop_plane(t.value)))
+        stats.update(mean=None, std=None)
+        if any(name == "temperature" for name, _, _ in result.held_nuisance):
+            e = next(e for e in result.region_fit.estimates if e.name == "temperature")
+            stats.update(source="region", value=e.value, state=_state(e, result.region_fit))
+        elif not result.provenance.settings.spectrum.temperature.vary:
+            stats.update(source="fixed", value=result.provenance.settings.spectrum.temperature.start, state="Fixed")
+        else:
+            unknown = result.fitted & (t.bound == 0) & (t.determined == 0)
+            valid = converged & (t.bound == 0) & (t.determined != 0) & np.isfinite(t.value)
+            measured = crop_plane(t.value)[crop_plane(valid)]
+            stats.update(excluded_at_limit=limit_counts["temperature"], excluded_undetermined=int(crop_plane(unknown).sum()),
+                         mean_count=int(measured.size))
+            if measured.size:
+                stats.update(mean=float(measured.mean()), std=float(measured.std()))
     status = arrays_to_save["status"]
     counts = result.status_counts.as_dict()
     counts["masked"] -= result.status.size - status.size

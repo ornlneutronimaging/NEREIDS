@@ -639,11 +639,45 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
 }
 
 fn check_limits(report: &nereids_analysis::MapReport) {
+    use egui_kittest::kittest::Queryable;
+    use ndarray::arr2;
+    let mut t = nereids_analysis::EstimateMap {
+        value: arr2(&[[300., 320., 500.]]),
+        standard_error: arr2(&[[f64::NAN; 3]]),
+        bound: arr2(&[[0, 0, 2]]),
+        determined: arr2(&[[1; 3]]),
+    };
+    let summary = |plane: &nereids_analysis::EstimateMap| {
+        let mut notes = vec![];
+        crate::fit_display::temperature_notes(
+            plane,
+            &arr2(&[[nereids_analysis::FITTED; 3]]),
+            &arr2(&[[true; 3]]),
+            &mut notes,
+        );
+        notes.join(" ")
+    };
+    assert!(summary(&t).contains("310.00 K (2 pixels, standard deviation 10.00 K)"));
+    t.determined.fill(0);
+    for start in [300., 350.] {
+        t.value.fill(start);
+        assert_eq!(summary(&t), "Pixels with undetermined temperature: 2");
+    }
+    t.bound.fill(3);
+    assert_eq!(summary(&t), "Temperature held at 350 K");
     let mut map = report.clone();
+    assert!(map.at_limit("missing").is_none());
     map.estimates.get_mut("temperature").unwrap().bound[[0, 0]] = 2;
-    let (view, counts) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
+    let (mut view, counts) = crate::fit_display::MapDisplay::from_report(std::sync::Arc::new(map));
     assert_eq!(view.limit_counts["temperature"], 1);
-    assert!(view.mean_temperature.is_none());
+    view.temperature_map = Some(arr2(&[[300.]]));
+    let mut ui = egui_kittest::Harness::builder().build_ui(|ui| {
+        crate::guided::result_widgets::summary_card(ui, &view, false, counts.as_ref())
+    });
+    ui.run_steps(3);
+    ui.get_by_label_contains("temperature at a limit in 1 pixel");
+    assert!(ui.query_by_label_contains("Mean Free-gas").is_none());
+    drop(ui);
     let dir = tempfile::tempdir().unwrap();
     let mut state = crate::state::AppState {
         spatial_result: Some(std::sync::Arc::new(view)),
@@ -660,6 +694,13 @@ fn check_limits(report: &nereids_analysis::MapReport) {
             .read_raw::<f64>()
             .unwrap(),
         [1.]
+    );
+    assert!(
+        file.dataset("temperature_standard_error")
+            .unwrap()
+            .read_raw::<f64>()
+            .unwrap()[0]
+            .is_nan()
     );
     let settings: serde_json::Value =
         serde_json::from_slice(&std::fs::read(dir.path().join("fit-settings.json")).unwrap())
