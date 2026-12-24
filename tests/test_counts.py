@@ -744,18 +744,27 @@ def _check_count_correlations():
     assert [r.correlation for r in result.sample.same_pixel] == [-1., 1.]
     assert result.open_beam.horizontal[0].correlation is None
     assert result.sample.vertical[0].pairs == 0
-    skip = np.isin(np.arange(64), [2, 3])
+    short = engine.count_correlations(data(cube), roi, np.arange(64) == 3)
+    assert "32 nonempty" in short.sample.unavailable
+    assert short.sample.same_pixel[0].correlation is None
+    cube[1] = 0
+    empty = engine.count_correlations(data(cube), roi)
+    assert empty.sample.unavailable and not empty.open_beam.unavailable
+    cube[1] = cube[3]
+    cube, flat = (np.tile(x, (2, 1, 1)) for x in (cube, flat))
+    axis = np.arange(100., 229.)
+    skip = np.isin(np.arange(128), [2, 3])
     masked = data(cube, [[False, False, True, False, False, False]])
     arm = engine.count_correlations(masked, roi, skip).sample
-    assert arm.horizontal[0].pairs == 62 * 3
-    assert arm.same_pixel[0].pairs == 60 * 5
-    assert arm.same_pixel[1].pairs == 58 * 5
-    assert engine.count_correlations(masked, roi, np.arange(64) >= 32).sample.unavailable
+    assert arm.horizontal[0].pairs == 126 * 3
+    assert arm.same_pixel[0].pairs == 124 * 5
+    assert arm.same_pixel[1].pairs == 122 * 5
+    assert engine.count_correlations(masked, roi, np.arange(128) % 64 >= 32).sample.unavailable
     cube[2] = -1
     with pytest.raises(engine.AnalysisError) as bad:
         engine.count_correlations(data(cube), roi)
     assert "integer counts" in bad.value.detail
-    assert engine.count_correlations(data(cube), roi, skip).sample.horizontal[0].pairs == 62 * 5
+    assert engine.count_correlations(data(cube), roi, skip).sample.horizontal[0].pairs == 126 * 5
 
 
 def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):

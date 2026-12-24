@@ -419,7 +419,11 @@ In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pas
 To check a uniform patch of raw counts, use
 `a.count_correlations(dataset, selection, excluded=None)`, MCP
 `count_correlations` or **Analyze → Region → Count correlations** on desktop.
-Use at least two pixels and include both alternating sets of 32-bin blocks.
+Use at least two pixels. Each alternating set of 32-bin blocks needs at
+least 32 nonempty bins after exclusions. With fewer, uncertainty in the
+shared gain can look like a correlation between bins. Even at 64 bins,
+independent Poisson counts gave an average next-bin coefficient of about
++0.03 in simulations. A longer spectrum reduces this effect.
 The desktop uses the drawn region and fit window. A summed trace alone
 cannot reveal pixel correlations.
 

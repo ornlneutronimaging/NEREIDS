@@ -79,15 +79,24 @@ pub fn count_correlations(
         let n = pixels.len();
         let mut gains = vec![[0.; 2]; n];
         let mut sums = [0.; 2];
+        let mut bins = [0; 2];
         let fold = |i: usize| i / 32 % 2;
         for (i, &total) in totals.iter().enumerate() {
             if total == 0 {
                 continue;
             }
+            bins[fold(i)] += 1;
             sums[fold(i)] += total as f64;
             for (g, &(y, x)) in gains.iter_mut().zip(&pixels) {
                 g[fold(i)] += cube[[i, y, x]];
             }
+        }
+        // An imprecise gain shared across many bins can mimic serial correlation.
+        if bins.iter().any(|&count| count < 32) {
+            out.unavailable = Some(
+                "Gain estimation needs 32 nonempty, included bins in each alternating set of blocks. Shorter sets can create apparent correlations.",
+            );
+            return Ok(out);
         }
         if gains.iter().flatten().any(|&g| g == 0.) {
             out.unavailable =
