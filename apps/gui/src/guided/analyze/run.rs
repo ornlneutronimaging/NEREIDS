@@ -252,6 +252,11 @@ pub(crate) fn execute(
                 &selected_region(state),
                 state.dead_pixels.as_ref(),
             )?;
+            if !mask.iter().any(|&included| included) {
+                return Err(nereids_analysis::AnalysisError::Input(
+                    "No pixels to fit. Check the mask and selected regions.".into(),
+                ));
+            }
             let progress = state.progress.clone();
             let report = nereids_analysis::map(
                 &panel.dataset,

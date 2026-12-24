@@ -136,10 +136,44 @@ fn restores_legacy_map_and_reference_calibration() {
     state.normalization_reference_ev = None;
 }
 
+fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
+    masked.dead_pixels = Some(ndarray::Array2::from_elem((1, 1), true));
+    run(&mut masked, Selection::Map);
+    crate::jobs::wait(&mut masked);
+    assert!(masked.spatial_result.is_none() && masked.notices.latest.summary.contains("mask"));
+    let mut changed = crate::jobs::snapshot(&tx.state)();
+    changed.geometry.flight_path_m = Some(11.);
+    crate::guided::normalize::beamline_changed(&mut changed);
+    changed.analyze_spectrum_axis = crate::state::SpectrumAxis::EnergyEv;
+    for results in [true, false] {
+        use crate::state::GuidedStep;
+        use egui_kittest::{Harness, kittest::Queryable};
+        changed.guided_step = if results {
+            GuidedStep::Results
+        } else {
+            GuidedStep::Analyze
+        };
+        let view = Harness::builder().build_ui(|ui| {
+            if results {
+                crate::guided::results::results_step(ui, &mut changed);
+            } else {
+                crate::guided::analyze::analyze_step(ui, &mut changed);
+            }
+        });
+        assert_eq!(
+            view.query_all(egui_kittest::kittest::By::new().label("Fit"))
+                .next()
+                .is_some(),
+            results
+        );
+    }
+}
+
 #[test]
 fn fits_embedded_project_in_both_panels() {
     let temp = tempfile::tempdir().unwrap();
     let (mut app, tx) = embedded_panels(temp.path());
+    check_plot_grid(crate::jobs::snapshot(&app.state)(), &tx);
     let state = &tx.state;
     confirm_free_temperature(state.project_file_path.as_deref().unwrap());
     let result = state

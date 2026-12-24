@@ -159,24 +159,6 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let n_tof = norm.transmission.shape()[0];
 
-    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
-        axis: state.analyze_spectrum_axis,
-        energies: state.energies.as_deref(),
-        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
-        spectrum_unit: state.axis.unit,
-        spectrum_kind: state.axis.kind,
-        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
-        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
-        n_tof,
-    }) else {
-        if let Some(reason) = state.fit_path_requirement() {
-            ui.label(reason);
-        } else {
-            ui.label("Load and normalize data to see spectrum.");
-        }
-        return;
-    };
-
     let selection = match active_spectrum_selection(state) {
         Some(selection) => selection,
         None => {
@@ -193,31 +175,6 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
 
-    let n_plot = n_tof.min(x_values.len());
-    if n_plot == 0 {
-        return;
-    }
-
-    let show_counts = if state.guided_step == crate::state::GuidedStep::Results {
-        let path = if state.inspecting_map() {
-            state
-                .spatial_result
-                .as_ref()
-                .and_then(|m| m.report.as_ref().map(|r| r.provenance.settings.path))
-        } else {
-            state
-                .pixel_fit_result
-                .as_ref()
-                .and_then(|f| f.report.as_ref().map(|r| r.provenance.settings.path))
-        };
-        path.map_or_else(
-            || display_as_counts(state),
-            |p| p == nereids_analysis::FitPath::Counts,
-        )
-    } else {
-        display_as_counts(state)
-    };
-
     let matches_selection = |report: &nereids_analysis::FitReport| {
         use nereids_analysis::Selection;
         match (selection, &report.selection) {
@@ -230,13 +187,60 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             _ => false,
         }
     };
-    let observed = state
-        .pixel_fit_result
-        .as_ref()
-        .filter(|_| !state.inspecting_map())
-        .and_then(|fit| fit.report.as_deref())
-        .filter(|r| matches_selection(r))
-        .and_then(|r| r.counts.as_ref());
+    let fit = match selection {
+        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
+        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
+    }
+    .and_then(|fit| fit.report)
+    .filter(|r| matches_selection(r));
+    let results = state.guided_step == crate::state::GuidedStep::Results;
+    let counts = |r: &nereids_analysis::FitReport| {
+        r.provenance.settings.path == nereids_analysis::FitPath::Counts
+    };
+    let show_counts = fit
+        .as_deref()
+        .filter(|_| results)
+        .map_or_else(|| display_as_counts(state), counts);
+    let mut report = fit.as_deref().filter(|r| counts(r) == show_counts);
+    let mut energies = state.energies.as_deref();
+    let saved;
+    if let Some(r) = report
+        && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
+    {
+        saved = nereids_analysis::result_energies(&r.provenance).ok();
+        match saved.as_deref() {
+            Some(grid) if results && grid.len() == n_tof => energies = Some(grid),
+            Some(grid)
+                if energies.is_some_and(|e| {
+                    e.len() == grid.len()
+                        && e.iter().zip(grid).all(|(a, b)| a.to_bits() == b.to_bits())
+                }) => {}
+            _ => report = None,
+        }
+    }
+    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
+        axis: state.analyze_spectrum_axis,
+        energies,
+        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+        spectrum_unit: state.axis.unit,
+        spectrum_kind: state.axis.kind,
+        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
+        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
+        n_tof,
+    }) else {
+        if let Some(reason) = state.fit_path_requirement() {
+            ui.label(reason);
+        } else {
+            ui.label("Load and normalize data to see spectrum.");
+        }
+        return;
+    };
+
+    let n_plot = n_tof.min(x_values.len());
+    if n_plot == 0 {
+        return;
+    }
+    let observed = report.and_then(|r| r.counts.as_ref());
     let data = match selection {
         SpectrumSelection::Pixel { y, x } => {
             super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
@@ -294,25 +298,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         None
     };
 
-    let fit_result_for_overlay = match selection {
-        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
-        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
-    }
-    .filter(|fit| {
-        fit.report.as_ref().is_none_or(|report| {
-            matches_selection(report)
-                && (report.provenance.settings.path == nereids_analysis::FitPath::Counts)
-                    == show_counts
-        })
-    });
-    let report = fit_result_for_overlay
-        .as_ref()
-        .and_then(|fit| fit.report.as_deref());
     let fitted = if show_counts {
-        report
-            .and_then(|r| r.counts.as_ref())
-            .or(observed)
-            .map(|c| &c.expected_sample)
+        observed.map(|c| &c.expected_sample)
     } else {
         report.map(|r| &r.predicted)
     };

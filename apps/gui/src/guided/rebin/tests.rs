@@ -54,7 +54,16 @@ fn raw_counts_and_bin_edges() {
     assert!(!state.rebin_applied);
     state.axis.kind = SpectrumValueKind::BinEdges;
     save_rebinned(crate::jobs::snapshot(&state)());
+    state.fm_stale = false;
+    state.fm_energies = state.energies.clone();
     apply_rebin(&mut state).unwrap();
+    assert!(state.fm_stale && state.energies.is_none());
+    {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let view = Harness::builder()
+            .build_ui(|ui| crate::guided::forward_model::fm_spectrum_panel(ui, &mut state));
+        view.get_by_label("Prepare the rebinned data in Normalize first.");
+    }
     assert_eq!(state.spectrum_values().unwrap(), &[1., 8.]);
     super::super::normalize::prepare_transmission(&mut state);
     let norm = state.normalized.as_ref().unwrap();
