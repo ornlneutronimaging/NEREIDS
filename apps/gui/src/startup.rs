@@ -8,7 +8,6 @@ fn fits_embedded_project_in_both_panels() {
     let state = &mut app.state;
     let temp = tempfile::tempdir().unwrap();
     let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
-    confirm_free_temperature(&fixture);
     state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
@@ -16,13 +15,23 @@ fn fits_embedded_project_in_both_panels() {
     let notice = &state.notices.latest;
     assert!(notice.summary.contains("No instrument response"));
     assert_eq!(state.reference.temperature_k, None);
-    assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
+    assert_eq!(state.fit_input, FitInput::RawCounts);
+    assert!(notice.detail.contains(crate::quantity::FIT_PAIRED));
     assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
     assert!(state.notices.latest.detail.contains("no exposure"));
     state.set_counts_charge_ratio_override(Some(1.));
     state.transmission_settings.instrument =
         Some(nereids_analysis::TransmissionInstrument::NoBroadening);
     state.counts_settings.instrument = state.transmission_settings.instrument.clone();
+    state.selected_pixel = Some((0, 0));
+    crate::guided::normalize::normalize_data(state);
+    let file = crate::walkthrough::transmission_file(state, temp.path());
+    confirm_free_temperature(&file);
+    let mut tx = NereidsApp::new(&egui::Context::default(), None);
+    let state = &mut tx.state;
+    crate::project::load_project_from_path(state, &file);
+    crate::jobs::wait(state);
+    assert_eq!(state.fit_input, FitInput::NormalizedTransmission);
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
@@ -36,6 +45,7 @@ fn fits_embedded_project_in_both_panels() {
         (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
         "{result:?}"
     );
+    legacy_map(state, &fixture);
     state.transmission_settings.spectrum.calibrate_time_zero = true;
     let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
     assert!(missing.to_string().contains("reference temperature"));
@@ -68,7 +78,7 @@ fn fits_embedded_project_in_both_panels() {
         "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
-    state.set_fit_input(FitInput::RawCounts);
+    let state = &mut app.state;
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
     let result = state
@@ -305,5 +315,81 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
             .spectrum
             .temperature,
         Some(free(301.))
+    );
+}
+
+fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
+    let mut old = nereids_analysis::load_project(fixture).unwrap();
+    old.exposure_entered = Some(true);
+    old.counts_charge_ratio_override = Some(1.);
+    let expected = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap()
+        .report
+        .clone()
+        .unwrap();
+    run(state, Selection::Map);
+    crate::jobs::wait(state);
+    let mut snapshot = crate::project::snapshot_from_state(state);
+    old.normalized = snapshot.normalized;
+    old.normalized_uncertainty = snapshot.normalized_uncertainty;
+    old.energies = snapshot.energies;
+    let map = std::sync::Arc::make_mut(snapshot.reports.map.as_mut().unwrap());
+    std::sync::Arc::make_mut(&mut map.provenance).exposure =
+        Some(nereids_analysis::Exposure::Override(1.));
+    old.reports = snapshot.reports;
+    let path = fixture.with_file_name("prior.nrd.h5");
+    nereids_io::project::save_project(&path, &old).unwrap();
+    let mut reopened = crate::state::AppState::default();
+    crate::project::load_project_from_path(&mut reopened, &path);
+    crate::jobs::wait(&mut reopened);
+    assert_eq!(reopened.fit_input, FitInput::RawCounts);
+    assert!(
+        reopened
+            .notices
+            .latest
+            .detail
+            .contains(crate::quantity::FIT_PAIRED)
+    );
+    assert_eq!(reopened.guided_step, crate::state::GuidedStep::Results);
+    reopened.map_cursor = Some((0, 0));
+    crate::guided::analyze::run::inspect(&mut reopened, 0, 0).unwrap();
+    let pixel = crate::guided::analyze::map_pixel(&reopened, 0, 0).unwrap();
+    assert_eq!(
+        pixel.provenance.settings.path,
+        nereids_analysis::FitPath::Transmission
+    );
+    assert_eq!(pixel.estimates[0].value, expected.estimates[0].value);
+    assert_eq!(pixel.predicted, expected.predicted);
+    let dir = tempfile::tempdir().unwrap();
+    reopened.export_directory = Some(dir.path().to_owned());
+    crate::jobs::start(
+        &mut reopened,
+        crate::notice::Operation::Export,
+        crate::guided::result_widgets::run_export,
+    );
+    crate::jobs::wait(&mut reopened);
+    for (name, value) in [
+        ("Fe-56_density", pixel.estimates[0].value),
+        ("temperature", pixel.estimates[1].value),
+    ] {
+        let file = dir.path().join(format!("{name}.tiff"));
+        let (image, _) = nereids_io::tiff::load(&file, None, &Default::default()).unwrap();
+        assert_eq!(image[[0, 0, 0]] as f32, value as f32);
+    }
+    old.sample_data.as_mut().unwrap()[[0, 0, 0]] += 0.5;
+    old.transmission.spectrum.energy_range_ev = Some((1., 100.));
+    nereids_io::project::save_project(&path, &old).unwrap();
+    crate::project::load_project_from_path(&mut reopened, &path);
+    crate::jobs::wait(&mut reopened);
+    assert_eq!(reopened.fit_input, FitInput::NormalizedTransmission);
+    assert_eq!(reopened.fit_energy_range, Some((1., 100.)));
+    assert!(
+        !reopened
+            .notices
+            .latest
+            .detail
+            .contains(crate::quantity::FIT_PAIRED)
     );
 }

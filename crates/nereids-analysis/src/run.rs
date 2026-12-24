@@ -156,9 +156,7 @@ impl<'a> Inputs<'a> {
                 ));
             }
             if settings.region_nuisance.is_some() {
-                return Err(AnalysisError::Input(
-                    "Use the transmission path for a regional nuisance fit.".into(),
-                ));
+                return Err(AnalysisError::Input(REGION_COUNTS.into()));
             }
             if !calibrating
                 && [settings.time_zero_us, settings.flight_path_m]
@@ -365,6 +363,27 @@ pub fn predict_bins(
     })
 }
 
+const REGION_COUNTS: &str = "Use the counts fit for paired whole counts. For shared terms, fit the region, then fix its estimates in the counts map at the same reference energy.";
+
+fn check_estimator(data: &Dataset, settings: &FitSettings, map: bool) -> Result<(), AnalysisError> {
+    if settings.path == FitPath::Counts {
+        return Ok(());
+    }
+    if let Measurement::Counts {
+        sample, open_beam, ..
+    } = &data.measurement
+        && nereids_io::reduce::counts_pair(&data.axis, sample, open_beam)
+    {
+        return Err(AnalysisError::Input(REGION_COUNTS.into()));
+    }
+    if !map && settings.region_nuisance.is_some() {
+        return Err(AnalysisError::Input(
+            "Run a transmission map to hold regional nuisance estimates.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn fit(
     dataset: &Dataset,
     selection: &Selection,
@@ -373,11 +392,7 @@ pub fn fit(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<FitReport, AnalysisError> {
-    if settings.region_nuisance.is_some() {
-        return Err(AnalysisError::Input(
-            "Run a transmission map to hold regional nuisance estimates.".into(),
-        ));
-    }
+    check_estimator(dataset, settings, false)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = settings.control(&notify);
@@ -420,11 +435,7 @@ pub fn calibrate(
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
-    if settings.region_nuisance.is_some() {
-        return Err(AnalysisError::Input(
-            "Run a transmission map to hold regional nuisance estimates.".into(),
-        ));
-    }
+    check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
     if calibration.is_some() {
         settings.instrument = None;
@@ -533,7 +544,6 @@ pub fn map_with_region(
     progress: &Progress<'_>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
-    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
     {
@@ -542,6 +552,10 @@ pub fn map_with_region(
         ));
     }
     let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
+    if !excluded.is_some_and(|cube| cube.outer_iter().any(|bin| coords.iter().any(|&p| bin[p]))) {
+        check_estimator(dataset, settings, true)?;
+    }
+    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
     let mut out = crate::report::empty_map(&inputs, &coords);
     let mut region = RegionalFit::default();
     if !coords.is_empty() {

@@ -516,6 +516,6 @@ mod tests;
 
 mod region;
 pub use region::{
-    Exposure, check_signal, combine_masks, normalize_pooled, pool_counts_masked,
+    Exposure, check_signal, combine_masks, counts_pair, normalize_pooled, pool_counts_masked,
     pool_signal_masked, resolve_exposure,
 };

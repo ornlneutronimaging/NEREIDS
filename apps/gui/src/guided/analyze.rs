@@ -140,7 +140,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                     None
                 };
             }
-            fit_input_picker(ui, state);
+            crate::panel_settings::initialize(state);
             let mut enabled = state.fit_energy_range.is_some();
             if ui.checkbox(&mut enabled, "Limit fit window").changed() {
                 state.fit_energy_range = if enabled {
@@ -155,13 +155,7 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
             }
         });
         fit_controls(ui, state);
-        if !counts_available(state) {
-            ui.label(q::FIT_DIRECT);
-        } else if display_as_counts(state) {
-            ui.label(q::FIT_PAIRED);
-        } else {
-            ui.label(q::FIT_NORMALIZED);
-        }
+        ui.label(state.fit_label());
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
         }
@@ -190,6 +184,9 @@ fn target_name(target: Selection) -> &'static str {
 }
 
 fn fit_blocked(state: &AppState) -> Option<&'static str> {
+    if state.missing_pair() {
+        return Some(q::RELOAD_COUNTS);
+    }
     super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
         state
             .temperature_k
@@ -234,43 +231,9 @@ fn ensure_selected_pixel(state: &mut AppState) {
     state.selected_pixel = Some((shape[1] / 2, shape[2] / 2));
 }
 
-pub(crate) fn fit_input_picker(ui: &mut egui::Ui, state: &mut AppState) {
-    crate::panel_settings::initialize(state);
-    let has_counts = counts_available(state);
-    let selected = if has_counts {
-        state.fit_input
-    } else {
-        FitInput::NormalizedTransmission
-    };
-    let mut choice = selected;
-    design::field(ui, "Fit path", "", "", |ui| {
-        egui::ComboBox::from_id_salt("fit_input")
-            .width(130.)
-            .selected_text(match selected {
-                FitInput::NormalizedTransmission => q::TRANSMISSION,
-                FitInput::RawCounts => q::COUNTS,
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut choice,
-                    FitInput::NormalizedTransmission,
-                    q::TRANSMISSION,
-                );
-                crate::theme::enabled_ui(ui, has_counts, |ui| {
-                    ui.selectable_value(&mut choice, FitInput::RawCounts, q::COUNTS)
-                        .on_hover_text(q::COUNTS_HINT);
-                });
-            })
-            .response
-    });
-    if choice != state.fit_input {
-        state.set_fit_input(choice);
-    }
-}
-
 fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
     use nereids_analysis::{Param, defaults};
-    let counts = display_as_counts(state);
+    let counts = state.fit_input == FitInput::RawCounts;
     crate::panel_settings::capture(state);
     let settings = if counts {
         &mut state.counts_settings
@@ -446,8 +409,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             });
         });
     }
-    fit_input_picker(ui, state);
-    let panel = if display_as_counts(state) {
+    crate::panel_settings::initialize(state);
+    ui.label(state.fit_label());
+    let panel = if state.fit_input == FitInput::RawCounts {
         &state.counts_settings
     } else {
         &state.transmission_settings
@@ -490,7 +454,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if !complete {
         ui.label("Enter the reference free-gas effective temperature and each reference density.");
     }
-    let settings = if display_as_counts(state) {
+    let settings = if state.fit_input == FitInput::RawCounts {
         &mut state.counts_settings.spectrum
     } else {
         &mut state.transmission_settings.spectrum
@@ -500,9 +464,12 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(reason) = nereids_analysis::FlightPathReason::Calibration.missing(state.geometry) {
         ui.label(reason);
     }
+    if state.missing_pair() {
+        ui.label(q::RELOAD_COUNTS);
+    }
     if crate::theme::control(
         ui,
-        state.job.is_none() && !state.response_missing() && complete,
+        state.job.is_none() && !state.response_missing() && complete && !state.missing_pair(),
         egui::Button::new("Calibrate reference pixel"),
     )
     .clicked()
@@ -585,11 +552,8 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn display_as_counts(state: &AppState) -> bool {
-    state.fit_input == FitInput::RawCounts && counts_available(state)
-}
-
-fn counts_available(state: &AppState) -> bool {
-    state.sample_data.is_some()
+    state.fit_input == FitInput::RawCounts
+        && state.sample_data.is_some()
         && state.open_beam_data.is_some()
         && !matches!(state.input_mode, InputMode::TransmissionTiff)
 }
@@ -682,6 +646,7 @@ mod fit_input_tests {
             ..AppState::default()
         };
         assert!(display_as_counts(&state));
+        state.axis.values = vec![1., 2.];
 
         state.proton_charge_sample = Some(1.);
         state.proton_charge_ob = Some(1.);
@@ -696,7 +661,9 @@ mod fit_input_tests {
             assert!(state.response_missing());
             let notice = &state.notices.latest;
             assert!(notice.summary.contains("No instrument response"));
-            assert_eq!(display_as_counts(&state), counts);
+            assert!(display_as_counts(&state));
+            assert_eq!(state.fit_input, FitInput::RawCounts);
+            assert_eq!(notice.detail.contains(q::FIT_PAIRED), !counts);
         }
         let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
         let mut state = AppState::default();

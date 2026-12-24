@@ -27,6 +27,15 @@ pub struct Axis {
 }
 
 impl Axis {
+    /// The count likelihood needs detector bins in increasing time order.
+    pub fn increasing_time_edges(&self) -> bool {
+        self.kind == SpectrumValueKind::BinEdges
+            && self.values.windows(2).all(|w| match self.unit {
+                SpectrumUnit::EnergyEv => w[0] > w[1],
+                SpectrumUnit::TofMicroseconds => w[0] < w[1],
+            })
+    }
+
     fn times(&self, scale: EnergyScale) -> Result<Vec<f64>, RecordError> {
         if self.values.len()
             < if self.kind == SpectrumValueKind::BinEdges {

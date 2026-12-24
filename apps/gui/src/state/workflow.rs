@@ -40,6 +40,112 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
+impl AppState {
+    pub(crate) fn reference_for(
+        &self,
+        panel: &nereids_analysis::FitSettings,
+    ) -> nereids_analysis::ReferenceValues {
+        let mut reference = self.reference.clone();
+        if !self.reference_matches(&panel.spectrum.groups) {
+            reference.densities.clear();
+        }
+        reference
+    }
+
+    pub(crate) fn set_fit_input(&mut self, input: FitInput) {
+        if self.fit_input != input {
+            crate::panel_settings::initialize(self);
+            crate::panel_settings::capture(self);
+            let next = match input {
+                FitInput::RawCounts => {
+                    self.transmission_settings.reference =
+                        Some(self.reference_for(&self.transmission_settings));
+                    &mut self.counts_settings
+                }
+                FitInput::NormalizedTransmission => {
+                    self.counts_settings.reference =
+                        Some(self.reference_for(&self.counts_settings));
+                    &mut self.transmission_settings
+                }
+            };
+            self.reference = next.reference.take().unwrap_or_default();
+            self.reference_groups.clone_from(&next.spectrum.groups);
+            self.fit_input = input;
+            crate::panel_settings::apply(self);
+            self.mark_dirty(GuidedStep::Analyze);
+            self.settings_changed();
+        }
+    }
+
+    pub(crate) fn select_estimator(&mut self) {
+        let path = self.estimator();
+        if !self.panels_initialized {
+            self.fit_input = path;
+        } else if self.fit_input != path {
+            self.set_fit_input(path);
+            let detail = self.panel_notice();
+            self.notices
+                .warn(self.fit_label(), detail, crate::notice::Action::Review);
+        }
+    }
+
+    pub(crate) fn panel_notice(&self) -> String {
+        let mut notice = self.fit_label().to_owned();
+        if self.fit_input == FitInput::RawCounts {
+            notice.push_str(
+                " Check the Counts panel’s own temperature, fit window, isotopes and reference.",
+            );
+        }
+        notice
+    }
+
+    pub(crate) fn missing_pair(&self) -> bool {
+        let edge = self.axis.kind == nereids_analysis::SpectrumValueKind::BinEdges;
+        self.input_mode != InputMode::TransmissionTiff
+            && !matches!((&self.sample_data, &self.open_beam_data), (Some(s), Some(b))
+                if s.dim() == b.dim() && self.axis.values.len() == s.dim().0 + usize::from(edge))
+    }
+
+    pub(crate) fn fit_label(&self) -> &'static str {
+        if self.missing_pair() {
+            "Load the sample, open beam and spectrum axis to choose the fit."
+        } else if self.fit_input == FitInput::RawCounts {
+            crate::quantity::FIT_PAIRED
+        } else if self.input_mode == InputMode::TransmissionTiff {
+            crate::quantity::FIT_DIRECT
+        } else if self.axis.kind == nereids_analysis::SpectrumValueKind::BinCenters {
+            "Transmission fit. The bin edges are missing."
+        } else if !self.axis.increasing_time_edges() {
+            "Transmission fit. The bin edges run backwards in time."
+        } else {
+            "Transmission fit. These data are not whole counts."
+        }
+    }
+
+    pub(crate) fn estimator(&self) -> FitInput {
+        if self.missing_pair() {
+            self.fit_input
+        } else if self.input_mode != InputMode::TransmissionTiff
+            && let (Some(s), Some(b)) = (&self.sample_data, &self.open_beam_data)
+            && nereids_io::reduce::counts_pair(&self.axis, s, b)
+        {
+            FitInput::RawCounts
+        } else {
+            FitInput::NormalizedTransmission
+        }
+    }
+}
+
+impl InputMode {
+    pub(crate) fn fit_input(self) -> FitInput {
+        if self == Self::TransmissionTiff {
+            FitInput::NormalizedTransmission
+        } else {
+            FitInput::RawCounts
+        }
+    }
+}
+
 /// Data source for the normalize-preview spectrum plot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpectrumDataSource {
@@ -348,6 +454,8 @@ impl AppState {
         {
             self.reference = Default::default();
             self.reference_groups.clear();
+            self.counts_settings.reference = None;
+            self.transmission_settings.reference = None;
         }
     }
 }

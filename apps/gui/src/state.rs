@@ -368,17 +368,6 @@ impl AppState {
         )
     }
 
-    pub(crate) fn set_fit_input(&mut self, input: FitInput) {
-        if self.fit_input != input {
-            crate::panel_settings::initialize(self);
-            crate::panel_settings::capture(self);
-            self.fit_input = input;
-            crate::panel_settings::apply(self);
-            self.mark_dirty(GuidedStep::Analyze);
-            self.settings_changed();
-        }
-    }
-
     pub(crate) fn set_counts_charge_ratio_override(&mut self, ratio: Option<f64>) {
         let previous = self.exposure().ok();
         self.counts_charge_ratio_override = ratio;

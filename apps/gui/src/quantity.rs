@@ -68,11 +68,9 @@ pub(crate) const SAMPLE_BIN: &str = "Sample counts at the selected time bin";
 pub(crate) const TRANSMISSION_BIN: &str = "Transmission at the selected time bin";
 pub(crate) const SUMMED: &str = "Preview (summed counts)";
 pub(crate) const FIT_DIRECT: &str =
-    "Fit transmission directly. Counts need raw sample and open beam data.";
+    "Transmission fit. The counts fit needs sample and open-beam counts.";
 pub(crate) const FIT_PAIRED: &str =
-    "Fit the sample and open beam counts together, including their counting noise.";
-pub(crate) const FIT_NORMALIZED: &str = "Fit the normalized transmission using its uncertainties.";
-pub(crate) const COUNTS_HINT: &str = "Fit paired sample and open-beam counts for each pixel.";
+    "Counts fit. Paired whole counts with bin edges use the counts likelihood.";
 pub(crate) const CHI_SQUARE: &str = "chi-square";
 pub(crate) const DEVIANCE: &str = "deviance";
 pub(crate) const INCIDENT: &str = "Incident counts";

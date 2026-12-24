@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   NaN in arrays and null in JSON. Repeat the fit to replace zeros stored by
   earlier development builds.
 
+- The desktop selects Counts for whole sample and open-beam counts with edges in increasing time order. The API refuses transmission fits, calibrations and maps for these data because fitting ratios can bias low-count results. A map can still use transmission if a bin is excluded on a selected pixel.
+
 - Removed support for opening project files with schema 1.0 or 2.0. The project reader and writer use schema 2.1.
 
 - Removed the keyword Python fitting, mapping, calibration and binned prediction API, including `fit_transmission` and `fit_counts`. Use `nereids.analysis` with a dataset, selection and settings. Read fitted parameters from `report.estimates`.

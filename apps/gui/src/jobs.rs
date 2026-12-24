@@ -307,6 +307,9 @@ fn commit(
         Fetch => true,
         _ => false,
     };
+    if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
+        w.select_estimator();
+    }
     let notices = w.notices;
     let publish = !failed || partial;
     let update: Apply = if !publish {
@@ -453,8 +456,11 @@ fn commit(
                 Normalize | Calibrate | Pulse | Rebin | Uncertainty => s.unsaved = true,
                 _ => {}
             }
-            if matches!(op, Tiff | Nexus | Events | Beam | Axis | Open) {
+            let loaded = matches!(op, Tiff | Nexus | Events | Beam | Axis | Open);
+            if loaded || op == Rebin {
                 s.history = Default::default();
+            }
+            if loaded {
                 s.cached_session = None;
                 s.unsaved = op != Open;
                 if op != Open {

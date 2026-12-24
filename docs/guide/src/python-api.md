@@ -229,6 +229,20 @@ be checked. On a transmission map,
 
 For counts use `a.Dataset.counts(sample, beam, edges_us, t0_us=origin, flight_path_m=length, exposure_ratio=ratio)` or supply `proton_charges=(sample_charge, open_beam_charge)` instead of `exposure_ratio`. A region accepts a list of rectangles in (row start, row end, column start, column end) order with exclusive ends. A pixel inclusion mask alone gives independent fits in `a.map`. Estimate values and errors are two-dimensional NumPy arrays. Use `report.pixel(row, column)` on a map to reconstruct one prediction. Supply `report.pixel(row, column, dataset)` to include observations and residuals from the original data. Replayed fits have `covariance=None`. Fit a single spectrum for full covariance.
 
+Use the counts fit for whole, nonnegative sample and open-beam counts with bin edges in increasing time order, including calibration and maps. Fitting their ratio can bias the density at low counts. Transmission remains available for fractional pairs, bin centres alone, decreasing time edges and maps where the per-pixel mask excludes a bin on a selected, unmasked pixel. Paired ratios use propagated Poisson errors. For other errors, supply transmission and its uncertainties directly.
+
+To share a normalization across a counts map, fit the region, then hold its estimate fixed at the same reference energy. With counts settings and a free first normalization coefficient:
+
+```python
+region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), materials, settings)
+held = {e.name: a.Param.fixed(e.value) for e in region.estimates}
+settings.spectrum.reference_ev = region.reference_energy_ev
+settings.spectrum.normalization[0] = held["normalization coefficient 1"]
+report = a.map(data, mask, materials, settings)
+```
+
+Use the same pattern for other normalization coefficients, `settings.background` and `settings.spectrum.temperature`. Pixel errors omit uncertainty in held estimates.
+
 To reproduce the former regional defaults on a transmission map, fit normalization and background over the region first. Pixel errors omit the uncertainty of these shared estimates.
 
 ```python

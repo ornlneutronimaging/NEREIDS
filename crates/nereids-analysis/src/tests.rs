@@ -304,7 +304,8 @@ fn embedded_project_matches_library_calls() {
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
-    let tf = fit(&d, &selection, &isotopes, t, None, &|_, _, _| false).unwrap();
+    let ratios = pooled::ratios(&d);
+    let tf = fit(&ratios, &selection, &isotopes, t, None, &no_progress).unwrap();
     let cf = fit(&d, &selection, &isotopes, c, None, &|_, _, _| false).unwrap();
     let Measurement::Counts {
         sample, open_beam, ..
@@ -312,26 +313,9 @@ fn embedded_project_matches_library_calls() {
     else {
         unreachable!()
     };
-    let pixels: Vec<_> = match &selection {
-        Selection::Pixel(y, x) => vec![(*y, *x)],
-        Selection::Region(rects) => (0..sample.dim().1)
-            .flat_map(|y| (0..sample.dim().2).map(move |x| (y, x)))
-            .filter(|&(y, x)| {
-                rects
-                    .iter()
-                    .any(|r| (r.y_start..r.y_end).contains(&y) && (r.x_start..r.x_end).contains(&x))
-            })
-            .collect(),
-        Selection::Map(_) => unreachable!(),
-    };
     let [sample, open] = [sample, open_beam].map(|arm| {
         (0..arm.dim().0)
-            .map(|k| {
-                pixels
-                    .iter()
-                    .map(|&(y, x)| arm[[k, y, x]] as u64)
-                    .sum::<u64>()
-            })
+            .map(|k| arm[[k, 0, 0]] as u64)
             .collect::<Vec<_>>()
     });
     let (values, sigma): (Vec<_>, Vec<_>) = sample
@@ -537,9 +521,9 @@ fn embedded_project_matches_library_calls() {
         uncertainty: Uncertainty::Supplied(Arc::new(sigma)),
     };
     assert_eq!(replay(&unit), reference);
-    for (config, single) in [(t, &tf), (c, &cf)] {
-        let mut m = map(&d, &mask, &isotopes, config, None, &no_progress).unwrap();
-        let pixel = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
+    for (d, config, single) in [(&ratios, t, &tf), (&d, c, &cf)] {
+        let mut m = map(d, &mask, &isotopes, config, None, &no_progress).unwrap();
+        let pixel = predict_pixel(d, &isotopes, &m, 0, 0).unwrap();
         match config.path {
             FitPath::Transmission => {
                 assert_eq!(pixel.predicted, direct_t_pixel.predicted);
@@ -611,6 +595,7 @@ fn embedded_project_matches_library_calls() {
         unreachable!()
     };
     Arc::make_mut(open_beam)[[1, 0, 0]] = 0.;
+    let masked = pooled::ratios(&masked);
     let mut settings = t.clone();
     settings.instrument = Some(TransmissionInstrument::Moderator {
         energy_bounds: [5., 300.],
@@ -677,39 +662,38 @@ fn embedded_project_matches_library_calls() {
     let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
         unreachable!()
     };
-    Arc::make_mut(sample)[[0, 0, 4]] = -1.;
     for x in 0..9 {
         Arc::make_mut(sample)[[1, 0, x]] += x as f64;
     }
-    let corrupt_map = |settings| {
-        map(
-            &corrupt,
-            &tile_mask,
-            &isotopes,
-            settings,
-            None,
-            &no_progress,
-        )
-        .unwrap()
+    let bad_ratio = pooled::invalid_sigma(&corrupt);
+    let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
+        unreachable!()
     };
-    let partial = corrupt_map(&map_config);
+    Arc::make_mut(sample)[[0, 0, 4]] = -1.;
+    let corrupt_map = |corrupt, settings| {
+        map(corrupt, &tile_mask, &isotopes, settings, None, &no_progress).unwrap()
+    };
+    let partial = corrupt_map(&corrupt, &map_config);
     assert_eq!(partial.status_counts["fitted"], 8);
     assert!(map_failure(&partial).unwrap().contains("total 1,"));
     assert!(partial.pixel(0, 4).unwrap().is_err());
     let masked = Array2::from_elem((1, 1), false);
-    for settings in [t, c] {
-        let stopped = map(&tiled, &tile_mask, &isotopes, settings, None, &|i, _, _| {
+    let tiles = pooled::ratios(&tiled);
+    for (d, tiled, corrupt, settings) in
+        [(&ratios, &tiles, &bad_ratio, t), (&d, &tiled, &corrupt, c)]
+    {
+        let stopped = map(tiled, &tile_mask, &isotopes, settings, None, &|i, _, _| {
             i == 2
         })
         .unwrap();
         assert!(!stopped.complete);
         assert_eq!(stopped.status_counts["fitted"], 2);
-        adapters::parallel_maps(&corrupt, &tile_mask, &isotopes, settings);
-        let bad = corrupt_map(settings);
+        adapters::parallel_maps(corrupt, &tile_mask, &isotopes, settings);
+        let bad = corrupt_map(corrupt, settings);
         assert!(bad.complete);
         assert!(bad.pixel(0, 4).unwrap().is_err());
         assert_eq!(bad.status_counts["fitted"], 8);
-        let empty = map(&d, &masked, &isotopes, settings, None, &no_progress).unwrap();
+        let empty = map(d, &masked, &isotopes, settings, None, &no_progress).unwrap();
         assert_eq!(empty.status_counts["masked"], 1);
         assert!(empty.pixel(0, 0).is_none());
     }
@@ -719,15 +703,25 @@ fn embedded_project_matches_library_calls() {
     Arc::make_mut(sample)[[0, 0, 4]] = 1.5;
     let pixel = Selection::Pixel(0, 4);
     assert!(fit(&corrupt, &pixel, &isotopes, c, None, &|_, _, _| false).is_err());
-    assert!(fit(&corrupt, &pixel, &isotopes, t, None, &|_, _, _| false).is_ok());
+    assert!(
+        fit(
+            &pooled::ratios(&corrupt),
+            &pixel,
+            &isotopes,
+            t,
+            None,
+            &no_progress
+        )
+        .is_ok()
+    );
     project.reports.fit = Some(Arc::new(tf));
     let path = dir.path().join("fit.h5");
-    for settings in [t, c] {
+    for (d, settings) in [(&ratios, t), (&d, c)] {
         let mut limited = settings.clone();
         limited.max_iterations = 0;
         let mask = Array2::from_elem((1, 1), true);
-        let report = map(&d, &mask, &isotopes, &limited, None, &no_progress).unwrap();
-        let expected = predict_pixel(&d, &isotopes, &report, 0, 0).unwrap_err();
+        let report = map(d, &mask, &isotopes, &limited, None, &no_progress).unwrap();
+        let expected = predict_pixel(d, &isotopes, &report, 0, 0).unwrap_err();
         assert!(matches!(&expected, AnalysisError::Convergence { last, .. }
             if last.iterations == 0 && !last.parameters.is_empty()
                 && last.parameters.len() == last.active_bounds.len()));
@@ -736,7 +730,7 @@ fn embedded_project_matches_library_calls() {
         project.reports.map = saved_map;
         let reopened = load_project(&path).unwrap().reports.map.unwrap();
         assert_eq!(
-            predict_pixel(&d, &isotopes, &reopened, 0, 0).unwrap_err(),
+            predict_pixel(d, &isotopes, &reopened, 0, 0).unwrap_err(),
             expected
         );
     }

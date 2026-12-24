@@ -263,6 +263,26 @@ def test_density_map_and_cancellation():
     excluded[1, 0, 0] = True
     excluded[2, 0, :] = True
     mask = np.ones((1, 3), bool)
+    edges = np.linspace(97., 108., len(times) + 1)
+    def pair(raw, pixel_mask=None):
+        return a.Dataset.counts(raw, beam, edges, exposure_ratio=2., t0_us=0., flight_path_m=10.,
+                                detect_pixels=False, pixel_mask=pixel_mask)
+    whole = pair(sample)
+    for call, selection in ((a.fit, a.Selection.pixel(0, 0)), (a.fit, a.Selection.region([(0, 1, 0, 2)])),
+                            (a.calibrate, a.Selection.pixel(0, 0)), (a.map, mask)):
+        with pytest.raises(a.AnalysisError, match="counts fit") as error:
+            call(whole, selection, isotope, settings)
+        assert error.value.kind == "Input"
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(whole, mask, isotope, settings, excluded=np.zeros_like(excluded))
+    outside = np.zeros_like(excluded)
+    outside[1, 0, 2] = True
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(whole, [[True, True, False]], isotope, settings, excluded=outside)
+    with pytest.raises(a.AnalysisError, match="counts fit"):
+        a.map(pair(sample, [[False, False, True]]), mask, isotope, settings, excluded=outside)
+    assert a.map(whole, mask, isotope, settings, excluded=excluded).region_fit is not None
+    assert a.map(pair(sample + .5), mask, isotope, settings).region_fit is not None
     mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
     restored = a.FitSettings.from_dict(settings.as_dict())
     assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
@@ -322,6 +342,9 @@ def test_regional_poisson_spectra():
     settings.region_nuisance = dict(included=a.Selection.map(mask).Map, normalization=True,
                                     background=False, temperature=False)
 
+    single = a.FitSettings.from_dict(settings.as_dict())
+    single.region_nuisance = None
+
     def regional(data):
         return a.map(data, mask, isotopes, settings, progress=lambda *_: True).region_fit.estimates[0].value
 
@@ -333,7 +356,9 @@ def test_regional_poisson_spectra():
         for s, o in zip(sample, beam):
             y, sigma = nereids.normalize(s.astype(float), o.astype(float), charge, 1.)
             means.append(regional(a.Dataset.transmission(y, sigma, **axis)))
-            sums.append(regional(a.Dataset(s, open_beam=o, exposure_ratio=charge, **axis)))
+            y, sigma = nereids.normalize(*(v.sum((1, 2), keepdims=True).astype(float) for v in (s, o)), charge, 1.)
+            data = a.Dataset.transmission(y, sigma, **axis)
+            sums.append(a.fit(data, a.Selection.pixel(0, 0), isotopes, single).estimates[0].value)
         s, o = (arm.sum((2, 3)).T[:, None, :].astype(float) for arm in (sample, beam))
         y, sigma = nereids.normalize(s, o, charge, 1.)
         expected = engine.map(*cases.transmission("map", None, y, sigma, isotopes, normalization=(1., 0., 0.),

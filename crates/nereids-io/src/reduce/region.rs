@@ -1,5 +1,6 @@
 use crate::error::IoError;
-use ndarray::{Array2, ArrayView3, Zip};
+use ndarray::{Array2, Array3, ArrayView3, Zip};
+use nereids_core::records::Axis;
 
 pub use nereids_core::records::Exposure;
 
@@ -47,6 +48,40 @@ pub fn combine_masks(
     }
 }
 
+fn is_count(v: f64) -> bool {
+    v as u32 as f64 == v || (v > u32::MAX as f64 && v < u64::MAX as f64 && v == v.trunc())
+}
+
+/// Classify both stacks before selecting pixels or excluding time bins.
+pub fn counts_pair(axis: &Axis, sample: &Array3<f64>, beam: &Array3<f64>) -> bool {
+    axis.increasing_time_edges() && whole_counts(sample) && whole_counts(beam)
+}
+
+fn whole_counts(cube: &Array3<f64>) -> bool {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    use std::thread;
+    let Some(data) = cube.as_slice_memory_order().filter(|d| d.len() >= 1 << 20) else {
+        return cube.iter().copied().all(is_count);
+    };
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let whole = AtomicBool::new(true);
+    thread::scope(|scope| {
+        for part in data.chunks(data.len().div_ceil(workers)) {
+            scope.spawn(|| {
+                for chunk in part.chunks(16384) {
+                    if !whole.load(Relaxed) || !chunk.iter().copied().all(is_count) {
+                        whole.store(false, Relaxed);
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    whole.into_inner()
+}
+
 pub fn pool_counts_masked(
     cube: ArrayView3<'_, f64>,
     pixels: &[(usize, usize)],
@@ -65,7 +100,7 @@ pub fn pool_counts_masked(
             }
             pixels.iter().try_fold(0u64, |sum, &(y, x)| {
                 let v = cube[[k, y, x]];
-                if !v.is_finite() || v < 0. || v.fract() != 0. || v >= u64::MAX as f64 {
+                if !is_count(v) {
                     return Err(IoError::InvalidParameter(
                         "Supply nonnegative integer counts within the uint64 range".into(),
                     ));

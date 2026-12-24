@@ -301,6 +301,46 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
     assert cases.estimate(result.pixel(0, 0), "normalization coefficient 1").value == pytest.approx(0.4)
 
+    groups = [(_isotope(), .00012)]
+    beam = np.full((22, 1, 2), 1000000)
+
+    def pair(sample):
+        return a.Dataset.counts(sample, beam, np.linspace(97., 108., 23), exposure_ratio=1., t0_us=0., flight_path_m=10.)
+
+    data = pair(beam)
+    settings = a.defaults.fit(data, groups)
+    settings.instrument = "None"
+    spec = settings.spectrum
+    spec.groups[0].density = a.Param.fixed(.00012)
+    spec.temperature = a.Param.fixed(300.)
+    spec.normalization[0] = a.Param.fixed(1.)
+    settings.background[0] = a.Param.fixed(.01)
+    sample = a.predict_bins(data, groups, settings, beam[:, 0, 0])[1]
+    spec.groups[0].density = a.Param.fixed(.00015)
+    other = a.predict_bins(data, groups, settings, beam[:, 0, 0])[1]
+    spec.groups[0].density = a.Param.fixed(.00012)
+    data = pair(np.broadcast_to(np.rint(sample)[:, None, None], beam.shape))
+    spec.temperature = a.Param.free(295., 150., 450.)
+    spec.normalization[0] = a.Param.free(.95, .5, 1.5)
+    settings.background[0] = a.Param.free(.009, .005, .015)
+    region = a.fit(data, a.Selection.region([(0, 1, 0, 2)]), groups, settings)
+    assert all(region.estimates[i].standard_error > 0 for i in (1, 2, 5))
+    np.testing.assert_allclose([region.estimates[i].value for i in (1, 2, 5)], [300., 1., .01], rtol=2e-5)
+    spec.reference_ev = region.reference_energy_ev
+    spec.temperature, spec.normalization[0], settings.background[0] = (
+        a.Param.fixed(region.estimates[i].value) for i in (1, 2, 5))
+    data = pair(np.rint(np.stack([sample, other], axis=1))[:, None, :])
+    spec.groups[0].density = a.Param.free(.00010, 0., .001)
+    mapped = a.map(data, a.Selection.region([]), groups, settings)
+    assert mapped.converged.all()
+    for x, density in enumerate([.00012, .00015]):
+        held = mapped.pixel(0, x, data)
+        assert held.reference_energy_ev == region.reference_energy_ev
+        assert held.estimates[0].value == pytest.approx(density, rel=1e-6)
+        assert held.statistic < 2e-6
+        for i in (1, 2, 5):
+            assert held.estimates[i].value == region.estimates[i].value
+
     with pytest.raises(a.AnalysisError, match="proton charges.*exposure ratio"):
         a.Dataset.counts([1], [2], edges)
     for charge in (0., -1., np.nan):
@@ -663,7 +703,13 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     for i, path in enumerate(("transmission", "counts")):
         settings = analysis.FitSettings.from_dict(project[path])
         settings.instrument = "None"
-        result = analysis.fit(dataset, pixel, project["isotopes"], settings)
+        data = dataset
+        if path == "transmission":
+            y, sigma = nereids.normalize(project["sample"], project["open"], 1., 1.)
+            data = analysis.Dataset.transmission(y, sigma, bin_edges_us=project["edges"],
+                                                t0_us=project["time"], flight_path_m=project["path"],
+                                                endf_library=project["endf_library"])
+        result = analysis.fit(data, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
         embedded = result.provenance.evaluations[0].evaluation
         assert embedded.embedded and embedded.source == "Unknown" and embedded.library is None

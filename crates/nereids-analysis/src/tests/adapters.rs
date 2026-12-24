@@ -92,13 +92,13 @@ pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project:
 pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {
     super::pooled::light_time(d, isotopes, t, c);
     super::pooled::pixel_reference(d, isotopes, t, c);
-    for path in [FitPath::Transmission, FitPath::Counts] {
-        let mut base = defaults::fit(vec![], path);
+    for (d, config) in [(&pooled::ratios(d), t), (d, c)] {
+        let mut base = defaults::fit(vec![], config.path);
         let missing = Inputs::new(d, isotopes, &base, None);
         assert!(
             matches!(missing, Err(AnalysisError::Input(m)) if m.to_string().contains("instrument response"))
         );
-        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        let mut settings = config.clone();
         settings.instrument = None;
         let error = predict_bins(
             d,
@@ -111,11 +111,11 @@ pub(super) fn configurations(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, 
         )
         .unwrap_err();
         assert!(error.to_string().contains("instrument response"));
-        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        let mut settings = config.clone();
         settings.spectrum.temperature = base.spectrum.temperature;
         let error = Inputs::new(d, isotopes, &settings, None).err().unwrap();
         assert!(error.to_string().contains("temperature"));
-        let mut settings = if path == FitPath::Counts { c } else { t }.clone();
+        let mut settings = config.clone();
         settings.spectrum.calibrate_time_zero = true;
         let error = calibrate(
             d,

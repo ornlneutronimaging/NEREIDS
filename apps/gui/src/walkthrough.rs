@@ -389,24 +389,35 @@ fn configured_single_and_natural_group() {
     }
 }
 
-fn choose_panel(gui: &mut Gui, panel: &str) {
-    let item = By::new().role(Role::Button).label(panel);
-    if gui.query(item.clone()).is_none() {
-        gui.get(By::new().role(Role::ComboBox).label("Fit path"))
-            .click_accesskit();
-        gui.run_steps(2);
-    }
-    press(gui, panel);
-    if gui.query(item).is_some() {
-        gui.key_press(egui::Key::Escape);
-        gui.run_steps(2);
-    }
-    assert_eq!(
-        gui.get(By::new().role(Role::ComboBox).label("Fit path"))
-            .value()
-            .as_deref(),
-        Some(panel)
-    );
+pub(crate) fn transmission_file(
+    state: &crate::state::AppState,
+    root: &std::path::Path,
+) -> std::path::PathBuf {
+    use nereids_io::project::{EmbeddedData, save_project_with_data};
+    let mut snap = crate::project::snapshot_from_state(state);
+    snap.input_mode = "transmission_tiff".into();
+    snap.data_type = "transmission".into();
+    snap.fit_input = "normalized_transmission".into();
+    snap.uncertainty_is_estimated = Some(false);
+    snap.transmission.spectrum.temperature = snap.counts.spectrum.temperature;
+    let file = root.join("transmission.nrd.h5");
+    let data = EmbeddedData {
+        sample: snap.normalized.as_ref(),
+        open_beam: None,
+        spectrum: state.spectrum_values().map(Vec::as_slice),
+    };
+    save_project_with_data(&file, &snap, Some(&data)).unwrap();
+    file
+}
+
+fn open_transmission(gui: &Gui) -> Gui {
+    let dir = tempfile::tempdir().unwrap();
+    let file = transmission_file(&gui.state().state, dir.path());
+    let mut tx = start();
+    pick(&mut tx, "Open project", &file);
+    step(&mut tx, GuidedStep::Analyze);
+    tx.get_by_label(crate::quantity::FIT_DIRECT);
+    tx
 }
 
 fn save(gui: &mut Gui, saved: &std::path::Path) {
@@ -453,13 +464,11 @@ fn both_panels_fit_and_restore_a_pixel() {
     number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
-    for panel in ["Transmission", "Counts"] {
-        if panel == "Counts" {
-            step(&mut gui, GuidedStep::Analyze);
-            choose_panel(&mut gui, panel);
-        }
-        shortcut(&mut gui, egui::Modifiers::COMMAND, egui::Key::Enter);
-        let fit = pixel_fit(&gui);
+    gui.get_by_label(crate::quantity::FIT_PAIRED);
+    let mut tx = open_transmission(&gui);
+    for gui in [&mut tx, &mut gui] {
+        shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Enter);
+        let fit = pixel_fit(gui);
         let error = fit.uncertainties.as_ref().unwrap()[0];
         assert!(error.is_finite() && error > 0.);
         assert!((fit.densities[0] - std::f64::consts::LN_2).abs() < 3. * error);
@@ -467,10 +476,10 @@ fn both_panels_fit_and_restore_a_pixel() {
         let grid = fit.grid.unwrap();
         assert_eq!(gui.state().state.guided_step, GuidedStep::Results);
         assert!(gui.query_by_label(reason).is_none());
-        activate(&mut gui, Role::CheckBox, "Expert");
+        activate(gui, Role::CheckBox, "Expert");
         gui.get_by_label(reason);
-        experiment::check_grid(&gui, grid);
-        activate(&mut gui, Role::CheckBox, "Expert");
+        experiment::check_grid(gui, grid);
+        activate(gui, Role::CheckBox, "Expert");
     }
     let dir = tempfile::tempdir().unwrap();
     tools::tool_round_trip(&mut gui, |_, _| {});
@@ -567,6 +576,7 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
     number(&mut gui, "Exposure ratio", 1.);
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
+    gui.get_by_label(crate::quantity::FIT_PAIRED);
     press(&mut gui, "Fit pixel");
     (gui, dir)
 }

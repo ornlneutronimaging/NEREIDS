@@ -4,6 +4,7 @@ use super::*;
 fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
+    estimator_for_pair(dir.path());
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
@@ -204,4 +205,161 @@ fn reference_measurement(dir: &std::path::Path) {
     load_hdf5_histogram(&mut resumed);
     assert_eq!(resumed.sample_data.as_ref().unwrap().dim().0, 16);
     assert_eq!(resumed.reference, Default::default());
+}
+
+fn estimator_for_pair(dir: &std::path::Path) {
+    use crate::state::FitInput::*;
+    let axis = dir.join("times.txt");
+    let stack = |name: &str, value: f32| {
+        let file = dir.join(name);
+        let mut out =
+            ::tiff::encoder::TiffEncoder::new(std::fs::File::create(&file).unwrap()).unwrap();
+        for _ in 0..2 {
+            out.write_image::<::tiff::encoder::colortype::Gray32Float>(1, 1, &[value])
+                .unwrap();
+        }
+        file
+    };
+    let sample = stack("sample.tif", 80.);
+    let mut state = AppState::default();
+    recognize(&mut state, sample);
+    for (value, times, path) in [
+        (100.5, "1\n2\n3", NormalizedTransmission),
+        (100., "1\n2\n3", RawCounts),
+        (100., "1\n2", NormalizedTransmission),
+    ] {
+        std::fs::write(&axis, times).unwrap();
+        on_tiff_open_beam_picked(&mut state, stack("beam.tif", value));
+        on_spectrum_picked(&mut state, axis.clone());
+        crate::jobs::start(&mut state, crate::notice::Operation::Tiff, load_all_data);
+        crate::jobs::wait(&mut state);
+        assert_eq!(state.fit_input, path);
+        crate::panel_settings::initialize(&mut state);
+        if value == 100.5 {
+            use crate::notice::Operation;
+            state.reference.temperature_k = Some(333.);
+            let linked = dir.join("linked.nrd.h5");
+            crate::project::on_save_project_picked(
+                &mut state,
+                linked.clone(),
+                crate::state::SaveDataMode::Linked,
+            );
+            crate::jobs::wait(&mut state);
+            let mut restored = AppState::default();
+            crate::project::load_project_from_path(&mut restored, &linked);
+            crate::jobs::wait(&mut restored);
+            assert!(restored.sample_data.is_none());
+            assert_eq!(restored.fit_input, path);
+            assert_eq!(restored.reference.temperature_k, Some(333.));
+            assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+            crate::jobs::start(&mut restored, Operation::Tiff, tiff::reload);
+            crate::jobs::wait(&mut restored);
+            assert_eq!(restored.fit_input, path);
+            clear_beam(&mut restored);
+            let pick = |s: &mut AppState, intent, file| {
+                s.file_dialogs.inject(intent, file);
+                crate::file_dialog::dispatch_results(s);
+                if let Some(crate::edits::Confirm::Replace(_, accept)) = s.confirm.take() {
+                    accept(s);
+                }
+                crate::jobs::wait(s);
+                assert_eq!(s.fit_input, path);
+                assert!(!s.notices.latest.detail.contains(q::FIT_PAIRED));
+            };
+            pick(&mut restored, DialogIntent::SpectrumFile, axis.clone());
+            assert!(restored.fit_label().starts_with("Load the sample"));
+            pick(
+                &mut restored,
+                DialogIntent::TiffOpenBeam,
+                stack("beam.tif", value),
+            );
+            assert_eq!(restored.reference.temperature_k, Some(333.));
+            crate::edits::checkpoint(&mut restored);
+            restored.rebin_factor = 2;
+            crate::guided::rebin::start(&mut restored);
+            crate::jobs::wait(&mut restored);
+            assert!(
+                restored.notices.latest.detail.contains(q::FIT_PAIRED),
+                "{}",
+                restored.notices.latest.detail
+            );
+            let saved = restored.temperature_k;
+            crate::edits::checkpoint(&mut restored);
+            restored.temperature_k = Some(321.);
+            for (redo, temperature) in [(false, saved), (false, saved), (true, Some(321.))] {
+                crate::edits::undo(&mut restored, redo);
+                assert_eq!(restored.temperature_k, temperature);
+                assert_eq!(restored.fit_input, RawCounts);
+            }
+            let reference = |s: &mut AppState| {
+                let mut card = egui_kittest::Harness::builder().build_ui(|ui| {
+                    crate::guided::analyze::reference(ui, s);
+                });
+                card.run_steps(2);
+            };
+            let set = |s: &mut AppState, symbol: &str, z, a, density| {
+                s.isotope_entries.push(crate::state::IsotopeEntry {
+                    z,
+                    a,
+                    symbol: symbol.into(),
+                    initial_density: 0.1,
+                    resonance_data: None,
+                    enabled: true,
+                    endf_status: crate::state::EndfStatus::Pending,
+                });
+                reference(s);
+                s.reference.densities[0] = Some(density);
+            };
+            let check = |state: &AppState, expected| {
+                let (panel, name, density) = match expected {
+                    RawCounts => (crate::panel_settings::counts(state), "Ta-181", 0.7),
+                    NormalizedTransmission => {
+                        (crate::panel_settings::transmission(state), "Fe-56", 0.4)
+                    }
+                };
+                assert_eq!(panel.spectrum.groups.len(), 1);
+                assert_eq!(panel.spectrum.groups[0].name, name);
+                assert_eq!(state.reference_for(&panel).densities, [Some(density)]);
+            };
+            set(&mut state, "Fe-56", 26, 56, 0.4);
+            for (v, expected, temperature) in [
+                (100., RawCounts, None),
+                (100.5, NormalizedTransmission, Some(333.)),
+                (100., RawCounts, Some(290.)),
+                (100.5, NormalizedTransmission, Some(333.)),
+            ] {
+                if expected == NormalizedTransmission && state.reference.temperature_k.is_none() {
+                    state.reference.temperature_k = Some(290.);
+                    set(&mut state, "Ta-181", 73, 181, 0.7);
+                    clear_beam(&mut state);
+                    assert_eq!(state.reference.temperature_k, Some(290.));
+                    assert_eq!(state.fit_input, RawCounts);
+                    recognize(&mut state, dir.join("sample.tif"));
+                    on_spectrum_picked(&mut state, axis.clone());
+                    on_tiff_open_beam_picked(&mut state, stack("whole.tif", 100.));
+                    crate::jobs::start(&mut state, Operation::Tiff, load_all_data);
+                    crate::jobs::wait(&mut state);
+                    reference(&mut state);
+                    check(&state, RawCounts);
+                }
+                on_tiff_open_beam_picked(&mut state, stack("other.tif", v));
+                crate::jobs::start(&mut state, Operation::Beam, load_all_data);
+                crate::jobs::wait(&mut state);
+                assert_eq!(state.fit_input, expected);
+                assert_eq!(state.reference.temperature_k, temperature);
+                if temperature.is_some() {
+                    check(&state, expected);
+                }
+                assert!(
+                    state.notices.latest.detail.contains(state.fit_label()),
+                    "{}",
+                    state.notices.latest.detail
+                );
+            }
+        }
+        let settings = crate::state::SessionCache::from_state(&state).unwrap();
+        let restored = crate::state::resume_session(&settings);
+        assert_eq!(restored.fit_input, path);
+        assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
+    }
 }

@@ -359,6 +359,9 @@ impl SessionCache {
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
 
         state.fit_input = self.fit_input;
+        state.fit_input = state.estimator();
+        let change = (self.fit_input != state.fit_input).then(|| state.panel_notice());
+        let change = change.as_deref();
 
         state.resolution_enabled = self.resolution_enabled;
         state.transmission_settings.instrument = (!self.resolution_enabled
@@ -411,12 +414,9 @@ impl SessionCache {
         let response = state
             .response_missing()
             .then_some(AppState::RESPONSE_REQUIRED);
-        if let Some(summary) = response.or(exposure).or(temperature).or(reference) {
-            let detail = [exposure, response, temperature, reference]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n");
+        let notices = [response, exposure, temperature, reference, change];
+        if let Some(summary) = notices.into_iter().flatten().next() {
+            let detail = notices.into_iter().flatten().collect::<Vec<_>>().join("\n");
             state
                 .notices
                 .warn(summary, detail, crate::notice::Action::Review);

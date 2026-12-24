@@ -248,10 +248,6 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         FitInput::RawCounts => &mut snapshot.counts,
         FitInput::NormalizedTransmission => &mut snapshot.transmission,
     };
-    let mut reference = state.reference.clone();
-    if !state.reference_matches(&panel.spectrum.groups) {
-        reference.densities.clear();
-    }
-    panel.reference = Some(reference);
+    panel.reference = Some(state.reference_for(panel));
     snapshot
 }
