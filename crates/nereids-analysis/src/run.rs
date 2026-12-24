@@ -240,6 +240,7 @@ impl<'a> Inputs<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
+            warnings: Vec::new(),
             light_time_note,
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,

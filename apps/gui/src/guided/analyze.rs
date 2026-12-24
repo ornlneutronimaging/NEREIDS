@@ -516,7 +516,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             if let Some(limit) = &p.scattering_limit {
                 crate::guided::warning_label(ui, &limit.warning);
             }
-            if let Some(note) = &p.light_time_note {
+            for note in p.light_time_note.iter().chain(&p.warnings) {
                 crate::guided::warning_label(ui, note);
             }
         }
