@@ -145,13 +145,14 @@ def _check_temperatures(root):
     energy = np.linspace(46., 54., 45)
     manifest = root / "analysis.json"
 
-    def measure(temperatures, start=300., density=.00012, **options):
+    def measure(temperatures, start=300., density=.00012, sparse=False, **options):
         values = [np.exp(-density * doppler_broaden(energy, iron, t)) for t in temperatures]
-        np.savez(root / "hot.npz", energies_ev=energy[::-1], transmission=np.stack(values, axis=1)[::-1, None, :])
+        errors = dict(uncertainty=np.where(np.eye(energy.size)[:, None, :], .01, np.inf)) if sparse else {}
+        np.savez(root / "hot.npz", energies_ev=energy[::-1], transmission=np.stack(values, axis=1)[::-1, None, :], **errors)
         fit = dict(temperature_k=start, fit_temperature=True, temperature_bounds=[10., 500.])
         fit.update(options)
         manifest.write_text(json.dumps(dict(mode="density_map", resolution="none", fit=fit,
-            isotopes=[dict(IRON, initial_density=density)], data=dict(kind="transmission", path="hot.npz", unweighted=True))))
+            isotopes=[dict(IRON, initial_density=density)], data=dict(kind="transmission", path="hot.npz", unweighted=not sparse))))
         run = server.process_resonance_dataset(str(manifest))
         assert run["success"], run
         return run["results"]["fit_param_stats"]["temperature_k"]
@@ -169,6 +170,15 @@ def _check_temperatures(root):
     fixed = measure([300., 320.], fit_temperature=False)
     assert fixed["source"] == "fixed" and fixed["state"] == "Fixed" and fixed["value"] == 300.
     assert regional["std"] is fixed["std"] is None
+
+    # One usable bin per pixel, enough for the region alone.
+    hot = [825.] * energy.size
+    empty = measure(hot, sparse=True)
+    assert empty["mean_count"] == 0 and empty["mean"] is empty["std"] is None
+    shared = measure(hot, sparse=True, region_mask=[[True] * energy.size], region_parameters=["temperature"])
+    assert shared["finite_count"] == 0 and shared["state"] == "Upper" and shared["value"] == 500.
+    held = measure(hot, sparse=True, fit_temperature=False)
+    assert held["finite_count"] == 0 and held["state"] == "Fixed" and held["value"] == 300.
 
 
 def _check_publication(root, mode, failure, monkeypatch):

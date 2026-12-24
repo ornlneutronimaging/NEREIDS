@@ -511,16 +511,18 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
             array = crop_plane(np.stack(stack(key.title(), size)) if size else estimate(role))
             arrays_to_save[key + "_map"] = array
             fit_param_stats[key] = _array_stats(array)
-    if "Temperature" in planes:
-        t = planes["Temperature"]
-        stats = fit_param_stats.setdefault("temperature_k", _array_stats(crop_plane(t.value)))
-        stats.update(mean=None, std=None)
+    if "temperature_map" in arrays_to_save:
+        fit_param_stats["temperature_k"] = _array_stats(arrays_to_save["temperature_map"])
+    temperature = result.provenance.settings.spectrum.temperature
+    if temperature is not None:
+        stats = fit_param_stats.setdefault("temperature_k", {})
+        stats.update(mean=None, std=None, mean_count=0)
         if any(name == "temperature" for name, _, _ in result.held_nuisance):
             e = next(e for e in result.region_fit.estimates if e.name == "temperature")
             stats.update(source="region", value=e.value, state=_state(e, result.region_fit))
-        elif not result.provenance.settings.spectrum.temperature.vary:
-            stats.update(source="fixed", value=result.provenance.settings.spectrum.temperature.start, state="Fixed")
-        else:
+        elif not temperature.vary:
+            stats.update(source="fixed", value=temperature.start, state="Fixed")
+        elif (t := planes.get("Temperature")) is not None:
             unknown = result.fitted & (t.bound == 0) & (t.determined == 0)
             valid = converged & (t.bound == 0) & (t.determined != 0) & np.isfinite(t.value)
             measured = crop_plane(t.value)[crop_plane(valid)]
@@ -528,6 +530,8 @@ def _process_density_map(base, manifest, output_dir, max_pixels):
                          mean_count=int(measured.size))
             if measured.size:
                 stats.update(mean=float(measured.mean()), std=float(measured.std()))
+        else:
+            stats.update(excluded_at_limit=0, excluded_undetermined=0)
     status = arrays_to_save["status"]
     counts = result.status_counts.as_dict()
     counts["masked"] -= result.status.size - status.size
