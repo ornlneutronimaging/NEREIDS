@@ -107,7 +107,10 @@ impl<'a> Inputs<'a> {
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
-        Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)
+        let mut fit =
+            Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)?;
+        axis::check_tables(&mut fit);
+        Ok(fit)
     }
 
     fn for_operation(
@@ -266,7 +269,7 @@ impl<'a> Inputs<'a> {
             geometry: dataset.geometry,
             calibration: calibration.map(crate::calibration::save),
         });
-        let mut input = Self {
+        Ok(Self {
             dataset,
             isotopes,
             settings,
@@ -277,9 +280,7 @@ impl<'a> Inputs<'a> {
             times,
             edges,
             excluded,
-        };
-        axis::check_tables(&mut input);
-        Ok(input)
+        })
     }
 
     pub(crate) fn unweighted(&self) -> bool {
