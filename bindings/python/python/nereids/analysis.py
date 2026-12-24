@@ -521,7 +521,13 @@ class DetectabilityReport(_Record):
 def count_correlations(dataset, selection, excluded=None):
     """Compare neighbouring pixels and time bins in a uniform patch of raw counts."""
     flags = [] if excluded is None else np.asarray(excluded, dtype=bool).tolist()
-    return _Record(**dataset._data.count_correlations(_json(selection), flags))
+    pixels, sample, open_beam = dataset._data.count_correlations(_json(selection), flags)
+
+    def arm(data):
+        return {axis: [dict(pairs=n, correlation=x, expected=e, reason=reason)
+                       for n, x, e, reason in points] for axis, points in data.items()}
+
+    return _Record(pixels=pixels, sample=arm(sample), open_beam=arm(open_beam))
 
 
 def spectrum(dataset, selection):

@@ -387,17 +387,17 @@ impl _Dataset {
         self.0.pixel_mask.as_ref().map(|m| m.to_pyarray(py))
     }
 
-    fn count_correlations<'py>(
+    fn count_correlations(
         &self,
-        py: Python<'py>,
+        py: Python<'_>,
         selection: &str,
         excluded: Vec<bool>,
-    ) -> PyResult<Bound<'py, PyDict>> {
+    ) -> PyResult<Py<PyAny>> {
         let target = parse(selection)?;
         let report = py
             .detach(|| analysis::count_correlations(&self.0, &target, &excluded))
             .map_err(error)?;
-        record(py, &report)
+        report.into_py_any(py)
     }
 
     fn spectrum<'py>(&self, py: Python<'py>, selection: &str) -> PyResult<Bound<'py, PyDict>> {

@@ -381,25 +381,26 @@ fn measure(s: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     };
     let (axis, _) = fit_observations(&data, &active(s), s.calibration.as_ref(), None)?;
     let skip: Vec<_> = axis.into_iter().map(f64::is_nan).collect();
-    let r = count_correlations(&data, &selected_region(s), &skip)?;
+    let (pixels, sample, open_beam) = count_correlations(&data, &selected_region(s), &skip)?;
     s.notices
-        .info(format!("Count correlations for {} pixels", r.pixels));
+        .info(format!("Count correlations for {pixels} pixels"));
     let d = &mut s.notices.latest.detail;
     *d = "Observed / reference (pairs)\nNeighbour lags 0, 1, 2. Same pixel lags 1, 2.\n\
           The reference is a ratio of expected sums for independent counts. With few pairs, \
           the mean coefficient can differ even at high counts.\n\
           Changing gains or different spectral shapes across pixels can mimic correlation."
         .into();
-    for (label, arm) in [("Sample", r.sample), ("Open beam", r.open_beam)] {
+    for (label, arm) in [("Sample", sample), ("Open beam", open_beam)] {
         d.push_str(&format!("\n\n{label}"));
         for (axis, pairs) in arm {
             d.push_str(&format!("\n{}", axis.replace('_', " ")));
-            let first = pairs[0].reason;
-            let same = first.is_some() && pairs.iter().all(|p| p.reason == first);
-            for p in pairs.iter().take(if same { 1 } else { pairs.len() }) {
-                match p.correlation.zip(p.expected) {
-                    Some((x, e)) => d.push_str(&format!("   {x:.3} / {e:.3e} ({})", p.pairs)),
-                    None => d.push_str(&format!("   {}", p.reason.unwrap_or("—"))),
+            let (.., first) = pairs[0];
+            let same = first.is_some() && pairs.iter().all(|&(.., reason)| reason == first);
+            let limit = if same { 1 } else { pairs.len() };
+            for (n, observed, expected, reason) in pairs.into_iter().take(limit) {
+                match observed.zip(expected) {
+                    Some((x, e)) => d.push_str(&format!("   {x:.3} / {e:.3e} ({n})")),
+                    None => d.push_str(&format!("   {}", reason.unwrap_or("—"))),
                 }
             }
         }
@@ -520,7 +521,20 @@ mod tests {
         crate::jobs::wait(&mut state);
         let notice = state.notices.details.as_ref().unwrap();
         assert!(notice.summary.contains("4 pixels"));
-        assert_eq!(notice.detail.matches("(8)").count(), 2 * (2 + 1));
+        let mut arms = notice.detail.split("\n\n").skip(1);
+        for label in ["Sample", "Open beam"] {
+            let mut lines = arms.next().unwrap().lines();
+            assert_eq!(lines.next(), Some(label));
+            let counts = |axis: &str| {
+                let row = lines.clone().find(|s| s.starts_with(axis)).unwrap();
+                row.split_whitespace()
+                    .filter_map(|s| s.strip_prefix('(')?.strip_suffix(')'))
+                    .map(|n| n.parse::<usize>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(counts("horizontal"), [8, 8, 4]);
+            assert_eq!(counts("same pixel"), [8, 4]);
+        }
         state.sample_data = None;
         start_correlations(&mut state);
         assert!(state.notices.details.is_none());

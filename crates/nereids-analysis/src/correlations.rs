@@ -1,30 +1,18 @@
 use crate::{AnalysisError, Dataset, Measurement, Selection, dataset};
 use ndarray::Array3;
-use serde::Serialize;
 
-#[derive(Serialize)]
-pub struct Correlation {
-    pub pairs: usize,
-    pub correlation: Option<f64>,
-    pub expected: Option<f64>,
-    pub reason: Option<&'static str>,
-}
-
-pub type ArmCorrelations = std::collections::BTreeMap<&'static str, Vec<Correlation>>;
-
-#[derive(Serialize)]
-pub struct CountCorrelations {
-    pub pixels: usize,
-    pub sample: ArmCorrelations,
-    pub open_beam: ArmCorrelations,
-}
+type Correlation = (usize, Option<f64>, Option<f64>, Option<&'static str>);
+type Arm = std::collections::BTreeMap<&'static str, Vec<Correlation>>;
 
 /// Compare neighbouring detector pixels and time bins in a uniform patch of raw counts.
+///
+/// Returns the pixel count, sample and open beam. Each lag gives the pair count,
+/// observed coefficient, independence reference and reason for missing values.
 pub fn count_correlations(
     data: &Dataset,
     selection: &Selection,
     excluded: &[bool],
-) -> Result<CountCorrelations, AnalysisError> {
+) -> Result<(usize, Arm, Arm), AnalysisError> {
     let invalid = |s: &str| AnalysisError::Input(s.into());
     let (sample, beam) = match &data.measurement {
         Measurement::Counts {
@@ -95,7 +83,7 @@ pub fn count_correlations(
                 }
             }
         }
-        let mut out = ArmCorrelations::new();
+        let mut out = Arm::new();
         let need = "Need three nonempty pixels and bins. Two force opposite residuals.";
         for ((name, dy, dx), axis) in directions.into_iter().zip(stats) {
             for (pairs, xy, ss, cov, var) in axis.into_iter().skip(usize::from(dy + dx == 0)) {
@@ -108,21 +96,11 @@ pub fn count_correlations(
                 let valid = reason.is_none();
                 let correlation = valid.then(|| (xy / ss).clamp(-1., 1.));
                 let expected = valid.then(|| cov / var);
-                let point = Correlation {
-                    pairs,
-                    correlation,
-                    expected,
-                    reason,
-                };
+                let point = (pairs, correlation, expected, reason);
                 out.entry(name).or_default().push(point);
             }
         }
         Ok(out)
     };
-    let (sample, open_beam) = (arm(sample)?, arm(beam)?);
-    Ok(CountCorrelations {
-        pixels: pixels.len(),
-        sample,
-        open_beam,
-    })
+    Ok((pixels.len(), arm(sample)?, arm(beam)?))
 }

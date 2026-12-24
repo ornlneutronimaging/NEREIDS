@@ -433,8 +433,8 @@ pixels or bins force opposite residuals.
 under independence, given the pixel and bin totals. For equal totals this
 reference is −1/(pixels−1) across neighbours, −1/(bins−1) in time and their
 product across both. With few pairs the mean coefficient can differ even
-at high counts. In one test with three pixels and three bins it averaged
-−0.35 against a reference of −0.50.
+at high counts. In one test with three pixels and three bins, the coefficient
+for the same pixel two bins apart averaged −0.35 against a reference of −0.50.
 
 ## Pixel Masks
 
