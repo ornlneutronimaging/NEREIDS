@@ -1,5 +1,5 @@
+use crate::CountsData;
 use crate::poisson::{ActiveBound, PoissonFit, PoissonModel};
-use crate::{CountsConfig, CountsData};
 use nereids_core::records::{CountSensitivity, SensitivityError};
 
 #[derive(Clone, Copy)]
@@ -15,33 +15,28 @@ impl Output {
 }
 
 // Newey and West (1987), two lags. Padded three-bin sums give weights 1, 2/3, 1/3.
-// HC1 (MacKinnon and White, 1985) counts one observation per profiled pair.
-fn error(h: &[f64], bins: usize, free: usize) -> f64 {
+fn error(h: &[f64]) -> f64 {
     let mut sum = 0.;
     let (mut a, mut b) = (0., 0.);
     for &x in h.iter().chain(&[0., 0.]) {
         sum += (x + a + b).powi(2);
         (a, b) = (x, a);
     }
-    (sum / 3. * bins as f64 / (bins - free) as f64).sqrt()
+    (sum / 3.).sqrt()
 }
 
 pub(crate) fn estimate(
     data: &CountsData,
-    config: &CountsConfig,
     model: &impl PoissonModel,
     fit: &PoissonFit,
 ) -> CountSensitivity {
     let n = data.open.len();
+    let means = model.expected(&fit.parameters).ok();
     let included = |i: usize| {
         data.included(i)
             && (data.open[i] > 0
                 || data.sample[i] > 0
-                || data
-                    .background
-                    .iter()
-                    .zip(config.background_scales)
-                    .any(|(v, p)| p.upper > 0. && v.as_ref().is_some_and(|v| v[i] > 0.)))
+                || means.as_ref().is_some_and(|m| m[i] > 0. || m[n + i] > 0.))
     };
     let bins = (0..n).filter(|&i| included(i)).count();
     let pairs = [1, 2].map(|lag| {
@@ -49,75 +44,86 @@ pub(crate) fn estimate(
             .filter(|&i| included(i) && included(i - lag))
             .count()
     });
+    let mut report = CountSensitivity {
+        bins,
+        pairs,
+        targets: Vec::new(),
+    };
     let free: Vec<_> = (0..fit.parameters.len())
         .filter(|&j| fit.active_bounds[j].is_none())
         .collect();
-    let scores_fn = || {
-        let means = model.expected(&fit.parameters).ok()?;
-        let mut jac = model.jacobian(&fit.parameters).ok()?;
-        for i in 0..n {
-            if !included(i) {
-                jac[i].fill(0.);
-                continue;
-            }
-            for &j in &free {
-                let arm = |a: usize, y: u64| {
-                    let d = jac[a][j];
-                    if y == 0 {
-                        -d
-                    } else {
-                        d / means[a].sqrt() * ((y as f64 - means[a]) / means[a].sqrt())
+    let mut lev = vec![0.; n];
+    // Project each arm through the same covariance as the Poisson error.
+    // Sum paired scores before windowing, keeping holes at their original indices.
+    let mut project = || {
+        let mu = means.as_ref()?;
+        let jac = model.jacobian(&fit.parameters).ok()?;
+        let mut rows = vec![Vec::new(); fit.parameters.len()];
+        for &k in &free {
+            let mut row = vec![(0., 0.); n];
+            for (i, (h, v)) in row.iter_mut().enumerate() {
+                if !included(i) {
+                    continue;
+                }
+                for (a, y) in [(i, data.open[i]), (n + i, data.sample[i])] {
+                    let mut projected = 0.;
+                    for &j in &free {
+                        projected += fit.covariance[k][j]? * jac[a][j];
                     }
-                };
-                jac[i][j] = arm(i, data.open[i]) + arm(n + i, data.sample[i]);
+                    if mu[a] == 0. && projected == 0. {
+                        continue;
+                    }
+                    let d = projected / mu[a].sqrt();
+                    *h += d * ((y as f64 - mu[a]) / mu[a].sqrt());
+                    *v += d * d;
+                    lev[i] += d * (jac[a][k] / mu[a].sqrt());
+                }
             }
+            rows[k] = row;
         }
-        jac.truncate(n);
-        Some(jac)
+        Some(rows)
     };
-    let scores = std::cell::OnceCell::new();
-    let target = |k: usize| {
+    let rows = project();
+    let target = |k: usize, effective: &mut Option<f64>| -> Result<f64, String> {
         match fit.active_bounds[k] {
-            Some(ActiveBound::Both) => return Err("Fixed parameter."),
-            Some(_) => return Err("Parameter at a limit."),
+            Some(ActiveBound::Both) => return Err("Fixed parameter.".into()),
+            Some(_) => return Err("Parameter at a limit.".into()),
             None => {}
         }
-        if bins <= free.len() || pairs.contains(&0) {
-            return Err("Need residual degrees of freedom and pairs one and two bins apart.");
+        let row = &rows.as_ref().ok_or("Projected scores unavailable.")?[k];
+        let var = row.iter().map(|&(_, v)| v).sum::<f64>();
+        let concentration = row.iter().map(|&(_, v)| (v / var).powi(2)).sum::<f64>();
+        if !(concentration > 0. && concentration.is_finite()) || bins == 0 {
+            return Err("No finite information.".into());
         }
-        let rows = scores
-            .get_or_init(scores_fn)
-            .as_ref()
-            .ok_or("Projected scores unavailable.")?;
-        let mut h = vec![0.; n];
-        for &j in &free {
-            let c = fit.covariance[k][j].ok_or("Covariance unavailable.")?;
-            for (v, row) in h.iter_mut().zip(rows) {
-                *v += c * row[j];
+        let count = concentration.recip().clamp(1., bins as f64);
+        *effective = Some(count);
+        report.support(free.len(), count)?;
+        // HC3 (MacKinnon and White, 1985), with the profiled pair as one observation.
+        let mut h = Vec::with_capacity(n);
+        for (&(x, _), &l) in row.iter().zip(&lev) {
+            if !l.is_finite() || 1. - l <= f64::EPSILON.sqrt() {
+                return Err("A single bin determines a fitted term.".into());
             }
+            h.push(x / (1. - l));
         }
-        let se = error(&h, bins, free.len());
-        (se.is_finite() && se > 0.)
+        let se = error(&h);
+        (se.is_finite() && se > var.sqrt() * f64::EPSILON.sqrt())
             .then_some(se)
-            .ok_or("No finite positive score variance.")
+            .ok_or_else(|| "No score variation above numerical noise.".into())
     };
-    let targets = (0..fit.parameters.len())
-        .map(|k| match target(k) {
-            Ok(se) => SensitivityError {
-                robust_se: Some(se),
-                reason: None,
-            },
-            Err(reason) => SensitivityError {
-                robust_se: None,
-                reason: Some(reason.into()),
-            },
+    report.targets = (0..fit.parameters.len())
+        .map(|k| {
+            let mut effective_bins = None;
+            let result = target(k, &mut effective_bins);
+            SensitivityError {
+                effective_bins,
+                robust_se: result.as_ref().ok().copied(),
+                reason: result.err(),
+            }
         })
         .collect();
-    CountSensitivity {
-        bins,
-        pairs,
-        targets,
-    }
+    report
 }
 
 pub(crate) fn rescale_width(target: &mut SensitivityError, scale: f64) {
@@ -133,7 +139,7 @@ pub(crate) fn rescale_width(target: &mut SensitivityError, scale: f64) {
 #[cfg(test)]
 pub(crate) fn dense_check() {
     let h = [1., 0., -1., 0.].map(|x| x / 64.);
-    assert!((error(&h, 4, 1) - 1. / 48.).abs() < 1e-15);
+    assert!((error(&h) * (4_f64 / 3.).sqrt() - 1. / 48.).abs() < 1e-15);
     let h = [1., -2., 0., 5., 2., -1., 4.];
     let mut dense = 0.;
     for (i, x) in h.iter().enumerate() {
@@ -141,5 +147,5 @@ pub(crate) fn dense_check() {
             dense += x * y * (1. - i.abs_diff(j) as f64 / 3.).max(0.);
         }
     }
-    assert!((error(&h, 6, 2).powi(2) - dense * 1.5).abs() < 1e-13);
+    assert!((error(&h).powi(2) - dense).abs() < 1e-13);
 }

@@ -629,6 +629,7 @@ fn embedded_project_matches_library_calls() {
             (0..=9).map(|i| (i, 9)).collect::<Vec<_>>()
         );
     }
+    pooled::saved_errors(dir.path(), &copy, d.clone(), &isotopes, c);
     let mut corrupt = tiled.clone();
     let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
         unreachable!()
@@ -686,7 +687,6 @@ fn embedded_project_matches_library_calls() {
         .is_ok()
     );
     let path = dir.path().join("fit.h5");
-    pooled::saved_errors(&path, &copy, d.clone(), &isotopes, c);
     project.reports.fit = Some(Arc::new(tf));
     for (d, settings) in [(&ratios, t), (&d, c)] {
         let mut limited = settings.clone();

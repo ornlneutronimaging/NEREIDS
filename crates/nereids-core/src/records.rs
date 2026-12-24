@@ -200,6 +200,7 @@ pub struct FitReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SensitivityError {
+    pub effective_bins: Option<f64>,
     pub robust_se: Option<f64>,
     pub reason: Option<String>,
 }
@@ -210,6 +211,22 @@ pub struct CountSensitivity {
     pub pairs: [usize; 2],
     /// In the same order as the estimates.
     pub targets: Vec<SensitivityError>,
+}
+
+impl CountSensitivity {
+    pub fn support(&self, free: usize, effective: f64) -> Result<(), String> {
+        if self.bins <= free || self.pairs.contains(&0) {
+            return Err(
+                "Need residual degrees of freedom and pairs one and two bins apart.".into(),
+            );
+        }
+        if effective < 10. {
+            return Err(format!(
+                "Only about {effective:.1} bins determine this value. Need at least 10."
+            ));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

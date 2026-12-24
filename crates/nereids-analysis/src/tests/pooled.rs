@@ -398,6 +398,7 @@ pub(super) fn saved_errors(
     settings: &FitSettings,
 ) {
     use nereids_io::project::save_project;
+    let path = &path.join("errors.h5");
     // Break the fixture's perfect fit so the score variance is nonzero.
     let Measurement::Counts { sample, .. } = &mut data.measurement else {
         unreachable!()
@@ -417,7 +418,7 @@ pub(super) fn saved_errors(
         let s = f.counts.as_ref().unwrap().sensitivity.as_ref().unwrap();
         s.targets
             .iter()
-            .map(|t| (t.robust_se, t.reason.clone()))
+            .map(|t| (t.robust_se, t.reason.clone(), t.effective_bins))
             .collect::<Vec<_>>()
     };
     let expected = errors(&fit);

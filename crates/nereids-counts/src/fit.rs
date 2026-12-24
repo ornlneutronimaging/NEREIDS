@@ -420,8 +420,8 @@ fn solve_once<'a>(
         level += 1;
         start = fit.parameters;
     };
-    let sensitivity = matches!(output, Output::Spectrum)
-        .then(|| sensitivity::estimate(data, config, &model, &fit));
+    let sensitivity =
+        matches!(output, Output::Spectrum).then(|| sensitivity::estimate(data, &model, &fit));
     let mut result = summarize(
         &model,
         data,

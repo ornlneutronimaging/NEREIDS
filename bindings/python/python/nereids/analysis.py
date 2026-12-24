@@ -301,7 +301,8 @@ class FitReport(_Result):
         sensitivity = getattr(self.counts, "sensitivity", None)
         if sensitivity is None:
             return None
-        return [dict(name=e.name, poisson_se=e.standard_error, robust_se=t.robust_se, reason=t.reason)
+        return [dict(name=e.name, poisson_se=e.standard_error, robust_se=t.robust_se,
+                     effective_bins=t.effective_bins, reason=t.reason)
                 for e, t in zip(self.estimates, sensitivity.targets, strict=True)]
 
     @property

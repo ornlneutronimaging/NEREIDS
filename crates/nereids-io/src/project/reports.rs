@@ -44,21 +44,26 @@ fn valid_errors(c: &CountSpectra, estimates: &[Estimate]) -> bool {
     };
     let n = c.open.len();
     let free = estimates.iter().filter(|e| e.bound == Bound::Free).count();
-    let supported = s.bins > free && !s.pairs.contains(&0);
     s.bins <= n
         && s.pairs
             .iter()
             .enumerate()
             .all(|(k, &pairs)| pairs <= s.bins.saturating_sub(1).min(n.saturating_sub(k + 1)))
         && s.targets.len() == estimates.len()
-        && s.targets
-            .iter()
-            .zip(estimates)
-            .all(|(t, e)| match (&t.robust_se, &t.reason) {
-                (Some(v), None) => *v > 0. && v.is_finite() && e.bound == Bound::Free && supported,
-                (None, Some(reason)) => !reason.trim().is_empty(),
-                _ => false,
-            })
+        && s.targets.iter().zip(estimates).all(|(t, e)| {
+            t.effective_bins
+                .is_none_or(|v| v >= 1. && v <= s.bins as f64)
+                && match (&t.robust_se, &t.reason) {
+                    (Some(v), None) => {
+                        *v > 0.
+                            && v.is_finite()
+                            && e.bound == Bound::Free
+                            && t.effective_bins.is_some_and(|v| s.support(free, v).is_ok())
+                    }
+                    (None, Some(reason)) => !reason.trim().is_empty(),
+                    _ => false,
+                }
+        })
 }
 
 fn valid_fit(f: &FitReport) -> bool {

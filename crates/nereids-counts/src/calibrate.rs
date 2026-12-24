@@ -639,8 +639,8 @@ pub(crate) fn fit_reference(
         start = fit.parameters;
         model = fine;
     };
-    let mut sensitivity = matches!(output, Some(Output::Spectrum))
-        .then(|| sensitivity::estimate(data, config, &model, &fit));
+    let mut sensitivity =
+        matches!(output, Some(Output::Spectrum)).then(|| sensitivity::estimate(data, &model, &fit));
     let mut result = reference.calibration(&fit.parameters)?;
     let indices: Vec<_> = (0..model.geometry.len())
         .filter(|&i| model.geometry[i].free())
