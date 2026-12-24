@@ -91,11 +91,23 @@ impl AppState {
             .or(self.exposure_beam.as_ref())
     }
 
+    const REENTER_EXPOSURE: &str = "Enter the proton charges or exposure ratio again.";
+
+    pub(crate) fn settings_changed(&mut self) {
+        if self.exposure_entered() && self.exposure().is_ok() {
+            self.notices
+                .clear_where(|n| n.summary.ends_with(Self::REENTER_EXPOSURE));
+        }
+        self.pixel_changed = Ok(self.pixel_fit_result.is_some());
+        self.map_changed = Ok(self.spatial_result.is_some());
+        self.pending_changed = self.is_fitting;
+    }
+
     pub(crate) fn clear_exposure(&mut self) {
         self.exposure_beam = None;
         if self.input_mode != InputMode::TransmissionTiff && self.exposure_entered() {
             self.notices.warn(
-                "Enter the proton charges or exposure ratio again.",
+                Self::REENTER_EXPOSURE,
                 "Enter both proton charges or the exposure ratio again in Normalize.".into(),
                 crate::notice::Action::Inputs,
             );

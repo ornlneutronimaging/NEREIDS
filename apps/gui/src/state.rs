@@ -407,12 +407,6 @@ impl AppState {
         self.detected_total.unwrap_or_default()
     }
 
-    pub(crate) fn settings_changed(&mut self) {
-        self.pixel_changed = Ok(self.pixel_fit_result.is_some());
-        self.map_changed = Ok(self.spatial_result.is_some());
-        self.pending_changed = self.is_fitting;
-    }
-
     pub(crate) fn reset_data_pauses(&mut self) {
         use crate::notice::Operation::*;
         self.paused.remove(&Correlate);

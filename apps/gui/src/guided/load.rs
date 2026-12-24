@@ -127,13 +127,18 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
                 InputMode::Hdf5Histogram
             }),
         );
-        if state.input_mode == InputMode::Hdf5Histogram
-            && state
-                .nexus_metadata
-                .as_ref()
-                .is_some_and(|m| m.has_histogram)
-        {
-            load_hdf5_histogram(state);
+        match (state.input_mode, &state.nexus_metadata) {
+            (InputMode::Hdf5Histogram, Some(m)) if m.has_histogram => load_hdf5_histogram(state),
+            (InputMode::Hdf5Event, Some(m)) if m.has_events => {
+                state.sample_loaded(Default::default())
+            }
+            (_, Some(m)) if !m.has_histogram && !m.has_events => state.notices.error(
+                crate::notice::Operation::Nexus,
+                "Choose a NeXus file with a supported histogram or events.".into(),
+                "Expected counts in /entry/histogram or events in /entry/neutrons.".into(),
+                Some(crate::notice::Action::Sample),
+            ),
+            _ => {}
         }
     }
     if previous != state.measurement()
@@ -143,8 +148,6 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
     }
     state.guided_step = GuidedStep::Load;
 }
-
-pub(crate) use tiff::uncertainties;
 
 pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
     use crate::notice::Operation::{Nexus, Tiff};
@@ -418,6 +421,9 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(note);
         }
     }
+    if state.hdf5_ob_path.is_some() && state.sample_data.is_some() {
+        ui.label("Changing the open beam keeps the loaded sample. Choose the sample again if it changed.");
+    }
     if state.expert
         && state.input_mode != InputMode::Hdf5Event
         && !state.has_results()
@@ -639,8 +645,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 }
 
 mod tiff;
-pub(crate) use tiff::load_all_data;
-pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
+pub(crate) use tiff::{load_all_data, on_spectrum_picked, on_tiff_open_beam_picked, uncertainties};
 
 pub(super) fn recorded(data: &nereids_io::nexus::NexusHistogramData) -> nereids_analysis::Geometry {
     nereids_analysis::Geometry {

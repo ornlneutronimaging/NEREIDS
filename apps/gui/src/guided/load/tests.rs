@@ -219,6 +219,18 @@ fn open_beam_grid_in_either_load_order() {
     use nereids_physics::resolution::{GaussianParams, Resolution};
     let mut calibrated = AppState::default();
     pick(&mut calibrated, DialogIntent::OpenData, &path);
+    let unsupported = dir.path().join("unsupported.nxs");
+    hdf5::File::create(&unsupported)
+        .unwrap()
+        .create_group("entry")
+        .unwrap();
+    let kept = calibrated.sample_data.clone().unwrap();
+    crate::jobs::start(&mut calibrated, crate::notice::Operation::Nexus, move |s| {
+        recognize(s, unsupported)
+    });
+    crate::jobs::wait(&mut calibrated);
+    assert!(calibrated.load_error && calibrated.notices.latest.summary.contains("histogram"));
+    assert!(Arc::ptr_eq(&kept, calibrated.sample_data.as_ref().unwrap()));
     calibrated.apply_calibration(
         nereids_physics::calibration::Calibration::new(
             nereids_core::units::EnergyScale::nominal(20.2),
@@ -247,6 +259,15 @@ fn reference_measurement(dir: &std::path::Path) {
     use crate::state::SessionCache;
     let original = crate::walkthrough::copy_fixture(dir, "offset-histogram.h5");
     let other = crate::walkthrough::copy_fixture(dir, "missing-flight-path.h5");
+    let mut pending = AppState {
+        kind_override: Some(InputMode::Hdf5Event),
+        ..Default::default()
+    };
+    pick(&mut pending, DialogIntent::OpenData, &other);
+    let saved = SessionCache::from_state(&pending).unwrap();
+    let mut resumed = crate::state::resume_session(&saved);
+    pick(&mut resumed, DialogIntent::OpenData, &other);
+    assert_eq!(resumed.input_mode, InputMode::Hdf5Event);
     let mut state = AppState {
         fitting_type: Some(FittingType::Single),
         data_type: Some(DataType::PreNormalized),

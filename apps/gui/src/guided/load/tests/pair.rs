@@ -53,6 +53,21 @@ pub(super) fn estimator(dir: &std::path::Path) {
                 switched.fit_temperature = free;
                 switched.fit_energy_range = Some(window);
             }
+            let mut again = crate::jobs::snapshot(&state)();
+            again.proton_charge_sample = Some(2.);
+            again.proton_charge_ob = Some(3.);
+            again.set_counts_charge_ratio_override(Some(1.));
+            stack("sample.tif", 100.);
+            let beam = stack("beam.tif", 200.);
+            pick(&mut again, DialogIntent::TiffOpenBeam, &beam);
+            assert_eq!(
+                again.proton_charge_sample.zip(again.proton_charge_ob),
+                Some((2., 3.))
+            );
+            assert_eq!(again.counts_charge_ratio_override, Some(1.));
+            assert_eq!(again.sample_data.as_ref().unwrap()[[0, 0, 0]], 100.);
+            stack("sample.tif", 80.);
+            stack("beam.tif", value);
             let saved = crate::state::SessionCache::from_state(&switched).unwrap();
             let mut resumed = crate::state::resume_session(&saved);
             let pick = |s: &mut AppState, intent, file| {
@@ -103,6 +118,14 @@ pub(super) fn estimator(dir: &std::path::Path) {
             assert!(!resumed.notices.active.iter().any(|n| n.summary == prior));
             assert!(
                 resumed
+                    .notices
+                    .active
+                    .iter()
+                    .any(|n| n.summary.contains("proton charges"))
+            );
+            resumed.set_counts_charge_ratio_override(Some(1.));
+            assert!(
+                !resumed
                     .notices
                     .active
                     .iter()
