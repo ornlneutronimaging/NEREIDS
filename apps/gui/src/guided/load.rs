@@ -615,7 +615,7 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
             };
 
             state.sample_loaded(recorded(&data));
-            state.record_time_note(0, data.time_note);
+            state.record_time_note(0, &path, data.time_note);
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;
@@ -699,7 +699,7 @@ pub(crate) fn on_hdf5_ob_picked(
     };
     match result {
         Ok(ob) => {
-            state.record_time_note(1, ob.time_note);
+            state.record_time_note(1, &path, ob.time_note);
             let n_rotation_angles = ob.n_rotation_angles;
             state.open_beam_data = Some(Arc::new(ob.counts));
             state.open_beam_tof_axis = Some(Arc::new(ob.tof_edges_us));
@@ -777,7 +777,7 @@ fn validate_open_beam(state: &mut AppState) {
         state.open_beam_tof_axis = None;
         state.hdf5_ob_path = None;
         state.invalidate_fit_results();
-        state.notices.io(crate::notice::Operation::Beam, error);
+        state.notices.beam_error(error, &state.nexus_notes);
         state.beam_dead_pixels = None;
     }
     let _ = state.set_detected_dead_pixels(None);

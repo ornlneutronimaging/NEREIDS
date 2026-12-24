@@ -501,7 +501,7 @@ fn load_nexus_histogram(
     let data = py
         .detach(|| nereids_io::nexus::load_histogram(std::path::Path::new(path), mode))
         .map_err(map_io_error)?;
-    nexus_data_to_py(py, data)
+    nexus_data_to_py(py, path, data)
 }
 
 /// Load event data from a NeXus/HDF5 file, histogramming into TOF bins.
@@ -540,7 +540,7 @@ fn load_nexus_events(
     let data = py
         .detach(|| nereids_io::nexus::load_nexus_events(std::path::Path::new(path), &params))
         .map_err(map_io_error)?;
-    nexus_data_to_py(py, data)
+    nexus_data_to_py(py, path, data)
 }
 
 /// Transition log for a slow-control PV at `/entry/DASlogs/<pv>`.
@@ -731,10 +731,16 @@ fn load_nexus_bank_spectrum(
 
 fn nexus_data_to_py(
     py: Python<'_>,
+    path: &str,
     data: nereids_io::nexus::NexusHistogramData,
 ) -> PyResult<PyNexusData> {
     if let Some(note) = &data.time_note {
-        py.import("warnings")?.call_method1("warn", (note,))?;
+        let file = std::path::Path::new(path)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy();
+        py.import("warnings")?
+            .call_method1("warn", (format!("{file}. {note}"),))?;
     }
     let (event_total, event_kept) = data
         .event_stats

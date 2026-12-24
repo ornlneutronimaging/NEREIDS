@@ -596,8 +596,9 @@ def _check_tiff_frame_order(tmp_path, monkeypatch):
 
 def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from nereids.mcp import workflow
+    import warnings
     import h5py
+    from nereids.mcp import workflow
 
     data = dict(kind="nexus", sample_path="sample.h5", open_beam_path="beam.h5",
                 delay_us=0., pc_ratio=1., detect_pixels=False)
@@ -617,6 +618,28 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
         notes = [f"{arm}. Unit missing. Read as nanoseconds." for arm in ("Sample", "Open beam")]
         assert dry["validation"]["warnings"] == run["validation_warnings"] == notes
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"]["time_notes"] == notes
+
+    for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
+        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
+        with pytest.warns(UserWarning, match="Unit missing") as caught:
+            refused = server.process_resonance_dataset(str(path))
+            dry = server.process_resonance_dataset(str(path), dry_run=True)
+        assert "sample.h5" in str(caught[0].message)
+        assert notes[0] in refused["error"] and notes[0] in dry["validation"]["errors"][0]
+        assert next(iter(fault.values())) in refused["error"]
+    event_file = tmp_path / "events.h5"
+    with h5py.File(event_file, "w") as f:
+        h = f.create_group("entry/neutrons")
+        h["event_time_offset"] = [np.nan, 97.]
+        h["x"] = h["y"] = [0., 0.]
+    with pytest.warns(UserWarning, match="events.h5.*No events.*add the units attribute"):
+        workflow.nereids.load_nexus_events(str(event_file), 1, 97., 108., 1, 1)
+    with h5py.File(event_file, "r+") as f:
+        f["entry/neutrons/event_time_offset"].attrs["units"] = "us"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        labelled = workflow.nereids.load_nexus_events(str(event_file), 1, 97., 108., 1, 1)
+    assert labelled.time_note is None and labelled.event_kept == 1
 
     data["open_beam_path"] = data["sample_path"]
     path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data,

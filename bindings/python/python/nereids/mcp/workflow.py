@@ -286,11 +286,13 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
-            sample, beam = [nereids.load_nexus_histogram(str(_resolve_path(base, meta[k])), multi_angle_mode="error")
-                            for k in ("sample_path", "open_beam_path")]
-            if notes is not None:
-                notes.extend(f"{name}. {arm.time_note}" for name, arm in (("Sample", sample), ("Open beam", beam))
-                             if arm.time_note)
+            def load(key, name):
+                arm = nereids.load_nexus_histogram(str(_resolve_path(base, meta[key])), multi_angle_mode="error")
+                if notes is not None and arm.time_note:
+                    notes.append(f"{name}. {arm.time_note}")
+                return arm
+            sample = load("sample_path", "Sample")
+            beam = load("open_beam_path", "Open beam")
             edges = sample.tof_edges_us
             if edges is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")
@@ -596,7 +598,7 @@ def _execute(manifest, output_dir, max_pixels=None):
             result = _process_density_map(base, manifest, output_dir, max_pixels, notes)
         else:
             raise ValueError(f"unsupported analysis mode {mode!r}")
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         if notes:
             raise ValueError(" ".join([*notes, str(exc)])) from exc
         raise

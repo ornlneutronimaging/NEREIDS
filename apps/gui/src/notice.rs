@@ -380,6 +380,22 @@ impl Notices {
         self.error(op, summary.into(), detail, action);
     }
 
+    pub(crate) fn beam_error(
+        &mut self,
+        error: nereids_io::error::IoError,
+        notes: &[Option<String>],
+    ) {
+        let op = Operation::Beam;
+        let mut summary = op.io_summary(&error).to_owned();
+        if matches!(error, nereids_io::error::IoError::EdgeMismatch { .. }) {
+            for note in notes.iter().flatten() {
+                summary.push(' ');
+                summary.push_str(note);
+            }
+        }
+        self.error(op, summary, error.to_string(), op.file_action());
+    }
+
     pub(crate) fn error(
         &mut self,
         op: Operation,

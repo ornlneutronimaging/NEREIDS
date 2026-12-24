@@ -418,6 +418,7 @@ pub fn load_nexus_events(
     let total = tof_raw.len();
     let mut kept = 0usize;
     let mut dropped_non_finite = 0usize;
+    let mut in_window = false;
     let mut dropped_tof_range = 0usize;
     let mut dropped_spatial = 0usize;
 
@@ -433,6 +434,7 @@ pub fn load_nexus_events(
             continue;
         }
 
+        in_window = true;
         let xf = x_coords[i];
         let yf = y_coords[i];
         if !xf.is_finite() || !yf.is_finite() {
@@ -472,7 +474,7 @@ pub fn load_nexus_events(
             tof_units.is_none(),
             flight_path_m,
             tof_edges_us[params.n_bins - 1],
-            total > 0 && total == dropped_tof_range,
+            dropped_tof_range > 0 && !in_window,
         ),
         tof_edges_us,
         flight_path_m,
