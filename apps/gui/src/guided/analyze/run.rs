@@ -351,7 +351,8 @@ pub(crate) fn execute(
 }
 
 pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
-    let tip = "Use a uniform patch. All rectangles share the panel’s bins and pixel mask.";
+    let tip = "Use a uniform patch with stable gains and the same spectral shape in every pixel. \
+               All rectangles share the panel’s bins and pixel mask.";
     let region = state.target == Selection::Region && !state.rois.is_empty();
     if region && paired(state) && ui.button("Count correlations").on_hover_text(tip).clicked() {
         start_correlations(state);
@@ -384,7 +385,11 @@ fn measure(s: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
     s.notices
         .info(format!("Count correlations for {} pixels", r.pixels));
     let d = &mut s.notices.latest.detail;
-    *d = "Observed / independent (pairs)\nNeighbour lags 0, 1, 2. Same pixel lags 1, 2.".into();
+    *d = "Observed / reference (pairs)\nNeighbour lags 0, 1, 2. Same pixel lags 1, 2.\n\
+          The reference is a ratio of expected sums for independent counts. With few pairs, \
+          the mean coefficient can differ even at high counts.\n\
+          Changing gains or different spectral shapes across pixels can mimic correlation."
+        .into();
     for (label, arm) in [("Sample", r.sample), ("Open beam", r.open_beam)] {
         d.push_str(&format!("\n\n{label}"));
         for (axis, pairs) in arm {
@@ -514,7 +519,8 @@ mod tests {
         start_correlations(&mut state);
         crate::jobs::wait(&mut state);
         let notice = state.notices.details.as_ref().unwrap();
-        assert!(notice.summary.contains("4 pixels") && notice.detail.contains("(8)"));
+        assert!(notice.summary.contains("4 pixels"));
+        assert_eq!(notice.detail.matches("(8)").count(), 2 * (2 + 1));
         state.sample_data = None;
         start_correlations(&mut state);
         assert!(state.notices.details.is_none());

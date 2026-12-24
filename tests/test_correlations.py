@@ -30,6 +30,7 @@ def test_correlations_across_a_peak():
         assert arm.horizontal[0].correlation == pytest.approx(space, abs=1e-6)
         assert arm.same_pixel[0].correlation == pytest.approx(time, abs=1e-6)
     assert arm.same_pixel[0].expected == pytest.approx(-.507238, abs=1e-6)
+    assert [p.pairs for p in arm.horizontal] == [5*3, 2*5*2, 2*5]
     cube[2] = -1
     with pytest.raises(a.AnalysisError):
         check(cube)
