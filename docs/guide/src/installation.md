@@ -115,9 +115,9 @@ dependencies**:
    Recommended for `ssh -X` sessions and containers:
    `sudo dnf install zenity` / `sudo apt-get install zenity`.
 3. **Path field** — if neither is available, type or paste a file or
-   folder path. The field starts in the last folder. It has no directory
-   listing, shortcuts or filters. To use it while waiting for a native
-   dialog, choose **Enter path**.
+   folder path. Use a full path, `~` for home or a path relative to the
+   folder shown. There are no folder listings, shortcuts or filters. To
+   use the field while waiting for a native dialog, choose **Enter path**.
 
 The rest of the UI is the standard egui/winit/GL stack. Desktop Linux
 distros ship these; minimal / container / server installs may not:

@@ -1,5 +1,5 @@
 use super::{DialogIntent, DialogOptions, Mode, PathBuf};
-use egui::text::{CCursor, CCursorRange};
+use egui::text::CCursorRange;
 use std::sync::mpsc;
 
 pub(super) enum Step {
@@ -12,7 +12,8 @@ pub(super) struct PathField {
     pub(super) mode: Mode,
     title: &'static str,
     path: String,
-    initial: Option<CCursorRange>,
+    folder: PathBuf,
+    opening: bool,
     check: Option<mpsc::Receiver<Result<(PathBuf, bool), String>>>,
     replace: Option<PathBuf>,
     error: String,
@@ -20,24 +21,12 @@ pub(super) struct PathField {
 
 impl PathField {
     pub(super) fn new(mode: Mode, opts: DialogOptions, last: Option<PathBuf>) -> Self {
-        let mut dir = opts.directory.or(last).unwrap_or_default();
-        dir.push("");
-        let mut path = dir.to_str().unwrap_or_default().to_owned();
-        let start = path.chars().count();
-        let name = opts.file_name.unwrap_or_default();
-        let stem = name
-            .strip_suffix(".nrd.h5")
-            .or_else(|| name.strip_suffix(".png"))
-            .unwrap_or(&name);
-        path.push_str(&name);
         Self {
             mode,
             title: opts.title.unwrap_or("Enter path"),
-            path,
-            initial: Some(CCursorRange::two(
-                CCursor::new(start),
-                CCursor::new(start + stem.chars().count()),
-            )),
+            folder: opts.directory.or(last).unwrap_or_else(|| ".".into()),
+            path: opts.file_name.unwrap_or_default(),
+            opening: true,
             check: None,
             replace: None,
             error: String::new(),
@@ -78,15 +67,20 @@ impl PathField {
             } else if self.check.is_some() {
                 ui.label("Checking path…");
             } else {
-                ui.label("No file dialog is available from zenity or xdg-desktop-portal.");
+                ui.label(
+                    "Enter a full path, use ~ for home, or enter a path relative to this folder.",
+                );
+                ui.label(self.folder.display().to_string());
                 let mut edit = egui::TextEdit::singleline(&mut self.path)
                     .desired_width(400.)
                     .show(ui);
                 let response = edit.response.response.labelled_by(title.id);
-                let opening = self.initial.is_some();
-                if let Some(range) = self.initial.take() {
+                let opening = std::mem::take(&mut self.opening);
+                if opening {
                     response.request_focus();
-                    edit.state.cursor.set_char_range(Some(range));
+                    edit.state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::select_all(&edit.galley)));
                     edit.state.store(ctx, response.id);
                 }
                 if !self.error.is_empty() {
@@ -103,10 +97,11 @@ impl PathField {
                     self.check = Some(rx);
                     let ctx = ctx.clone();
                     let mode = self.mode;
-                    let path = self.path.clone();
+                    let folder = self.folder.clone();
+                    let text = self.path.clone();
                     let project = matches!(intent, DialogIntent::SaveProjectAs { .. });
                     std::thread::spawn(move || {
-                        let _ = tx.send(check(mode, path, project));
+                        let _ = tx.send(check(mode, &folder, &text, project));
                         ctx.request_repaint();
                     });
                 }
@@ -127,14 +122,25 @@ impl PathField {
     }
 }
 
-fn check(mode: Mode, text: String, project: bool) -> Result<(PathBuf, bool), String> {
+fn check(
+    mode: Mode,
+    folder: &std::path::Path,
+    text: &str,
+    project: bool,
+) -> Result<(PathBuf, bool), String> {
     use std::fs;
-    let mut path = std::path::absolute(&text).map_err(|e| e.to_string())?;
+    let path = match std::path::Path::new(text).strip_prefix("~") {
+        Ok(rest) => std::env::home_dir()
+            .ok_or("Cannot find the home folder.")?
+            .join(rest),
+        Err(_) => folder.join(text),
+    };
+    let mut path = std::path::absolute(path).map_err(|e| e.to_string())?;
     match mode {
         Mode::PickFile if !path.is_file() => Err("Enter the path to an existing file.".into()),
         Mode::PickFolder if !path.is_dir() => Err("Enter the path to an existing folder.".into()),
         Mode::SaveFile => {
-            if text.ends_with('/') || path.is_dir() {
+            if text.is_empty() || text.ends_with('/') || path.is_dir() {
                 return Err("Enter a file name.".into());
             }
             if project {
@@ -160,7 +166,7 @@ fn check(mode: Mode, text: String, project: bool) -> Result<(PathBuf, bool), Str
 
 #[cfg(test)]
 pub(super) fn exercise() {
-    use super::{DialogIntent::*, FileDialogs, ResolutionTarget::*, SaveDataMode};
+    use super::{DialogIntent::*, FileDialogs, InputMode::*, ResolutionTarget::*, SaveDataMode::*};
     use egui::{Event, Key};
     use egui_kittest::{Harness, kittest::Queryable};
     use std::{
@@ -170,6 +176,14 @@ pub(super) fn exercise() {
 
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
+    let other = folder.join("data");
+    let nested = folder.join(
+        other
+            .strip_prefix("/")
+            .unwrap_or(std::path::Path::new("nested")),
+    );
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&other).unwrap();
     let file = folder.join("é.txt");
     fs::write(&file, "1").unwrap();
     let d = FileDialogs {
@@ -178,7 +192,12 @@ pub(super) fn exercise() {
     };
     #[allow(deprecated)]
     let mut gui = Harness::builder().build_state(|ctx, d: &mut FileDialogs| d.drive_in_app(ctx), d);
-    let wait = |gui: &mut Harness<'_, FileDialogs>| {
+    let submit = |gui: &mut Harness<'_, FileDialogs>, text: &str| {
+        gui.run_steps(3);
+        gui.event(Event::Paste(text.into()));
+        gui.run_steps(2);
+        gui.key_press(Key::Enter);
+        gui.run_steps(2);
         let start = Instant::now();
         while gui
             .state()
@@ -192,6 +211,10 @@ pub(super) fn exercise() {
         }
         gui.run_steps(2);
     };
+    let beam = |mode| Hdf5OpenBeam {
+        mode,
+        event_params: super::AppState::default().active_binning(),
+    };
     for intent in [
         OpenProject,
         OpenData,
@@ -204,60 +227,33 @@ pub(super) fn exercise() {
         ResolutionFile(Configure),
         ResolutionFile(ForwardModel),
         ResolutionFile(Detectability),
-        Hdf5OpenBeam {
-            mode: super::InputMode::Hdf5Event,
-            event_params: super::AppState::default().active_binning(),
-        },
-        Hdf5OpenBeam {
-            mode: super::InputMode::Hdf5Histogram,
-            event_params: super::AppState::default().active_binning(),
-        },
+        beam(Hdf5Event),
+        beam(Hdf5Histogram),
     ] {
         gui.state_mut()
             .open_in_app(Mode::PickFile, intent.clone(), Default::default());
-        gui.run_steps(3);
         gui.state_mut()
             .pick_file(ExportDirectory, Default::default());
-        gui.event(Event::Paste("é.txt".into()));
-        gui.run_steps(2);
-        gui.key_press(Key::Enter);
-        gui.run_steps(2);
-        wait(&mut gui);
+        submit(&mut gui, "é.txt");
         assert_eq!(gui.state_mut().take_any(), Some((intent, file.clone())));
     }
     for intent in [OpenData, TiffOpenBeam, ExportDirectory] {
         gui.state_mut()
             .open_in_app(Mode::PickFolder, intent.clone(), Default::default());
-        gui.run_steps(3);
-        gui.get_by_label("Select folder").click();
-        gui.run_steps(3);
-        wait(&mut gui);
+        submit(&mut gui, ".");
         assert_eq!(gui.state_mut().take_any(), Some((intent, folder.into())));
     }
-    for (intent, ext) in [
-        (
-            SaveProjectAs {
-                mode: SaveDataMode::Embedded,
-            },
-            "nrd.h5",
-        ),
-        (
-            SaveProjectAs {
-                mode: SaveDataMode::Linked,
-            },
-            "nrd.h5",
-        ),
-        (
-            SaveTilePng {
-                tile_idx: 0,
-                label: "Fe56".into(),
-                replace: false,
-            },
-            "png",
-        ),
-    ] {
-        let path = folder.join(format!("other.{ext}"));
+    let png = SaveTilePng {
+        tile_idx: 0,
+        label: "Fe56".into(),
+        replace: false,
+    };
+    let project = |mode| (SaveProjectAs { mode }, "nrd.h5");
+    for (intent, ext) in [project(Embedded), project(Linked), (png, "png")] {
+        gui.state_mut().last_dir = Some(folder.into());
+        let path = other.join(format!("other.{ext}"));
         fs::write(&path, b"before").unwrap();
+        fs::write(nested.join(path.file_name().unwrap()), b"wrong").unwrap();
         gui.state_mut().open_in_app(
             Mode::SaveFile,
             intent,
@@ -267,12 +263,7 @@ pub(super) fn exercise() {
             },
         );
         gui.key_press(Key::Enter);
-        gui.run_steps(3);
-        gui.event(Event::Text("other".into()));
-        gui.run_steps(2);
-        gui.key_press(Key::Enter);
-        gui.run_steps(2);
-        wait(&mut gui);
+        submit(&mut gui, path.to_str().unwrap());
         gui.get_by_label_contains(&format!("{}?", path.display()));
         assert!(gui.get_by_label("Cancel").is_focused());
         assert_eq!(fs::read(&path).unwrap(), b"before");
@@ -284,12 +275,19 @@ pub(super) fn exercise() {
             assert!(matches!(picked, SaveTilePng { replace: true, .. }));
         }
     }
+    gui.state_mut().last_dir = Some(folder.into());
+    let full = other.join("run.tif");
+    fs::write(&full, "right").unwrap();
+    fs::write(nested.join("run.tif"), "wrong").unwrap();
     gui.state_mut()
-        .open_in_app(Mode::PickFile, OpenProject, Default::default());
-    gui.run_steps(2);
-    gui.key_press(Key::Escape);
-    gui.run_steps(2);
-    assert!(gui.state().active_in_app.is_none());
+        .open_in_app(Mode::PickFile, OpenData, Default::default());
+    submit(&mut gui, full.to_str().unwrap());
+    assert_eq!(gui.state_mut().take_any(), Some((OpenData, full)));
+    gui.state_mut().last_dir = Some(folder.into());
+    assert_eq!(
+        check(Mode::PickFolder, folder, "~", false).unwrap().0,
+        std::env::home_dir().unwrap()
+    );
     gui.state_mut()
         .open_in_app(Mode::PickFile, OpenProject, Default::default());
     let (send, receive) = mpsc::channel();
@@ -305,30 +303,13 @@ pub(super) fn exercise() {
         std::os::unix::fs::symlink(&file, &link).unwrap();
         gui.state_mut()
             .open_in_app(Mode::PickFile, SpectrumFile, Default::default());
-        gui.run_steps(2);
-        gui.event(Event::Paste("run_Spectra.txt".into()));
-        gui.run_steps(2);
-        gui.key_press(Key::Enter);
-        gui.run_steps(2);
-        wait(&mut gui);
+        submit(&mut gui, "run_Spectra.txt");
         assert_eq!(gui.state_mut().take_any(), Some((SpectrumFile, link)));
         std::os::unix::fs::symlink("missing", folder.join("run.nrd.h5")).unwrap();
-        assert!(
-            check(
-                Mode::SaveFile,
-                folder.join("run.h5").display().to_string(),
-                true
-            )
-            .is_err()
-        );
+        assert!(check(Mode::SaveFile, folder, "run.h5", true).is_err());
         assert_eq!(
-            check(
-                Mode::SaveFile,
-                folder.join("other").display().to_string(),
-                false
-            )
-            .unwrap(),
-            (folder.join("other.png"), true)
+            check(Mode::SaveFile, &other, "other", false).unwrap(),
+            (other.join("other.png"), true)
         );
     }
 }
