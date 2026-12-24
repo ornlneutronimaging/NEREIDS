@@ -352,3 +352,24 @@ pub(crate) fn warn_map(out: &mut MapReport, low: usize) {
         ));
     }
 }
+
+pub(super) fn warn_ratio(
+    inputs: &crate::run::Inputs<'_>,
+    data: &SpectrumData,
+    mut fit: FitReport,
+) -> FitReport {
+    if !inputs.unweighted()
+        && let Some((median, n)) =
+            low_counts(&data.values, &data.uncertainty, Some(&inputs.excluded))
+    {
+        let groups = &inputs.settings.spectrum.groups;
+        let density = groups
+            .iter()
+            .any(|g| matches!(g.density, Param::Free { .. }));
+        let what = if density { "density" } else { "fit" };
+        std::sync::Arc::make_mut(&mut fit.provenance).warnings.push(format!(
+            "If these uncertainties were computed from the same counts, the {what} is probably biased (about {median:.0} effective counts per bin across {n} fitted bins). Fit the original counts or use fewer, wider bins."
+        ));
+    }
+    fit
+}

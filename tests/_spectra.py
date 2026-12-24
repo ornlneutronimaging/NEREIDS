@@ -39,6 +39,27 @@ def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
     return analysis.predict_bins(data, items, settings, beam, level=refinement_level, calibration=cal)
 
 
+def check_ratio_warning(reference):
+    import pytest
+    items, t, y, _ = reference
+    times, values = t[:4], y[:4]
+    settings = dict(family="none", normalization=[1., 0., 0.], temperature_k=0., t0_us=0., flight_path_m=10.)
+    def fit(sn):
+        return analysis.fit(*transmission("fit", times, values, values/np.sqrt(sn), items, **settings))
+    with pytest.warns(UserWarning, match="same counts") as messages:
+        result = fit([1., 2., 4., 100.])
+    assert len(messages)==1 and "about 3 effective counts per bin across 4" in result.provenance.warnings[0]
+    assert not getattr(fit([1., 4., 9., 30.]).provenance, "warnings", None)
+    cube = np.broadcast_to(values[:, None, None], (4, 1, 3))
+    sigma = cube / np.sqrt([4., 4., 100.])
+    sigma[0, 0, 1] = np.inf
+    mask = np.zeros(cube.shape, bool)
+    mask[1, 0, 1] = True
+    with pytest.warns(UserWarning, match="biased in 1 pixel") as messages:
+        result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
+    assert len(messages)==1 and result.fitted.all()
+
+
 def estimate(report, name):
     return next(e for e in report.estimates if e.name == name)
 
@@ -124,24 +145,3 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
     assert a.spectrum(ratios, roi).region_warning == warning
     assert a.fit(ratios, roi, isotope, settings).region_warning == warning
     assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
-
-
-def check_ratio_warning(reference):
-    import pytest
-    items, t, y, _ = reference
-    times, values = t[:4], y[:4]
-    settings = dict(family="none", normalization=[1., 0., 0.], temperature_k=0., t0_us=0., flight_path_m=10.)
-    def fit(sn):
-        return analysis.fit(*transmission("fit", times, values, values/np.sqrt(sn), items, **settings))
-    with pytest.warns(UserWarning, match="same counts") as messages:
-        result = fit([1., 2., 4., 100.])
-    assert len(messages)==1 and "about 3 effective counts per bin across 4" in result.provenance.warnings[0]
-    assert not getattr(fit([1., 4., 9., 30.]).provenance, "warnings", None)
-    cube = np.broadcast_to(values[:, None, None], (4, 1, 3))
-    sigma = cube / np.sqrt([4., 4., 100.])
-    sigma[0, 0, 1] = np.inf
-    mask = np.zeros(cube.shape, bool)
-    mask[1, 0, 1] = True
-    with pytest.warns(UserWarning, match="biased in 1 pixel") as messages:
-        result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
-    assert len(messages)==1 and result.fitted.all()

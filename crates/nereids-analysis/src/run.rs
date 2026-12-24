@@ -399,25 +399,12 @@ pub fn fit(
     let mut control = settings.control(&notify);
     control.relative_weights = inputs.unweighted();
     match settings.path {
-        FitPath::Transmission => {
-            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
-                .map_err(|e| transmission::at_bin(&inputs, e))?;
-            let mut fit = transmission::fit(&inputs, &data, &control)?;
-            if !control.relative_weights
-                && let Some((median, n)) =
-                    report::low_counts(&data.values, &data.uncertainty, Some(&inputs.excluded))
-            {
-                let groups = &settings.spectrum.groups;
-                let density = groups
-                    .iter()
-                    .any(|g| matches!(g.density, Param::Free { .. }));
-                let what = if density { "density" } else { "fit" };
-                Arc::make_mut(&mut fit.provenance).warnings.push(format!(
-                    "If these uncertainties were computed from the same counts, the {what} is probably biased (about {median:.0} effective counts per bin across {n} fitted bins). Fit the original counts or use fewer, wider bins."
-                ));
-            }
-            Ok(fit)
-        }
+        FitPath::Transmission => transmission::fit(
+            &inputs,
+            &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+                .map_err(|e| transmission::at_bin(&inputs, e))?,
+            &control,
+        ),
         FitPath::Counts => counts::fit(&inputs, selection, &control),
     }
 }

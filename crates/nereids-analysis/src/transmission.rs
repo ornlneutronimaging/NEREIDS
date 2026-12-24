@@ -426,6 +426,7 @@ pub(super) fn fit(
             result
         })
         .map_err(|e| fit_failure(input, e))
+        .map(|f| crate::report::warn_ratio(input, data, f))
 }
 
 pub(super) fn calibrate(
