@@ -42,11 +42,8 @@ type Panels = Box<[nereids_analysis::FitSettings; 2]>;
 
 fn read_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Panels, D::Error> {
     let panels: Panels = serde::Deserialize::deserialize(d)?;
-    for group in panels.iter().flat_map(|p| &p.spectrum.groups) {
-        if let Some(info) = &group.subset {
-            info.validate_members(&group.members)
-                .map_err(serde::de::Error::custom)?;
-        }
+    for panel in panels.iter() {
+        panel.validate().map_err(serde::de::Error::custom)?;
     }
     Ok(panels)
 }

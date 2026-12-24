@@ -66,9 +66,10 @@ instrument. Continue to **Normalize**.
 ## Normalize
 
 New projects and sessions preserve charges entered as 1 and 1. Earlier 2.1
-projects and older sessions may lack the flag that records an explicit entry.
-In that case the GUI clears the pair and keeps any explicit ratio. Without
-a ratio it asks for exposure.
+projects may lack the flag that records an explicit entry. In that case the
+GUI clears the pair and keeps any explicit ratio. Without a ratio it asks for
+exposure. After an update from an older session format, **Resume settings**
+appears again when the desktop next saves a session.
 
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 The ratio takes precedence. Enter **1** for this equal-exposure example.
