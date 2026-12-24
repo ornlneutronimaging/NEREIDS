@@ -66,6 +66,9 @@ pub enum IoError {
         open_beam: Option<f64>,
     },
 
+    #[error("Remove the slash from the map label '{0}' before saving the project.")]
+    MapLabel(String),
+
     /// Invalid parameter.
     #[error("Invalid parameter: {0}")]
     InvalidParameter(String),
@@ -133,6 +136,7 @@ impl IoError {
             Self::ShapeMismatch(_) => {
                 "The data do not line up. Check the dimensions and bin edges."
             }
+            Self::MapLabel(_) => "Remove the slash from the map label before saving the project.",
             Self::InvalidParameter(_) | Self::InvalidUncertainty { .. } => {
                 "An input value is invalid. Check the selected data and units."
             }

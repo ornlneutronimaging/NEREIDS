@@ -32,6 +32,9 @@ pub(super) fn write_results(file: &hdf5::File, snap: &ProjectSnapshot) -> Result
                 .get(i)
                 .cloned()
                 .unwrap_or_else(|| format!("isotope_{i}"));
+            if name.contains('/') {
+                return Err(IoError::MapLabel(name));
+            }
             plane(&group, &name, map)?;
         }
     }
