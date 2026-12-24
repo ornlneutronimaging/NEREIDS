@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
+### Security
+
+- **`hdf5-metno` 0.12.3 → 0.15.5** for
+  [RUSTSEC-2026-0719](https://rustsec.org/advisories/RUSTSEC-2026-0719.html):
+  reading an enum datatype from a crafted HDF5 file could overflow a stack
+  buffer. The bundled HDF5 library moves from 2.0.0 to 2.3.0.
+
 ## [0.3.0] - 2026-07-07
 
 ### Added
@@ -261,7 +270,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `pixel_policy="allow"` (pre-normalized transmission, used by the MCP
   server and the GUI transmission tab) as explicit escape hatches.
 - **Three real-VENUS defects from post-merge validation** (#676): fixes
-  surfaced validating the merged build against IPTS-37432 data. (#648,
+  surfaced validating the merged build against measured VENUS data. (#648,
   fitting) the multiplicative-baseline `E_ref` was placed over the full
   cross-section grid instead of the active `fit_energy_range`, so on a VENUS
   Ta grid (4.5 eV–2.3 MeV) with an 8–45 eV fit window `E_ref` landed at
@@ -812,7 +821,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Documentation site: mdBook user guide + rustdoc API reference on GitHub Pages
 - SAMMY validation suite: 43 test cases validated against SAMMY reference code
 
-[Unreleased]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.0...v0.2.1
