@@ -306,39 +306,7 @@ def test_density_map_and_cancellation():
     warning = region.region_fit.region_warning
     assert "low-count bias" in warning and "cannot be checked" in warning
     assert region.region_warning == warning
-    roi = a.Selection.region([(0, 1, 0, 2)])
-    weights = errors.copy()
-    weights[:4, 0, 1] = [0., -.1, np.nan, -np.inf]
-    bad = a.Dataset.transmission(flat, weights, times_us=times, t0_us=0., flight_path_m=10.)
-    partial = a.map(bad, mask, isotope, settings)
-    assert partial.status_counts.fitted == 2 and partial.region_fit.estimates[2].value == pytest.approx(.5)
-    cases.check_shared_missing(flat, errors, times, isotope, settings)
-    with pytest.raises(a.AnalysisError, match="4 invalid points"):
-        partial.pixel(0, 1)
-    for outside in (False, True):
-        with pytest.raises(a.AnalysisError, match="No usable pixel remains.*4 invalid points"):
-            a.map(bad, [[False, True, outside]], isotope, settings)
-    values, weights = flat.copy(), errors.copy()
-    values[1:4, 0, 1], weights[1:4, 0, 1] = [np.nan, 0., 0.], [np.nan, 0., np.nan]
-    missing = a.Dataset.transmission(values, weights, times_us=times, t0_us=0., flight_path_m=10.)
-    assert a.spectrum(missing, roi).values[1] == .5
-    mapped = a.map(missing, mask, isotope, settings)
-    assert "Omitted 3 missing transmission values" in mapped.region_warning
-    assert mapped.pixel(0, 1).dropped_bins == 3
-    assert np.isnan(mapped.pixel(0, 1).predicted[1:4]).all()
-    values[4:6, 0, 1] = [np.inf, -np.inf]
-    infinite = a.Dataset.transmission(values, weights, times_us=times, t0_us=0., flight_path_m=10.)
-    assert a.map(infinite, mask, isotope, settings).status_counts.fitted == 2
-    with pytest.raises(a.AnalysisError, match="2 invalid points.*finite"):
-        a.spectrum(infinite, roi)
-    ratios = a.Dataset.transmission(flat, errors, times_us=times, t0_us=0., flight_path_m=10.)
-    settings.region_nuisance = None
-    for selection in (roi, a.Selection.pixel(0, 1)):
-        with pytest.raises(a.AnalysisError, match=r"4 invalid points.*pixel \(0, 1\), bin 1"):
-            a.fit(bad, selection, isotope, settings)
-    assert a.spectrum(ratios, roi).region_warning == warning
-    assert a.fit(ratios, roi, isotope, settings).region_warning == warning
-    assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
+    cases.check_region_uncertainties(flat, errors, times, isotope, settings, mask, warning)
     levels = np.array([[1., 2.], [3., 4.]])
     sparse = engine.map(*cases.transmission("map", times, np.broadcast_to(levels, (len(times), 2, 2)),
                                       np.ones((len(times), 2, 2)), [(isotope[0][0], 0.)],
