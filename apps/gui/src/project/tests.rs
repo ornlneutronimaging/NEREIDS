@@ -480,19 +480,19 @@ fn independent_panel_settings_and_session_calibration() {
             cache.isotope_groups[0].subset.as_ref(),
             natural.subset_info()
         );
-        let mut legacy = serde_json::to_value(&cache).unwrap();
+        let saved = serde_json::to_value(&cache).unwrap();
         for pointer in [
             "/isotope_groups/0/members/0/ratio",
             "/isotope_groups/0/subset/retained_fraction",
-            "/panel_groups/0/0/subset/retained_fraction",
-            "/panel_groups/1/0/subset/retained_fraction",
+            "/panels/0/spectrum/groups/0/subset/retained_fraction",
+            "/panels/1/spectrum/groups/0/subset/retained_fraction",
         ] {
-            let mut invalid = legacy.clone();
+            let mut invalid = saved.clone();
             *invalid.pointer_mut(pointer).unwrap() = (-2.).into();
             let err = serde_json::from_value::<crate::state::SessionCache>(invalid).unwrap_err();
             assert!(err.to_string().contains("subset"), "{err}");
         }
-        let mut incomplete = legacy.clone();
+        let mut incomplete = saved.clone();
         incomplete["isotope_groups"][0]["subset"]["omitted"]
             .as_array_mut()
             .unwrap()
@@ -521,26 +521,6 @@ fn independent_panel_settings_and_session_calibration() {
         assert_eq!(current.reference_groups, loaded.reference_groups);
         assert_eq!(
             current.isotope_groups[0].subset.as_ref(),
-            natural.subset_info()
-        );
-        legacy.as_object_mut().unwrap().remove("panel_groups");
-        legacy.as_object_mut().unwrap().remove("reference");
-        legacy.as_object_mut().unwrap().remove("widths_unset");
-        let mut resumed = AppState::default();
-        serde_json::from_value::<crate::state::SessionCache>(legacy)
-            .unwrap()
-            .apply_to(&mut resumed);
-        assert_eq!(resumed.resolution_mode, ResolutionMode::default());
-        assert_eq!(resumed.reference, Default::default());
-        assert!(
-            resumed
-                .notices
-                .latest
-                .detail
-                .contains(AppState::REFERENCE_REQUIRED)
-        );
-        assert_eq!(
-            resumed.isotope_groups[0].subset.as_ref(),
             natural.subset_info()
         );
         loaded.set_fit_input(FitInput::NormalizedTransmission);
@@ -622,8 +602,12 @@ fn resume_and_reopen(state: &mut AppState) {
     state.data_type = Some(DataType::PreNormalized);
     state.fit_temperature = true;
     state.fit_energy_range = Some((1., 4.));
+    state.reference.temperature_k = Some(289.);
+    state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
+    state.reference.densities = vec![Some(0.4)];
     state.set_fit_input(FitInput::RawCounts);
     state.fit_energy_range = Some((2., 5.));
+    state.counts_max_iterations = 173;
     let mut worker = crate::jobs::snapshot(state)();
     worker.resolution_mode = ResolutionMode::Moderator {
         shape: [
@@ -637,16 +621,72 @@ fn resume_and_reopen(state: &mut AppState) {
         grid: (1., 100., 32, 128),
     };
     worker.set_response(Some(true));
+    worker.counts_fit_anorm = false;
+    worker.baseline_enabled = true;
+    for panel in [
+        &mut worker.transmission_settings,
+        &mut worker.counts_settings,
+    ] {
+        panel.spectrum.excluded = vec![true];
+        panel.background_shapes[0] = Some(vec![0.25]);
+        panel.region_nuisance = Some(nereids_core::records::RegionNuisance {
+            included: ndarray::arr2(&[[true]]),
+            normalization: true,
+            background: false,
+            temperature: false,
+        });
+    }
     let saved = crate::state::SessionCache::from_state(&worker).unwrap();
-    let resumed = crate::state::resume_session(&saved);
-    let reopened = reopen(&snapshot_from_state(&resumed), None);
+    let mut resumed = crate::state::resume_session(&saved);
+    for panel in [&resumed.transmission_settings, &resumed.counts_settings] {
+        assert!(panel.spectrum.excluded.is_empty());
+        assert_eq!(panel.background_shapes, [None, None]);
+        assert!(panel.region_nuisance.is_none());
+    }
+    assert!(resumed.baseline_enabled);
+    resumed.baseline_enabled = false;
+    assert_eq!(
+        crate::panel_settings::counts(&resumed)
+            .spectrum
+            .normalization[0],
+        nereids_analysis::Param::Fixed(1.)
+    );
+    let mut other = crate::jobs::snapshot(&worker)();
+    other.set_fit_input(FitInput::NormalizedTransmission);
+    let inactive = crate::state::SessionCache::from_state(&other).unwrap();
+    let mut switched = crate::state::resume_session(&inactive);
+    switched.set_fit_input(FitInput::RawCounts);
+    assert!(switched.baseline_enabled && !switched.counts_fit_anorm);
+    let mut project = snapshot_from_state(&resumed);
+    project.counts.spectrum.normalization[1] =
+        nereids_analysis::defaults::normalization(true, true)[1];
+    let mut reopened = reopen(&project, None);
+    assert!(reopened.baseline_enabled && !reopened.counts_fit_anorm);
+    reopened.baseline_enabled = false;
+    assert_eq!(
+        crate::panel_settings::counts(&reopened)
+            .spectrum
+            .normalization[0],
+        nereids_analysis::Param::Fixed(1.)
+    );
     for mut s in [resumed, reopened] {
         assert_eq!(s.resolution_mode, worker.resolution_mode);
+        assert_eq!(
+            (
+                s.counts_max_iterations,
+                s.normalization_reference_ev,
+                &s.transmission_settings.reference
+            ),
+            (173, Some(12.), &worker.transmission_settings.reference)
+        );
         assert_eq!(
             (s.temperature_k, s.fit_temperature, s.fit_energy_range),
             (Some(357.), false, Some((2., 5.)))
         );
         s.set_fit_input(FitInput::NormalizedTransmission);
+        assert_eq!(s.normalization_reference_ev, Some(3.));
+        assert_eq!(s.reference.temperature_k, Some(289.));
+        assert_eq!(s.reference.densities, [Some(0.4)]);
         assert_eq!(
             (s.temperature_k, s.fit_temperature, s.fit_energy_range),
             (Some(318.), true, Some((1., 4.)))

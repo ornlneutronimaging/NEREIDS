@@ -62,6 +62,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
 
     let geometry = state.acquisition_geometry();
     let binning = state.active_binning();
+    let [transmission, counts] = crate::panel_settings::saved(state);
     let mut snapshot = ProjectSnapshot {
         reports: nereids_io::project::ProjectReports {
             inputs: Some(crate::edits::saved(state)),
@@ -74,8 +75,8 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             calibration: state.calibration_report.clone(),
         },
         unweighted: state.unweighted,
-        transmission: crate::panel_settings::transmission(state),
-        counts: crate::panel_settings::counts(state),
+        transmission,
+        counts,
         calibration: state
             .calibration
             .as_ref()
@@ -245,10 +246,5 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         snapshot.single_fit_baseline_e_ref_ev = pfr.baseline_e_ref_ev;
     }
 
-    let panel = match state.fit_input {
-        FitInput::RawCounts => &mut snapshot.counts,
-        FitInput::NormalizedTransmission => &mut snapshot.transmission,
-    };
-    panel.reference = Some(state.reference_for(panel));
     snapshot
 }

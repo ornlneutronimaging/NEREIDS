@@ -226,16 +226,12 @@ pub(super) fn state_from_snapshot(
     };
     state.fit_energy_range = snap.fit_energy_range;
     state.uncertainty_is_estimated = snap.uncertainty_is_estimated.unwrap_or(false);
-    state.panels_initialized = true;
-    let panel = match state.fit_input {
-        FitInput::RawCounts => &mut snap.counts,
-        FitInput::NormalizedTransmission => &mut snap.transmission,
-    };
-    let missing_reference = panel.reference.is_none() && !panel.spectrum.groups.is_empty();
-    state.reference = panel.reference.take().unwrap_or_default();
-    state.reference_groups = panel.spectrum.groups.clone();
+    state.counts_fit_anorm = matches!(
+        snap.counts.spectrum.normalization[0],
+        FitParameter::Free { .. }
+    );
+    let missing_reference = crate::panel_settings::restore(state, [snap.transmission, snap.counts]);
     let geometry = state.fit_geometry();
-    state.transmission_settings = snap.transmission;
     crate::panel_settings::sync_geometry(
         &mut state.transmission_settings,
         state.fit_energy_scale,
@@ -281,7 +277,6 @@ pub(super) fn state_from_snapshot(
             geometry_notices.push(message);
         }
     }
-    state.counts_settings = snap.counts;
     crate::panel_settings::apply(state);
     let exposure_notice = state.restore_exposure(
         snap.proton_charge_sample,

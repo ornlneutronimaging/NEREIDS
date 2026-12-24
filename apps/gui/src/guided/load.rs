@@ -109,11 +109,15 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         state.sample_path = Some(path);
         load_all_data(state);
     } else {
+        let resume_events = previous.as_ref().is_some_and(|(kind, source)| {
+            *kind == InputMode::Hdf5Event
+                && *source == path.canonicalize().unwrap_or_else(|_| path.clone())
+        });
         on_hdf5_sample_picked(state, path);
         let events = state
             .nexus_metadata
             .as_ref()
-            .is_some_and(|m| m.has_events && !m.has_histogram);
+            .is_some_and(|m| m.has_events && (resume_events || !m.has_histogram));
         select_kind(
             state,
             state.kind_override.unwrap_or(if events {

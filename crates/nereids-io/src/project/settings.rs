@@ -7,7 +7,7 @@ pub use crate::settings::*;
 /// Free temperature bounds without a start, in transmission and counts order.
 pub type TemperatureBounds = [Option<(Option<f64>, Option<f64>)>; 2];
 
-pub fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
+fn temperature_notice(value: Option<f64>, panel: &str) -> Option<String> {
     let t = value.filter(|t| [293.6, 296.].contains(t))?;
     Some(format!(
         "{panel} held {t} K, a preset in earlier builds. Enter the free-gas effective temperature to confirm or change it."

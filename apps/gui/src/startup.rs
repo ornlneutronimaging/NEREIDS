@@ -2,12 +2,10 @@ use crate::app::NereidsApp;
 use crate::guided::analyze::{Selection, run};
 use crate::state::FitInput;
 
-#[test]
-fn fits_embedded_project_in_both_panels() {
+fn embedded_panels(dir: &std::path::Path) -> (NereidsApp, NereidsApp) {
     let mut app = NereidsApp::new(&egui::Context::default(), None);
     let state = &mut app.state;
-    let temp = tempfile::tempdir().unwrap();
-    let fixture = crate::walkthrough::copy_fixture(temp.path(), "single-pixel.h5");
+    let fixture = crate::walkthrough::copy_fixture(dir, "single-pixel.h5");
     state.reference.temperature_k = Some(300.);
     crate::project::load_project_from_path(state, &fixture);
     crate::jobs::wait(state);
@@ -25,8 +23,7 @@ fn fits_embedded_project_in_both_panels() {
     state.counts_settings.instrument = state.transmission_settings.instrument.clone();
     state.selected_pixel = Some((0, 0));
     crate::guided::normalize::normalize_data(state);
-    let file = crate::walkthrough::transmission_file(state, temp.path());
-    confirm_free_temperature(&file);
+    let file = crate::walkthrough::transmission_file(state, dir);
     let mut tx = NereidsApp::new(&egui::Context::default(), None);
     let state = &mut tx.state;
     crate::project::load_project_from_path(state, &file);
@@ -35,25 +32,15 @@ fn fits_embedded_project_in_both_panels() {
     state.selected_pixel = Some((0, 0));
     run(state, Selection::Pixel);
     crate::jobs::wait(state);
-    let result = state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
-    let transmission = result.report.clone().unwrap();
-    let mut trial = (*transmission).clone();
-    trial.statistic = nereids_analysis::Statistic::ChiSquare(180.);
-    trial.degrees_of_freedom = 100;
-    trial.errors_scaled_by_residual_variance = false;
-    assert_eq!(
-        crate::guided::result_widgets::quality(&trial),
-        "Fit quality · χ² per degree of freedom 1.8 · 100 degrees of freedom"
-    );
-    assert!(result.converged, "{result:?}");
-    assert!(
-        (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
-        "{result:?}"
-    );
-    legacy_map(state, &fixture);
+    (app, tx)
+}
+
+#[test]
+fn restores_legacy_map_and_reference_calibration() {
+    let temp = tempfile::tempdir().unwrap();
+    let (app, mut tx) = embedded_panels(temp.path());
+    let state = &mut tx.state;
+    legacy_map(state, app.state.project_file_path.as_deref().unwrap());
     state.transmission_settings.spectrum.calibrate_time_zero = true;
     let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
     assert!(missing.to_string().contains("reference temperature"));
@@ -147,6 +134,32 @@ fn fits_embedded_project_in_both_panels() {
         "Supply a positive normalization reference energy or include an energy bin."
     );
     state.normalization_reference_ev = None;
+}
+
+#[test]
+fn fits_embedded_project_in_both_panels() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, tx) = embedded_panels(temp.path());
+    let state = &tx.state;
+    confirm_free_temperature(state.project_file_path.as_deref().unwrap());
+    let result = state
+        .pixel_fit_result
+        .as_ref()
+        .unwrap_or_else(|| panic!("{}", state.notices.latest.detail));
+    let transmission = result.report.clone().unwrap();
+    let mut trial = (*transmission).clone();
+    trial.statistic = nereids_analysis::Statistic::ChiSquare(180.);
+    trial.degrees_of_freedom = 100;
+    trial.errors_scaled_by_residual_variance = false;
+    assert_eq!(
+        crate::guided::result_widgets::quality(&trial),
+        "Fit quality · χ² per degree of freedom 1.8 · 100 degrees of freedom"
+    );
+    assert!(result.converged, "{result:?}");
+    assert!(
+        (result.densities[0] - std::f64::consts::LN_2).abs() < 1e-5,
+        "{result:?}"
+    );
     let state = &mut app.state;
     run(state, Selection::Pixel);
     crate::jobs::wait(state);

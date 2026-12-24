@@ -360,6 +360,33 @@ pub(super) fn preferences() {
     assert!(old.state.expert);
     assert_eq!(old.state.theme_preference, ThemePreference::Light);
     assert_eq!(old.state.recent, paths);
+
+    let state = &mut gui.state_mut().state;
+    state.fitting_type = Some(crate::state::FittingType::Spatial);
+    state.data_type = Some(crate::state::DataType::PreNormalized);
+    state.counts_max_iterations = 173;
+    state.counts_fit_anorm = true;
+    eframe::App::save(gui.state_mut(), &mut storage);
+    let key = "nereids_session_cache";
+    let current = storage.0[key].clone();
+    assert!(current.contains("version:V1,"));
+    for version in ["", "version:V2,", "version:V1,"] {
+        storage
+            .0
+            .insert(key.into(), current.replace("version:V1,", version));
+        let mut first = NereidsApp::new(&egui::Context::default(), Some(&storage));
+        let supported = version == "version:V1,";
+        assert_eq!(first.state.cached_session.is_some(), supported);
+        eframe::App::save(&mut first, &mut storage);
+        let mut second = NereidsApp::new(&egui::Context::default(), Some(&storage));
+        assert_eq!(second.state.cached_session.is_some(), supported);
+        if let Some(cache) = second.state.cached_session.take() {
+            cache.apply_to(&mut second.state);
+            assert_eq!(second.state.counts_max_iterations, 173);
+            assert!(second.state.counts_fit_anorm);
+            assert!(!second.state.panels_initialized);
+        }
+    }
 }
 
 fn spectrum_labels(gui: &Gui) {

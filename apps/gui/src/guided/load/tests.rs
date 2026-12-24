@@ -212,6 +212,12 @@ fn reference_measurement(dir: &std::path::Path) {
         )
     );
     assert_eq!(resumed.reference, state.reference);
+    assert!(!resumed.panels_initialized);
+    resumed.isotope_entries[0].initial_density = 0.25;
+    crate::panel_settings::initialize(&mut resumed);
+    for panel in [&resumed.transmission_settings, &resumed.counts_settings] {
+        assert_eq!(panel.spectrum.groups[0].density.start(), 0.25);
+    }
     resumed.hdf5_path = Some(dir.join("absent.h5"));
     load_hdf5_histogram(&mut resumed);
     assert!(resumed.load_error);
@@ -348,16 +354,15 @@ pub(crate) fn acquisition_changes(
                 crate::jobs::wait(&mut state);
                 assert_eq!(state.sample_data.as_ref().unwrap().dim().0, 12);
             }
-            assert_eq!(
-                state
-                    .geometry
-                    .flight_path_m
-                    .zip(state.geometry.time_zero_us),
-                Some(expected)
-            );
+            let g = state.geometry;
+            assert_eq!(g.flight_path_m.zip(g.time_zero_us), Some(expected));
             state.geometry.flight_path_m = Some(10.25);
             state.geometry.time_zero_us = Some(1.5);
         }
+        let cache = crate::state::SessionCache::from_state(&state).unwrap();
+        let mut resumed = crate::state::resume_session(&cache);
+        pick(&mut resumed, DialogIntent::OpenData, &events);
+        assert_eq!(resumed.input_mode, InputMode::Hdf5Event);
     }
 
     let mut history = crate::jobs::snapshot(replaced)();
@@ -477,13 +482,6 @@ pub(crate) fn acquisition_changes(
             .iter()
             .any(|n| n.step == GuidedStep::Load && n.summary == reminder)
     );
-    let mut old = serde_json::to_value(&cache).unwrap();
-    assert_eq!(
-        old.as_object_mut().unwrap().remove("calibrated"),
-        Some(true.into())
-    );
-    let older = crate::state::resume_session(&serde_json::from_value(old).unwrap());
-    assert!(!older.notices.latest.detail.contains(reminder));
     assert_eq!(resumed.geometry, typed);
     pick(&mut resumed, DialogIntent::OpenData, &histogram);
     assert_eq!(resumed.geometry, typed);
@@ -509,7 +507,10 @@ pub(crate) fn acquisition_changes(
         counts_fit_anorm: false,
         ..Default::default()
     };
-    fresh.counts_settings.spectrum.groups = replaced.counts_settings.spectrum.groups.clone();
+    let spectrum = &mut fresh.counts_settings.spectrum;
+    spectrum.groups = replaced.counts_settings.spectrum.groups.clone();
+    spectrum.calibrate_time_zero = false;
+    spectrum.calibrate_flight_path = false;
     for (s, replay) in [(&mut history, true), (&mut fresh, false)] {
         pick(s, DialogIntent::OpenData, input);
         attach(s);
@@ -563,10 +564,7 @@ pub(crate) fn acquisition_changes(
     assert!(history.calibration.is_none());
     let resolved =
         |s| crate::panel_settings::settings(s, nereids_analysis::FitPath::Counts).unwrap();
-    assert_eq!(
-        serde_json::to_value(resolved(&history)).unwrap(),
-        serde_json::to_value(resolved(&fresh)).unwrap()
-    );
+    assert_eq!(resolved(&history), resolved(&fresh));
 }
 
 fn pick(s: &mut AppState, intent: DialogIntent, path: &std::path::Path) {

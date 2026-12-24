@@ -642,32 +642,33 @@ mod fit_input_tests {
 
         state.proton_charge_sample = Some(1.);
         state.proton_charge_ob = Some(1.);
-        let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
-        assert!(saved["temperature_k"].is_null());
-        crate::state::session_temperature_round_trip(&mut state);
-        saved.as_object_mut().unwrap().remove("fit_input");
-        for (method, counts) in [("LevenbergMarquardt", false), ("PoissonKL", true)] {
-            saved["solver_method"] = method.into();
-            let cache: SessionCache = serde_json::from_value(saved.clone()).unwrap();
+        for value in [None, Some(293.6), Some(296.), Some(307.5)] {
+            state.temperature_k = value;
+            let cache = SessionCache::from_state(&state).unwrap();
+            assert_eq!(crate::state::resume_session(&cache).temperature_k, value);
+        }
+        for input in [FitInput::NormalizedTransmission, FitInput::RawCounts] {
+            state.fit_input = input;
+            let cache = SessionCache::from_state(&state).unwrap();
             cache.apply_to(&mut state);
             assert!(state.response_missing());
             let notice = &state.notices.latest;
             assert!(notice.summary.contains("No instrument response"));
             assert!(display_as_counts(&state));
             assert_eq!(state.fit_input, FitInput::RawCounts);
-            assert_eq!(notice.detail.contains(q::FIT_PAIRED), !counts);
+            assert_eq!(
+                notice.detail.contains(q::FIT_PAIRED),
+                input != FitInput::RawCounts
+            );
         }
-        let mut saved = serde_json::to_value(SessionCache::from_state(&state).unwrap()).unwrap();
-        let mut state = AppState::default();
-        serde_json::from_value::<SessionCache>(saved.clone())
-            .unwrap()
-            .apply_to(&mut state);
+        let mut state = crate::state::resume_session(&SessionCache::from_state(&state).unwrap());
         assert_eq!(
             state.proton_charge_sample.zip(state.proton_charge_ob),
             Some((1., 1.))
         );
-        saved.as_object_mut().unwrap().remove("exposure_entered");
-        let mut cache: SessionCache = serde_json::from_value(saved).unwrap();
+        state.proton_charge_sample = None;
+        state.proton_charge_ob = None;
+        let mut cache = SessionCache::from_state(&state).unwrap();
         cache.apply_to(&mut state);
         assert!(state.proton_charge_sample.is_none() && state.proton_charge_ob.is_none());
         assert_eq!(state.notices.latest.summary, AppState::RESPONSE_REQUIRED);

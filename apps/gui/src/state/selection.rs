@@ -11,14 +11,16 @@ pub(crate) enum EndfStatus {
 }
 
 /// An isotope the user wants to include in the fit.
-#[derive(Clone)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct IsotopeEntry {
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) initial_density: f64,
+    #[serde(skip)]
     pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     pub(crate) enabled: bool,
+    #[serde(skip)]
     pub(crate) endf_status: EndfStatus,
 }
 
@@ -40,7 +42,7 @@ impl IsotopeEntry {
 }
 
 /// A group of isotopes sharing one density parameter (e.g., all natural W).
-#[derive(Clone)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct IsotopeGroupEntry {
     pub(crate) subset: Option<nereids_core::types::SubsetInfo>,
     pub(crate) z: u32,
@@ -51,13 +53,15 @@ pub(crate) struct IsotopeGroupEntry {
 }
 
 /// State for a single member of an isotope group.
-#[derive(Clone)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GroupMemberState {
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
     pub(crate) ratio: f64,
+    #[serde(skip)]
     pub(crate) resonance_data: Option<Arc<ResonanceData>>,
+    #[serde(skip)]
     pub(crate) endf_status: EndfStatus,
 }
 

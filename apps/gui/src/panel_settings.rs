@@ -132,6 +132,27 @@ pub(crate) fn counts(state: &AppState) -> FitSettings {
     panel
 }
 
+pub(crate) fn saved(state: &AppState) -> [FitSettings; 2] {
+    let mut panels = [transmission(state), counts(state)];
+    let active = &mut panels[panel(state)];
+    active.reference = Some(state.reference_for(active));
+    panels
+}
+
+/// Restore both panels and report whether the active one needs reference values.
+pub(crate) fn restore(state: &mut AppState, panels: [FitSettings; 2]) -> bool {
+    [state.transmission_settings, state.counts_settings] = panels;
+    state.panels_initialized = true;
+    let active = match state.fit_input {
+        FitInput::NormalizedTransmission => &mut state.transmission_settings,
+        FitInput::RawCounts => &mut state.counts_settings,
+    };
+    let missing = active.reference.is_none() && !active.spectrum.groups.is_empty();
+    state.reference = active.reference.take().unwrap_or_default();
+    state.reference_groups.clone_from(&active.spectrum.groups);
+    missing
+}
+
 pub(crate) fn initialize(state: &mut AppState) {
     if !state.panels_initialized {
         state.transmission_settings = transmission(state);
@@ -172,7 +193,10 @@ pub(crate) fn apply(state: &mut AppState) {
         .any(|p| matches!(p, Free { .. }));
     match state.fit_input {
         FitInput::RawCounts => {
-            state.counts_fit_anorm = matches!(s.normalization[0], Free { .. });
+            // A fitted baseline frees the amplitude regardless of the checkbox.
+            if !state.baseline_enabled {
+                state.counts_fit_anorm = matches!(s.normalization[0], Free { .. });
+            }
             state.counts_max_iterations = state.counts_settings.max_iterations;
         }
         FitInput::NormalizedTransmission => {
