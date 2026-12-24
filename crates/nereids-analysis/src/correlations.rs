@@ -2,163 +2,127 @@ use crate::{AnalysisError, Dataset, Measurement, Selection, dataset};
 use ndarray::Array3;
 use serde::Serialize;
 
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Serialize)]
 pub struct Correlation {
     pub pairs: usize,
     pub correlation: Option<f64>,
     pub expected: Option<f64>,
-    #[serde(skip)]
-    sums: [f64; 4],
+    pub reason: Option<&'static str>,
 }
 
-impl Correlation {
-    fn add(&mut self, (x, t, g): (f64, f64, f64), (y, u, h): (f64, f64, f64), cov: f64) {
-        if g == 0. || h == 0. {
-            return;
-        }
-        let [xy, squares, baseline, variance] = &mut self.sums;
-        *variance += t * (1. - t) * (1. - g) + u * (1. - u) * (1. - h);
-        *baseline += 2. * cov;
-        self.pairs += 1;
-        *xy += 2. * x * y;
-        *squares += x * x + y * y;
-    }
-}
-
-#[derive(Default, Serialize)]
-pub struct ArmCorrelations {
-    pub horizontal: [Correlation; 3],
-    pub vertical: [Correlation; 3],
-    pub same_pixel: [Correlation; 2],
-    pub unavailable: Option<&'static str>,
-}
+pub type ArmCorrelations = std::collections::BTreeMap<&'static str, Vec<Correlation>>;
 
 #[derive(Serialize)]
 pub struct CountCorrelations {
     pub pixels: usize,
     pub sample: ArmCorrelations,
     pub open_beam: ArmCorrelations,
-    pub note: &'static str,
 }
 
-/// Compare residuals in a uniform patch at the original detector and time-bin spacings.
+/// Compare neighbouring detector pixels and time bins in a uniform patch of raw counts.
 pub fn count_correlations(
     data: &Dataset,
     selection: &Selection,
     excluded: &[bool],
 ) -> Result<CountCorrelations, AnalysisError> {
-    let Measurement::Counts {
-        sample, open_beam, ..
-    } = &data.measurement
-    else {
-        return Err(AnalysisError::Input(
-            "Supply sample and open-beam counts before normalization.".into(),
-        ));
+    let invalid = |s: &str| AnalysisError::Input(s.into());
+    let (sample, beam) = match &data.measurement {
+        Measurement::Counts {
+            sample, open_beam, ..
+        } => (sample, open_beam),
+        _ => return Err(invalid("Supply raw sample and open-beam counts.")),
     };
-    if sample.dim() != open_beam.dim() || (!excluded.is_empty() && excluded.len() != sample.dim().0)
-    {
-        return Err(AnalysisError::Input(
-            "Match both count cubes and supply one exclusion flag per bin.".into(),
-        ));
+    let bins = sample.dim().0;
+    if sample.dim() != beam.dim() || (!excluded.is_empty() && excluded.len() != bins) {
+        return Err(invalid("Match both cubes and supply one flag per bin."));
     }
     let pixels = dataset::selected_pixels(data, selection)?;
-    let index: std::collections::HashMap<_, _> =
-        pixels.iter().enumerate().map(|(i, &p)| (p, i)).collect();
-    let neighbours: Vec<_> = pixels
-        .iter()
-        .map(|&(y, x)| {
-            [
-                index.get(&(y, x + 1)).copied(),
-                index.get(&(y + 1, x)).copied(),
-            ]
-        })
-        .collect();
+    let positions = pixels.iter().copied().enumerate();
+    let index: std::collections::HashMap<_, _> = positions.clone().map(|(i, p)| (p, i)).collect();
+    let directions = [
+        ("horizontal", 0usize, 1usize),
+        ("vertical", 1, 0),
+        ("same_pixel", 0, 0),
+    ];
+    let edges = directions.map(|(_, dy, dx)| {
+        let pair = |(i, (y, x))| Some((i, *index.get(&(y + dy, x + dx))?));
+        positions.clone().filter_map(pair).collect::<Vec<_>>()
+    });
     let arm = |cube: &Array3<f64>| -> Result<_, AnalysisError> {
         let totals = nereids_io::reduce::pool_counts_masked(cube.view(), &pixels, excluded)?;
-        let mut out = ArmCorrelations::default();
-        let n = pixels.len();
-        let mut gains = vec![0.; n];
-        for (i, &total) in totals.iter().enumerate() {
-            if total > 0 {
-                for (g, &(y, x)) in gains.iter_mut().zip(&pixels) {
-                    *g += cube[[i, y, x]];
-                }
-            }
-        }
-        if totals.iter().filter(|&&v| v > 0).count() < 3
-            || gains.iter().filter(|&&v| v > 0.).count() < 3
-        {
-            out.unavailable = Some(
-                "Need three nonempty pixels and bins. With two, the fitted totals force opposite residuals.",
-            );
-            return Ok(out);
-        }
-        let sum = gains.iter().sum::<f64>();
-        for g in &mut gains {
-            *g /= sum;
-        }
-        let mut rows = vec![vec![0.; n]; 3];
-        for (i, &total) in totals.iter().enumerate() {
-            if total == 0 {
-                continue;
-            }
-            let t = total as f64 / sum;
+        let sum = totals.iter().map(|&t| t as f64).sum::<f64>().max(1.);
+        let bins: Vec<_> = (0..bins).filter(|&i| totals[i] > 0).collect();
+        let gain = |&(y, x)| bins.iter().map(|&i| cube[[i, y, x]]).sum::<f64>() / sum;
+        let gains: Vec<_> = pixels.iter().map(gain).collect();
+        let forced = bins.len() < 3 || gains.iter().filter(|&&g| g > 0.).count() < 3;
+        let mut rows = [(); 3].map(|_| vec![0.; pixels.len()]);
+        let mut stats = [[(0usize, 0., 0., 0., 0.); 3]; 3];
+        for i in bins {
+            let t = totals[i] as f64 / sum;
             for (j, &(y, x)) in pixels.iter().enumerate() {
                 let v = cube[[i, y, x]];
-                let delta = v - total as f64 * gains[j];
-                rows[i % 3][j] = if delta.abs() <= 4. * f64::EPSILON * v {
-                    0.
-                } else {
-                    delta / gains[j].sqrt()
-                };
+                let delta = v - totals[i] as f64 * gains[j];
+                let noise = delta.abs() <= 4. * f64::EPSILON * v;
+                rows[i % 3][j] = if noise { 0. } else { delta / gains[j].sqrt() };
             }
             for lag in 0..=i.min(2) {
-                if totals[i - lag] == 0 {
+                let u = totals[i - lag] as f64 / sum;
+                if u == 0. {
                     continue;
                 }
-                let u = totals[i - lag] as f64 / sum;
-                let current = |k: usize| (rows[i % 3][k], t, gains[k]);
-                let prior = |k: usize| (rows[(i - lag) % 3][k], u, gains[k]);
-                // Conditioned on row and column totals, the null covariance separates
-                // into a time factor and a gain factor (common multiplier cancels).
+                // Conditional covariance separates into time and pixel terms.
                 let time = if lag == 0 { t * (1. - t) } else { -t * u };
-                for (j, &[right, below]) in neighbours.iter().enumerate() {
-                    if lag > 0 {
-                        out.same_pixel[lag - 1].add(prior(j), current(j), time * (1. - gains[j]));
-                    }
-                    for (other, pair) in [
-                        (right, &mut out.horizontal[lag]),
-                        (below, &mut out.vertical[lag]),
-                    ] {
-                        if let Some(k) = other {
-                            let cov = -time * (gains[j] * gains[k]).sqrt();
-                            pair.add(prior(j), current(k), cov);
-                            if lag > 0 {
-                                pair.add(prior(k), current(j), cov);
-                            }
+                for (axis, edges) in stats.iter_mut().zip(&edges) {
+                    let (n, xy, ss, cov, var) = &mut axis[lag];
+                    let mut add = |j: usize, k: usize| {
+                        let (g, h) = (gains[j], gains[k]);
+                        if g * h == 0. {
+                            return;
+                        }
+                        let (x, y) = (rows[i % 3][j], rows[(i - lag) % 3][k]);
+                        *n += 1;
+                        *xy += 2. * x * y;
+                        *ss += x * x + y * y;
+                        *cov += 2. * time * if j == k { 1. - g } else { -(g * h).sqrt() };
+                        *var += t * (1. - t) * (1. - g) + u * (1. - u) * (1. - h);
+                    };
+                    for &(j, k) in edges {
+                        add(j, k);
+                        if lag > 0 && j != k {
+                            add(k, j);
                         }
                     }
                 }
             }
         }
-        for pair in out
-            .horizontal
-            .iter_mut()
-            .chain(&mut out.vertical)
-            .chain(&mut out.same_pixel)
-        {
-            let [xy, squares, baseline, variance] = pair.sums;
-            if squares > 0. {
-                pair.expected = Some(baseline / variance);
-                pair.correlation = Some((xy / squares).clamp(-1., 1.));
+        let mut out = ArmCorrelations::new();
+        let need = "Need three nonempty pixels and bins. Two force opposite residuals.";
+        for ((name, dy, dx), axis) in directions.into_iter().zip(stats) {
+            for (pairs, xy, ss, cov, var) in axis.into_iter().skip(usize::from(dy + dx == 0)) {
+                let reason = match (forced, pairs, ss) {
+                    (true, ..) => Some(need),
+                    (_, 0, _) => Some("No pairs."),
+                    (_, _, 0.) => Some("No residual variation."),
+                    _ => None,
+                };
+                let valid = reason.is_none();
+                let correlation = valid.then(|| (xy / ss).clamp(-1., 1.));
+                let expected = valid.then(|| cov / var);
+                let point = Correlation {
+                    pairs,
+                    correlation,
+                    expected,
+                    reason,
+                };
+                out.entry(name).or_default().push(point);
             }
         }
         Ok(out)
     };
+    let (sample, open_beam) = (arm(sample)?, arm(beam)?);
     Ok(CountCorrelations {
         pixels: pixels.len(),
-        sample: arm(sample)?,
-        open_beam: arm(open_beam)?,
-        note: "Neighbour lags are 0, 1, 2 bins. Same-pixel lags are 1, 2. Missing values mean no pairs or no residual variation. Use a uniform patch. Expected uses the fitted totals under independence and is approximate for sparse data.",
+        sample,
+        open_beam,
     })
 }

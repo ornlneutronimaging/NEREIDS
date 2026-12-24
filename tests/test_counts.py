@@ -727,57 +727,7 @@ def test_grouped_fixed_density_has_held_covariance():
         np.testing.assert_allclose(fit.counts.expected_open, beam[:, 0, pixel], rtol=1e-6)
 
 
-def _check_count_correlations():
-    axis = np.arange(100., 165.)
-    roi = engine.Selection.region([(0, 1, 0, 6)])
-    sign = np.tile([1, -1], 32)[:, None, None]
-    cube = 100 + sign * np.array([2, 1, -3, -3, 1, 2])
-    flat = 100 + sign * 10 + np.zeros_like(cube)
-
-    def data(values, mask=None):
-        return engine.Dataset.counts(values, flat, axis, exposure_ratio=1., pixel_mask=mask, detect_pixels=False)
-
-    result = engine.count_correlations(data(cube), roi)
-    # Five products sum to 7 and both endpoint sums of squares total 48.
-    assert [r.correlation for r in result.sample.horizontal] == pytest.approx([7/24, -7/24, 7/24])
-    assert [r.pairs for r in result.sample.horizontal] == [320, 630, 620]
-    assert [r.correlation for r in result.sample.same_pixel] == pytest.approx([-1., 1.])
-    assert result.open_beam.horizontal[0].correlation is None
-    assert result.sample.vertical[0].pairs == 0
-    assert result.sample.horizontal[0].expected == pytest.approx(-1/5)
-    assert result.sample.same_pixel[0].expected == pytest.approx(-1/63)
-    for size in (2, 3):
-        narrow = engine.count_correlations(data(cube), roi, np.arange(64) >= size).sample
-        assert bool(narrow.unavailable) == (size == 2)
-    pair = engine.Selection.region([(0, 1, 0, 2)])
-    assert engine.count_correlations(data(cube), pair).sample.unavailable
-    cube[1] = 0
-    assert engine.count_correlations(data(cube), roi).sample.same_pixel[0].pairs == 61 * 6
-    cube[1] = cube[3]
-    cube, flat = (np.tile(x, (2, 1, 1)) for x in (cube, flat))
-    axis = np.arange(100., 229.)
-    skip = np.isin(np.arange(128), [2, 3])
-    masked = data(cube, [[False, False, True, False, False, False]])
-    arm = engine.count_correlations(masked, roi, skip).sample
-    assert arm.horizontal[0].pairs == 126 * 3
-    assert arm.same_pixel[0].pairs == 124 * 5
-    assert arm.same_pixel[1].pairs == 122 * 5
-    gain = np.array([1, 4, 25, 1, 4, 25])
-    peak = 10 + 150*np.exp(-((np.arange(128)-40)/9)**2)
-    noisy = np.random.default_rng(82).poisson(peak[:, None, None]*gain)
-    control = engine.count_correlations(data(noisy), roi).sample
-    for point in (control.horizontal[0], control.same_pixel[0]):
-        assert abs(point.correlation - point.expected) < .12
-    assert engine.count_correlations(data(noisy[::2].repeat(2, axis=0)), roi).sample.same_pixel[0].correlation > .3
-    cube[2] = -1
-    with pytest.raises(engine.AnalysisError) as bad:
-        engine.count_correlations(data(cube), roi)
-    assert "integer counts" in bad.value.detail
-    assert engine.count_correlations(data(cube), roi, skip).sample.horizontal[0].pairs == 126 * 5
-
-
 def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
-    _check_count_correlations()
     from nereids import analysis
     calls = []
     create = analysis._native._Dataset

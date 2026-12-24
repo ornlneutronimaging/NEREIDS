@@ -416,27 +416,17 @@ In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pas
 
 ## Count correlations
 
-For a uniform patch of raw counts, call
-`a.count_correlations(dataset, selection, excluded=None)` or choose
-**Analyze → Region → Count correlations** on desktop. All drawn rectangles
-are taken together, with the active panel's bin selection and pixel mask.
-Each arm needs three nonempty pixels and three nonempty bins. With two,
-the fitted totals force opposite residuals. Gaps stay in place.
+Use `a.count_correlations(dataset, selection, excluded=None)` on a uniform
+patch, or **Analyze → Region → Count correlations** with all drawn rectangles
+and the panel’s bins and mask. Each arm fits one gain per pixel over all
+included bins. The residual is the count minus its share of the bin total,
+divided by the square root of that share.
 
-Each pixel's share of all included counts estimates its gain. Subtract
-its share of each bin total and divide by the square root of the gain.
-The coefficient is twice the sum of paired residual products divided by
-the sum of their squares. Horizontal and vertical neighbours use lags
-0, 1 and 2 in both directions. Same-pixel pairs use lags 1 and 2.
-No pairs or no variation gives no coefficient.
-
-Compare `correlation` with `expected` for independent counts, separately
-for sample and beam. Estimating the margins induces correlations. With
-n equal pixels and b equal bins expect about −1/(n−1) across pixels,
-−1/(b−1) across bins and the product across both. The displayed reference
-uses the observed margins and can be less accurate with few counts, narrow
-windows or sharp peaks. Gradients and changing gains can mimic dependence.
-
+Compare `correlation` with `expected` under independence. For equal margins,
+expect −1/(pixels−1) across neighbours, −1/(bins−1) in time and their product
+across both. Sparse counts or sharp peaks limit accuracy. Neighbours use
+lags 0–2 in both directions and the same pixel 1–2. Gaps stay in place.
+Read `reason` for missing values. Two pixels or bins force opposite residuals.
 
 ## Pixel Masks
 

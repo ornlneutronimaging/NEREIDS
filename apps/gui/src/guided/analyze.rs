@@ -20,8 +20,7 @@ use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
 
 use std::sync::Arc;
 
-pub(crate) use run::{Selection, run};
-pub(crate) use run::{calibrate_pixel, map_pixel};
+pub(crate) use run::{Selection, calibrate_pixel, map_pixel, run};
 
 struct TickRow<'a> {
     z: u32,
@@ -153,13 +152,16 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                 };
                 state.settings_changed();
             }
+            run::correlations(ui, state);
         });
         fit_controls(ui, state);
         ui.label(state.fit_label());
         if state.target == Selection::Region && state.rois.is_empty() {
             ui.label("Shift-drag to draw a region first.");
         }
-        run::correlations(ui, state);
+        if state.target == Selection::Region && state.rois.is_empty() {
+            ui.label("Shift-drag to draw a region first.");
+        }
         if state.target == Selection::Map && !state.rois.is_empty() {
             ui.label("Map only the drawn regions.");
         }

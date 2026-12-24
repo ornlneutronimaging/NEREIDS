@@ -195,15 +195,18 @@ pub(crate) fn region_data(
     display_spectrum(state, norm, selected_region(state))
 }
 
+fn paired(state: &AppState) -> bool {
+    state.input_mode != crate::state::InputMode::TransmissionTiff
+        && state.sample_data.is_some()
+        && state.open_beam_data.is_some()
+}
+
 pub(crate) fn display_spectrum(
     state: &AppState,
     norm: &NormalizedData,
     selection: Target,
 ) -> Result<nereids_analysis::SpectrumData, String> {
-    if state.input_mode == crate::state::InputMode::TransmissionTiff
-        || state.sample_data.is_none()
-        || state.open_beam_data.is_none()
-    {
+    if !paired(state) {
         if state.uncertainty_is_estimated {
             nereids_analysis::transmission_uncertainty(None, state.unweighted)
                 .map_err(|e| e.to_string())?;
@@ -346,72 +349,56 @@ pub(crate) fn execute(
     state.results_tab = 0;
     Ok(())
 }
+
 pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.target != Selection::Region {
-        return;
-    }
-    if state.rois.is_empty() {
-        ui.label("Shift-drag to draw a region first.");
-        return;
-    }
-    let tip = "All drawn rectangles together, using this panel’s bin selection and pixel mask. Use a uniform patch.";
-    if super::counts_available(state)
-        && ui.button("Count correlations").on_hover_text(tip).clicked()
-    {
+    let tip = "Use a uniform patch. All rectangles share the panel’s bins and pixel mask.";
+    let region = state.target == Selection::Region && !state.rois.is_empty();
+    if region && paired(state) && ui.button("Count correlations").on_hover_text(tip).clicked() {
         start_correlations(state);
     }
 }
 
 fn start_correlations(state: &mut AppState) {
+    use crate::notice::Operation::Correlate;
     state.notices.details = None;
     state.notices.info("Measuring count correlations…".into());
-    crate::jobs::start(state, crate::notice::Operation::Correlate, |s| {
+    crate::jobs::start(state, Correlate, |s| {
         if let Err(e) = measure(s) {
-            s.notices.analysis(crate::notice::Operation::Correlate, e);
+            s.notices.analysis(Correlate, e);
         }
     });
 }
 
-fn measure(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
-    let data = dataset(state, None)?;
-    let panel = if display_as_counts(state) {
-        crate::panel_settings::counts(state)
+fn measure(s: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> {
+    use crate::panel_settings::{counts, transmission};
+    use nereids_analysis::{count_correlations, fit_observations};
+    let data = dataset(s, None)?;
+    let active = if display_as_counts(s) {
+        counts
     } else {
-        crate::panel_settings::transmission(state)
+        transmission
     };
-    let (energies, _) =
-        nereids_analysis::fit_observations(&data, &panel, state.calibration.as_ref(), None)?;
-    let skip: Vec<_> = energies.iter().map(|e| e.is_nan()).collect();
-    let r = nereids_analysis::count_correlations(&data, &selected_region(state), &skip)?;
-    let row = |pairs: &[nereids_analysis::Correlation]| {
-        pairs
-            .iter()
-            .map(|p| match (p.correlation, p.expected) {
-                (Some(x), Some(e)) => format!("{x:.3} / {e:.3} ({})", p.pairs),
-                _ => "—".into(),
-            })
-            .collect::<Vec<_>>()
-            .join("   ")
-    };
-    let arm = |a: &nereids_analysis::ArmCorrelations| match a.unavailable {
-        Some(message) => message.to_owned(),
-        None => format!(
-            "Horizontal  {}\nVertical  {}\nSame pixel  {}",
-            row(&a.horizontal),
-            row(&a.vertical),
-            row(&a.same_pixel)
-        ),
-    };
-    state.notices.info(format!(
-        "Count correlations for {} pixels, all rectangles together",
-        r.pixels
-    ));
-    state.notices.latest.detail = format!(
-        "Observed / independent (pairs)\nSample\n{}\n\nOpen beam\n{}\n\n{}",
-        arm(&r.sample),
-        arm(&r.open_beam),
-        r.note
-    );
+    let (axis, _) = fit_observations(&data, &active(s), s.calibration.as_ref(), None)?;
+    let skip: Vec<_> = axis.into_iter().map(f64::is_nan).collect();
+    let r = count_correlations(&data, &selected_region(s), &skip)?;
+    s.notices
+        .info(format!("Count correlations for {} pixels", r.pixels));
+    let d = &mut s.notices.latest.detail;
+    *d = "Observed / independent (pairs)\nNeighbour lags 0, 1, 2. Same pixel lags 1, 2.".into();
+    for (label, arm) in [("Sample", r.sample), ("Open beam", r.open_beam)] {
+        d.push_str(&format!("\n\n{label}"));
+        for (axis, pairs) in arm {
+            d.push_str(&format!("\n{}", axis.replace('_', " ")));
+            let first = pairs[0].reason;
+            let same = first.is_some() && pairs.iter().all(|p| p.reason == first);
+            for p in pairs.iter().take(if same { 1 } else { pairs.len() }) {
+                match p.correlation.zip(p.expected) {
+                    Some((x, e)) => d.push_str(&format!("   {x:.3} / {e:.3e} ({})", p.pairs)),
+                    None => d.push_str(&format!("   {}", p.reason.unwrap_or("—"))),
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -459,38 +446,6 @@ mod tests {
                 .unwrap();
         let time = EnergyScale::nominal(20.).tof_us(10.);
         assert_eq!(energies[0], EnergyScale::nominal(20.2).energy_ev(time));
-    }
-
-    fn check_correlations(state: &mut AppState) {
-        let counts = Arc::new(ndarray::Array3::from_shape_fn((6, 1, 5), |(i, _, x)| {
-            (10 + i * x) as f64
-        }));
-        state.sample_data = Some(counts.clone());
-        state.open_beam_data = Some(counts);
-        state.energies = Some(vec![1., 2., 3., 4., 5., 6.]);
-        state.rois[0].x_end = 3;
-        state.rois[1].x_end = 5;
-        state.rois[1].x_start = 3;
-        state.dead_pixels = Some(ndarray::arr2(&[[false, true, false, false, false]]));
-        state.fit_input = crate::state::FitInput::RawCounts;
-        state.geometry.flight_path_m = Some(10.);
-        state.fit_energy_range = Some((2., 6.));
-        state.counts_settings.spectrum.excluded = vec![false, false, false, true, false, false];
-        start_correlations(state);
-        crate::jobs::wait(state);
-        let notice = &state.notices.latest;
-        assert!(
-            notice.summary.contains("4 pixels") && notice.detail.contains("(8)"),
-            "{} {}",
-            notice.summary,
-            notice.detail
-        );
-        assert!(state.notices.details.is_some());
-        state.sample_data = None;
-        start_correlations(state);
-        assert!(state.notices.details.is_none());
-        crate::jobs::wait(state);
-        assert!(state.notices.details.is_none());
     }
 
     #[test]
@@ -541,8 +496,29 @@ mod tests {
             ..
         } = region_data(&state, &norm).unwrap();
         assert_eq!(missing, [false, true]);
-        check_correlations(&mut state);
         assert!((t[0] - 5. / 12.).abs() < 1e-14);
         assert!((s[0] - t[0] * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);
+
+        let cube = Arc::new(ndarray::Array3::from_shape_fn((6, 1, 5), |(i, _, x)| {
+            (10 + i * x) as f64
+        }));
+        state.sample_data = Some(cube.clone());
+        state.open_beam_data = Some(cube);
+        state.energies = Some(vec![1., 2., 3., 4., 5., 6.]);
+        state.rois[1].x_end = 5;
+        state.dead_pixels = Some(ndarray::arr2(&[[false, true, false, false, false]]));
+        state.fit_input = crate::state::FitInput::RawCounts;
+        state.geometry.flight_path_m = Some(10.);
+        state.fit_energy_range = Some((2., 6.));
+        state.counts_settings.spectrum.excluded = vec![false, false, false, true, false, false];
+        start_correlations(&mut state);
+        crate::jobs::wait(&mut state);
+        let notice = state.notices.details.as_ref().unwrap();
+        assert!(notice.summary.contains("4 pixels") && notice.detail.contains("(8)"));
+        state.sample_data = None;
+        start_correlations(&mut state);
+        assert!(state.notices.details.is_none());
+        crate::jobs::wait(&mut state);
+        assert!(state.notices.details.is_none());
     }
 }
