@@ -25,6 +25,47 @@ fn load(gui: &mut Gui, root: &Path, energy: bool, path: f64) {
     set_temperature(gui, fixture::TEMPERATURE_K);
 }
 
+fn replace_axis(gui: &Gui, root: &Path, reference: bool) {
+    let source = &gui.state().state;
+    let new_axis = root.join("different.txt");
+    let text = source
+        .axis
+        .values
+        .iter()
+        .map(|v| format!("{}\n", v * 1.01))
+        .collect::<String>();
+    std::fs::write(&new_axis, &text).unwrap();
+    for reload in [false, true] {
+        let mut test = start();
+        test.state_mut().state = crate::jobs::snapshot(source)();
+        test.state_mut().state.file_dialogs.test_picks = Some(Default::default());
+        test.run_steps(3);
+        step(&mut test, GuidedStep::Load);
+        let path = source.spectrum_path.as_ref().unwrap();
+        let old = std::fs::read(path).unwrap();
+        if reload {
+            std::fs::write(path, &text).unwrap();
+            press(&mut test, "Reload files");
+        } else {
+            pick(&mut test, "Spectrum file", &new_axis);
+        }
+        press(&mut test, "Replace");
+        if reload {
+            std::fs::write(path, old).unwrap();
+        }
+        let s = &test.state().state;
+        assert_ne!(s.axis.values, source.axis.values);
+        assert_eq!(s.calibration.is_none(), reference);
+        assert_eq!(
+            s.notices
+                .active
+                .iter()
+                .any(|n| n.summary == "Reference calibration cleared."),
+            reference
+        );
+    }
+}
+
 fn measure(energy: bool) -> (f64, Vec<f64>) {
     let (mut gui, dir) = ready();
     let write = |name: &str, gui: &Gui, flight_path_m| {
@@ -63,7 +104,9 @@ fn measure(energy: bool) -> (f64, Vec<f64>) {
         number(&mut gui, "Flight path", 24.9);
         check_calibration_status(&mut gui, "chi-square");
     }
+    replace_axis(&gui, &foil, true);
     load(&mut gui, &sample, energy, 23.1);
+    replace_axis(&gui, &sample, false);
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(calibrated));
     let axis = gui.state().state.axis.clone();
     checkbox(&mut gui, "Limit fit window", true);

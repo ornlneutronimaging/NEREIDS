@@ -130,15 +130,37 @@ impl AppState {
         crate::guided::normalize::beamline_changed(self);
     }
 
-    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
+    pub(crate) fn other_sample(&self) -> bool {
+        matches!((&self.calibration_source, &self.reference_source),
+            (Some(foil), Some((_, sample))) if foil != sample)
+    }
+
+    pub(crate) fn reference_axis(
+        &self,
+        op: crate::notice::Operation,
+    ) -> Option<&nereids_analysis::Axis> {
+        use crate::notice::Operation::{Axis, Beam, Tiff};
+        (matches!(op, Axis | Beam | Tiff)
+            && self.calibration.is_some()
+            && !self.other_sample()
+            && self.spectrum_path.is_some()
+            && !self.axis.values.is_empty())
+        .then_some(&self.axis)
+    }
+
+    pub(crate) fn discard_calibration(&mut self) {
         if self.calibration.is_some() {
             self.clear_calibration();
             self.notices.warn(
                 "Reference calibration cleared.",
-                "Calibrate again to use a reference with this response.".into(),
+                "Calibrate again to use a reference with these inputs.".into(),
                 crate::notice::Action::Review,
             );
         }
+    }
+
+    pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
+        self.discard_calibration();
         self.resolution_enabled = enabled == Some(true);
         let instrument = match enabled {
             Some(true) => self.resolution_mode.instrument(),

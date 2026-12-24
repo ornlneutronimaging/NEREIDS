@@ -1,6 +1,11 @@
+mod endf;
+pub(crate) use endf::fetch;
+#[cfg(test)]
+pub(crate) use endf::receive;
+
 use crate::notice::Operation::{self, *};
 use crate::notice::Severity;
-use crate::state::{AppState, EndfFetchResult, EndfStatus, FetchTarget, GuidedStep};
+use crate::state::{AppState, GuidedStep};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering::Relaxed},
@@ -422,6 +427,7 @@ fn commit(
                 crate::edits::checkpoint(s);
             }
             let stale = (s.fm_stale, s.detect_stale);
+            let old = s.reference_axis(op).cloned();
             update(s);
             if op == Calibrate || (op == Pulse && s.calibration.is_none()) {
                 s.notices
@@ -438,22 +444,15 @@ fn commit(
                 s.paused.remove(&Inspect);
                 s.init_tile_display(map.density_count());
             }
-            if s.guided_step == source
-                && !failed
+            let follow = s.guided_step == source && !failed;
+            if follow
                 && matches!(op, Pixel | Region | Map)
                 && initial_view == (s.results_tab, s.map_cursor)
             {
-                s.map_cursor = if op == Map {
-                    s.selected_pixel.or(Some((0, 0)))
-                } else {
-                    None
-                };
+                s.map_cursor = (op == Map).then_some(s.selected_pixel.unwrap_or((0, 0)));
                 s.results_tab = 0;
             }
-            if s.guided_step == source
-                && !failed
-                && matches!(op, Pixel | Region | Map | Open | Tiff | Nexus)
-            {
+            if follow && matches!(op, Pixel | Region | Map | Open | Tiff | Nexus) {
                 s.guided_step = destination;
             }
             match op {
@@ -492,6 +491,9 @@ fn commit(
                     s.detect_stale = true;
                 }
                 s.notices.active.retain(|v| v.operation == Some(Crash));
+                if old.zip(s.reference_axis(op)).is_some_and(|(a, b)| a != *b) {
+                    s.discard_calibration();
+                }
             }
             if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
                 s.preview_spectrum = None;
@@ -655,12 +657,9 @@ pub(crate) fn poll(s: &mut AppState) {
             reset(s);
             interrupted(s, Some(op));
             s.notices.source = source;
-            s.notices.error(
-                op,
-                crate::notice::operation::WORKER_STOPPED.into(),
-                op.failure().into(),
-                None,
-            );
+            let stopped = crate::notice::operation::WORKER_STOPPED;
+            s.notices
+                .error(op, stopped.into(), op.failure().into(), None);
         }
     }
 }
@@ -688,110 +687,6 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     s.retiring.push(s.job.take().unwrap());
     reset(s);
     true
-}
-
-pub(crate) fn receive(s: &mut AppState, f: EndfFetchResult) {
-    let (entries, groups) = match f.target {
-        FetchTarget::Configure => (&mut s.isotope_entries, &mut s.isotope_groups),
-        FetchTarget::ForwardModel => (&mut s.fm_isotope_entries, &mut s.fm_groups),
-        FetchTarget::DetectMatrix | FetchTarget::DetectTrace => {
-            (&mut s.detect_matrix_entries, &mut s.detect_groups)
-        }
-    };
-    let status = if f.result.is_ok() {
-        EndfStatus::Loaded
-    } else {
-        EndfStatus::Failed
-    };
-    if f.target == FetchTarget::DetectTrace {
-        for t in &mut s.detect_trace_entries {
-            if (t.z, t.a) == (f.z, f.a) {
-                t.endf_status = status;
-                t.resonance_data = f.result.clone().ok().map(Arc::new);
-            }
-        }
-    } else {
-        crate::guided::tool_groups::receive(groups, &f);
-        for e in entries {
-            if (e.z, e.a) == (f.z, f.a) {
-                e.endf_status = status;
-                e.resonance_data = f.result.clone().ok().map(Arc::new);
-            }
-        }
-    }
-    if f.result.is_ok() {
-        match f.target {
-            FetchTarget::Configure => {}
-            FetchTarget::ForwardModel => s.fm_stale = true,
-            FetchTarget::DetectMatrix | FetchTarget::DetectTrace => s.detect_stale = true,
-        }
-        s.notices.info(format!("Loaded {}", f.symbol));
-    }
-}
-
-pub(crate) fn fetch(
-    s: &mut AppState,
-    work: Vec<crate::widgets::design::EndfWorkItem>,
-    mut missing: Vec<String>,
-) {
-    let target = s.guided_step;
-    let (entries, groups) = match target {
-        GuidedStep::ForwardModel => (&s.fm_isotope_entries, &s.fm_groups),
-        GuidedStep::Detectability => (&s.detect_matrix_entries, &s.detect_groups),
-        _ => (&s.isotope_entries, &s.isotope_groups),
-    };
-    let loaded = entries
-        .iter()
-        .any(|e| e.enabled && e.endf_status == EndfStatus::Loaded)
-        || groups
-            .iter()
-            .any(|g| g.enabled && g.overall_status() == EndfStatus::Loaded);
-    missing.sort();
-    missing.dedup();
-    let unavailable = missing
-        .iter()
-        .map(|symbol| {
-            nereids_core::types::Isotope::parse(symbol).map_or_else(
-                || format!("Invalid isotope {symbol}."),
-                |iso| nereids_io::endf::unavailable(&iso, s.endf_library).to_string(),
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    if work.is_empty() {
-        if !missing.is_empty() {
-            s.notices.unavailable(&unavailable, loaded, None);
-        }
-        return;
-    }
-    start(s, Fetch, move |w| {
-        let (tx, rx) = mpsc::channel();
-        let warnings = crate::widgets::design::endf_fetch_worker(work, w.progress.clone(), tx);
-        let mut detail = vec![];
-        let mut partial = loaded;
-        for f in rx {
-            match &f.result {
-                Err(error) => {
-                    missing.push(f.symbol.clone());
-                    detail.push(error.clone());
-                }
-                Ok(_) => partial = true,
-            }
-            receive(w, f);
-        }
-        w.notices.endf_warnings(&warnings);
-        if !missing.is_empty() {
-            if detail.is_empty() {
-                w.notices.unavailable(&unavailable, partial, None);
-            } else {
-                if !unavailable.is_empty() {
-                    detail.insert(0, unavailable);
-                }
-                w.notices
-                    .unavailable(&missing.join(", "), partial, Some(detail.join("\n")));
-            }
-        }
-    });
 }
 
 #[cfg(test)]
