@@ -35,26 +35,51 @@ fn replace_axis(gui: &Gui, root: &Path, reference: bool) {
         .map(|v| format!("{}\n", v * 1.01))
         .collect::<String>();
     std::fs::write(&new_axis, &text).unwrap();
-    for reload in [false, true] {
+    for action in ["Spectrum file", "Choose sample", "Reload files", "Units"] {
         let mut test = start();
         test.state_mut().state = crate::jobs::snapshot(source)();
         test.state_mut().state.file_dialogs.test_picks = Some(Default::default());
         test.run_steps(3);
         step(&mut test, GuidedStep::Load);
-        let path = source.spectrum_path.as_ref().unwrap();
-        let old = std::fs::read(path).unwrap();
-        if reload {
+        if action == "Units" {
+            let (a, b) = if source.axis.unit == nereids_analysis::SpectrumUnit::EnergyEv {
+                (q::TIME_AXIS, q::ENERGY_AXIS)
+            } else {
+                (q::ENERGY_AXIS, q::TIME_AXIS)
+            };
+            crate::edits::checkpoint(&mut test.state_mut().state);
+            activate(&mut test, Role::RadioButton, a);
+            for redo in [false, true] {
+                crate::edits::undo(&mut test.state_mut().state, redo);
+                assert_eq!(test.state().state.calibration.is_none(), reference);
+            }
+            activate(&mut test, Role::RadioButton, b);
+        } else if action == "Reload files" {
+            let path = source.spectrum_path.as_ref().unwrap();
+            let old = std::fs::read(path).unwrap();
             std::fs::write(path, &text).unwrap();
-            press(&mut test, "Reload files");
-        } else {
-            pick(&mut test, "Spectrum file", &new_axis);
-        }
-        press(&mut test, "Replace");
-        if reload {
+            press(&mut test, action);
+            press(&mut test, "Replace");
             std::fs::write(path, old).unwrap();
+        } else {
+            if action == "Choose sample" {
+                pick(&mut test, action, source.sample_path.as_ref().unwrap());
+                press(&mut test, "Replace");
+                assert!(test.state().state.axis.values.is_empty());
+                assert!(test.state().state.calibration.is_some());
+            } else {
+                pick(&mut test, action, &new_axis);
+                press(&mut test, "Cancel");
+                assert_eq!(test.state().state.axis, source.axis);
+                assert!(test.state().state.calibration.is_some());
+            }
+            pick(&mut test, "Spectrum file", &new_axis);
+            if action == "Spectrum file" {
+                press(&mut test, "Replace");
+            }
         }
         let s = &test.state().state;
-        assert_ne!(s.axis.values, source.axis.values);
+        assert_eq!(s.axis.values == source.axis.values, action == "Units");
         assert_eq!(s.calibration.is_none(), reference);
         assert_eq!(
             s.notices

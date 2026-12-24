@@ -106,7 +106,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
             }),
         );
         state.spectrum_path = None;
-        on_tiff_sample_picked(state, path);
+        state.sample_path = Some(path);
         load_all_data(state);
     } else {
         on_hdf5_sample_picked(state, path);
@@ -378,6 +378,7 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
         });
         if previous != state.axis.unit {
             state.unsaved = true;
+            state.check_calibration_axis();
             super::normalize::beamline_changed(state);
         }
     }
@@ -397,27 +398,18 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     ui.add_space(8.0);
-    if let Some(ref data) = state.sample_data {
-        let shape = data.shape();
-        ui.label(
-            egui::RichText::new(format!(
-                "\u{2713} Sample: {} frames, {}×{} px",
-                shape[0], shape[1], shape[2]
-            ))
-            .size(crate::theme::size(ui, 11.0))
-            .color(tc.fg2),
-        );
-    }
-    if let Some(ref data) = state.open_beam_data {
-        let shape = data.shape();
-        ui.label(
-            egui::RichText::new(format!(
-                "\u{2713} Open Beam: {} frames, {}×{} px",
-                shape[0], shape[1], shape[2]
-            ))
-            .size(crate::theme::size(ui, 11.0))
-            .color(tc.fg2),
-        );
+    for (label, data) in [
+        ("Sample", &state.sample_data),
+        ("Open Beam", &state.open_beam_data),
+    ] {
+        if let Some(data) = data {
+            let (n, h, w) = data.dim();
+            ui.label(
+                egui::RichText::new(format!("✓ {label}: {n} frames, {h}×{w} px"))
+                    .size(crate::theme::size(ui, 11.0))
+                    .color(tc.fg2),
+            );
+        }
     }
     if state.expert
         && state.input_mode != InputMode::Hdf5Event
@@ -640,7 +632,6 @@ pub(crate) fn load_hdf5_histogram(state: &mut AppState) {
 
 mod tiff;
 pub(crate) use tiff::load_all_data;
-use tiff::on_tiff_sample_picked;
 pub(crate) use tiff::{on_spectrum_picked, on_tiff_open_beam_picked};
 
 pub(super) fn recorded(data: &nereids_io::nexus::NexusHistogramData) -> nereids_analysis::Geometry {

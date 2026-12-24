@@ -427,7 +427,6 @@ fn commit(
                 crate::edits::checkpoint(s);
             }
             let stale = (s.fm_stale, s.detect_stale);
-            let old = s.reference_axis(op).cloned();
             update(s);
             if op == Calibrate || (op == Pulse && s.calibration.is_none()) {
                 s.notices
@@ -481,7 +480,9 @@ fn commit(
             if loaded {
                 s.cached_session = None;
                 s.unsaved = op != Open;
+                s.notices.active.retain(|v| v.operation == Some(Crash));
                 if op != Open {
+                    s.check_calibration_axis();
                     s.reset_data_pauses();
                     s.pixel_changed = Ok(false);
                     s.map_changed = Ok(false);
@@ -489,10 +490,6 @@ fn commit(
                     s.paused.clear();
                     s.fm_stale = true;
                     s.detect_stale = true;
-                }
-                s.notices.active.retain(|v| v.operation == Some(Crash));
-                if old.zip(s.reference_axis(op)).is_some_and(|(a, b)| a != *b) {
-                    s.discard_calibration();
                 }
             }
             if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {

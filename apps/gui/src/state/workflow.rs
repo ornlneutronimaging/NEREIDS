@@ -40,6 +40,13 @@ pub(crate) enum FitInput {
     RawCounts,
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct CalibrationSource {
+    pub(crate) path: Option<PathBuf>,
+    fallback: Option<Arc<nereids_analysis::Axis>>,
+    factor: usize,
+}
+
 impl AppState {
     pub(crate) fn reference_for(
         &self,
@@ -110,12 +117,19 @@ impl AppState {
         }
     }
 
-    pub(crate) fn apply_calibration(&mut self, c: nereids_physics::calibration::Calibration) {
+    pub(crate) fn apply_calibration(
+        &mut self,
+        c: nereids_physics::calibration::Calibration,
+        report: Option<nereids_analysis::CalibrationReport>,
+    ) {
         self.before_calibration.get_or_insert(self.geometry);
         self.geometry.time_zero_us = Some(c.energy_scale.t0_us);
         self.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
         self.calibration = Some(c);
-        self.calibration_source = self.reference_source.as_ref().map(|(_, p)| p.clone());
+        self.calibration_report = report;
+        self.calibration_source = Default::default();
+        self.calibration_source.path = self.reference_source.as_ref().map(|(_, p)| p.clone());
+        self.check_calibration_axis();
         crate::guided::normalize::beamline_changed(self);
     }
 
@@ -123,7 +137,7 @@ impl AppState {
         self.geometry = self.acquisition_geometry();
         self.before_calibration = None;
         self.calibration = None;
-        self.calibration_source = None;
+        self.calibration_source = Default::default();
         self.calibration_report = None;
         self.notices
             .clear_where(|n| n.action == Some(crate::notice::Action::Calibration));
@@ -131,21 +145,47 @@ impl AppState {
     }
 
     pub(crate) fn other_sample(&self) -> bool {
-        matches!((&self.calibration_source, &self.reference_source),
+        matches!((&self.calibration_source.path, &self.reference_source),
             (Some(foil), Some((_, sample))) if foil != sample)
     }
 
-    pub(crate) fn reference_axis(
-        &self,
-        op: crate::notice::Operation,
-    ) -> Option<&nereids_analysis::Axis> {
-        use crate::notice::Operation::{Axis, Beam, Tiff};
-        (matches!(op, Axis | Beam | Tiff)
-            && self.calibration.is_some()
-            && !self.other_sample()
-            && self.spectrum_path.is_some()
-            && !self.axis.values.is_empty())
-        .then_some(&self.axis)
+    pub(crate) fn check_calibration_axis(&mut self) {
+        if self.calibration.is_none() || self.other_sample() || self.axis.values.is_empty() {
+            return;
+        }
+        let source = &mut self.calibration_source;
+        let report = self
+            .calibration_report
+            .as_ref()
+            .and_then(|r| r.provenance.as_ref());
+        let axis: &nereids_analysis::Axis = match report {
+            Some(p) => &p.axis,
+            None => source
+                .fallback
+                .get_or_insert_with(|| Arc::new(self.axis.clone())),
+        };
+        if self.rebin_applied {
+            if axis == &self.axis {
+                source.factor = self.rebin_factor;
+            }
+            return;
+        }
+        let raw = &self.axis.values;
+        // A project saved after reloading the raw files may only retain the fitted boundaries.
+        if source.factor == 0 && axis.kind == SpectrumValueKind::BinEdges {
+            source.factor = raw
+                .iter()
+                .position(|v| Some(v) == axis.values.get(1))
+                .unwrap_or(1);
+        }
+        let same = if source.factor > 1 {
+            axis.values == nereids_io::reduce::rebin_edges(raw, source.factor)
+        } else {
+            axis.values == *raw
+        };
+        if !same || axis.unit != self.axis.unit || axis.kind != self.axis.kind {
+            self.discard_calibration();
+        }
     }
 
     pub(crate) fn discard_calibration(&mut self) {

@@ -194,39 +194,12 @@ pub(crate) fn load_all_data(state: &mut AppState) {
     }
 }
 
-/// Select the sample TIFF path and invalidate results for the prior sample.
-pub(crate) fn on_tiff_sample_picked(state: &mut AppState, path: std::path::PathBuf) {
-    state.invalidate_results();
-    state.uncertainties = None;
-    state.sample_path = Some(path);
-    state.sample_data = None;
-    state.preparation_error = None;
-    state.normalized = None;
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-    state.detected_total = None;
-    state.energies = None;
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
-    state.load_error = false;
-}
-
 /// Open-beam TIFF stack picked.
 pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.invalidate_results();
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
-    state.preparation_error = None;
-    state.normalized = None;
-    state.dead_pixels = None;
-    state.file_dead_pixels = None;
-    state.detected_dead_pixels = None;
-    state.detected_total = None;
-    state.energies = None;
-    state.pixel_fit_result = None;
-    state.spatial_result = None;
     state.load_error = false;
 }
 
@@ -235,13 +208,9 @@ pub(crate) fn on_spectrum_picked(state: &mut AppState, path: std::path::PathBuf)
     state.invalidate_results();
     state.spectrum_path = Some(path);
     state.axis.unit = nereids_io::spectrum::SpectrumUnit::TofMicroseconds;
-    state.axis.values.clear();
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
-    state.energies = None;
-    state.preparation_error = None;
-    state.normalized = None;
     state.load_error = false;
 }
 

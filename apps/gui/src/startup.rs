@@ -64,8 +64,7 @@ fn fits_embedded_project_in_both_panels() {
     state.reference.densities = vec![Some(0.4)];
     let mut worker = crate::jobs::snapshot(state)();
     let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
-    worker.apply_calibration(calibration);
-    worker.calibration_report = Some(report);
+    worker.apply_calibration(calibration, Some(report));
     check_undetermined(crate::jobs::snapshot(&worker)(), temp.path());
     let mut clear = crate::jobs::snapshot(&worker)();
     clear.clear_calibration();

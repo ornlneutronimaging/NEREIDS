@@ -103,7 +103,7 @@ pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisE
 /// Calibrated energies in eV, with NaN for bins at or before light arrival.
 ///
 /// # Errors
-/// Invalid geometry, an invalid axis or no usable bins.
+/// Invalid geometry, an empty axis, invalid input energies or all bins excluded by light arrival.
 pub fn calibrated_energies(
     axis: &crate::Axis,
     scale: EnergyScale,

@@ -150,6 +150,31 @@ fn open_beam_grid_in_either_load_order() {
                 .contains("TOF bin edges must match at index 1")
         );
     }
+    use nereids_physics::resolution::{GaussianParams, Resolution};
+    let mut calibrated = AppState::default();
+    pick(&mut calibrated, DialogIntent::OpenData, &path);
+    calibrated.apply_calibration(
+        nereids_physics::calibration::Calibration::new(
+            nereids_core::units::EnergyScale::nominal(20.2),
+            Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
+        ),
+        None,
+    );
+    hdf5::File::open_rw(&path)
+        .unwrap()
+        .dataset("entry/histogram/time_of_flight")
+        .unwrap()
+        .write_raw(&[1000., 4000., 9000.])
+        .unwrap();
+    reload(&mut calibrated);
+    assert_eq!(calibrated.axis.values, [1., 4., 9.]);
+    assert!(calibrated.calibration.is_none());
+}
+
+fn reload(s: &mut AppState) {
+    crate::jobs::start(s, crate::notice::Operation::Tiff, tiff::reload);
+    crate::jobs::wait(s);
+    assert!(!s.load_error, "{}", s.notices.latest.detail);
 }
 
 fn reference_measurement(dir: &std::path::Path) {
@@ -365,10 +390,27 @@ pub(crate) fn acquisition_changes(
     let correct = |s: &mut AppState| {
         s.geometry.flight_path_m = Some(10.25);
         s.geometry.time_zero_us = Some(1.5);
-        s.apply_calibration(calibrated.calibration.clone().unwrap());
+        s.apply_calibration(calibrated.calibration.clone().unwrap(), None);
     };
     tiff(&mut transfer);
     correct(&mut transfer);
+    for fit_rebinned in [false, true] {
+        let mut trial = crate::jobs::snapshot(&transfer)();
+        trial.rebin_factor = 2;
+        crate::guided::rebin::start(&mut trial);
+        crate::jobs::wait(&mut trial);
+        assert!(trial.rebin_applied && trial.calibration.is_some());
+        if fit_rebinned {
+            correct(&mut trial);
+        }
+        let old = std::fs::read(&edges).unwrap();
+        reload(&mut trial);
+        assert!(trial.calibration.is_some());
+        std::fs::write(&edges, "1\n2\n3\n4\n5").unwrap();
+        reload(&mut trial);
+        assert!(trial.calibration.is_none());
+        std::fs::write(&edges, old).unwrap();
+    }
     pick(&mut transfer, DialogIntent::OpenData, &histogram);
     assert_eq!(transfer.geometry, calibrated.geometry);
     attach(&mut transfer);

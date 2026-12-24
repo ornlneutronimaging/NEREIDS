@@ -367,6 +367,7 @@ pub(crate) fn undo(s: &mut AppState, redo: bool) {
         }
         let exposure = s.exposure().ok();
         restore(s);
+        s.check_calibration_axis();
         if exposure != s.exposure().ok() {
             s.normalized = None;
         }

@@ -387,6 +387,11 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
+fn set_energies(state: &mut AppState, energies: Vec<f64>) {
+    state.fm_stale |= state.energies.as_ref() != Some(&energies);
+    state.energies = Some(energies);
+}
+
 /// Standard normalization: sample + open beam → transmission.
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
@@ -417,7 +422,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
 
             let n_tof = sample.shape()[0];
             match compute_energies(state, n_tof) {
-                Ok(energies) => state.energies = Some(energies),
+                Ok(energies) => set_energies(state, energies),
                 Err(e) => {
                     state.normalized = None;
                     state.energies = None;
@@ -480,7 +485,7 @@ fn prepare(state: &mut AppState) -> Result<(), nereids_analysis::AnalysisError> 
     state.normalized = Some(Arc::new(
         nereids_analysis::prepare_transmission(&uncertainty, sample)?.into(),
     ));
-    state.energies = Some(energies);
+    set_energies(state, energies);
     if let Some(message) = state.set_detected_dead_pixels(None) {
         state.log_provenance(ProvenanceEventKind::ConfigChanged, message);
     }
@@ -537,7 +542,7 @@ fn normalize_hdf5_with_ob(
         state.log_provenance(ProvenanceEventKind::ConfigChanged, notice);
     }
 
-    state.energies = Some(energies);
+    set_energies(state, energies);
     state.normalized = Some(Arc::new(normalized.into()));
     state.uncertainty_is_estimated = false;
     state.log_provenance(

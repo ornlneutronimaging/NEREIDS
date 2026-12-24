@@ -374,10 +374,13 @@ mod tests {
         s.axis.values = vec![10., 12.];
         s.geometry.flight_path_m = Some(20.);
         s.geometry.time_zero_us = Some(0.);
-        s.apply_calibration(Calibration::new(
-            EnergyScale::nominal(20.2),
-            Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
-        ));
+        s.apply_calibration(
+            Calibration::new(
+                EnergyScale::nominal(20.2),
+                Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
+            ),
+            None,
+        );
         s.fit_energy_scale = true;
         let panel = crate::panel_settings::transmission(&s);
         assert_eq!(panel.flight_path_m.unwrap().start(), 20.);

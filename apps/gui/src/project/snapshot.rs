@@ -134,7 +134,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         endf_library: library_name(state.endf_library).into(),
         data_mode: "linked".into(),
         sample_path: path(&state.sample_path),
-        calibration_source: path(&state.calibration_source),
+        calibration_source: path(&state.calibration_source.path),
         open_beam_path: path(&state.open_beam_path),
         spectrum_path: path(&state.spectrum_path),
         hdf5_path: path(&state.hdf5_path),
