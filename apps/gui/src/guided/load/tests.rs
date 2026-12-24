@@ -348,16 +348,15 @@ pub(crate) fn acquisition_changes(
                 crate::jobs::wait(&mut state);
                 assert_eq!(state.sample_data.as_ref().unwrap().dim().0, 12);
             }
-            assert_eq!(
-                state
-                    .geometry
-                    .flight_path_m
-                    .zip(state.geometry.time_zero_us),
-                Some(expected)
-            );
+            let g = state.geometry;
+            assert_eq!(g.flight_path_m.zip(g.time_zero_us), Some(expected));
             state.geometry.flight_path_m = Some(10.25);
             state.geometry.time_zero_us = Some(1.5);
         }
+        let cache = crate::state::SessionCache::from_state(&state).unwrap();
+        let mut resumed = crate::state::resume_session(&cache);
+        pick(&mut resumed, DialogIntent::OpenData, &events);
+        assert_eq!(resumed.input_mode, InputMode::Hdf5Event);
     }
 
     let mut history = crate::jobs::snapshot(replaced)();
@@ -509,7 +508,10 @@ pub(crate) fn acquisition_changes(
         counts_fit_anorm: false,
         ..Default::default()
     };
-    fresh.counts_settings.spectrum.groups = replaced.counts_settings.spectrum.groups.clone();
+    let spectrum = &mut fresh.counts_settings.spectrum;
+    spectrum.groups = replaced.counts_settings.spectrum.groups.clone();
+    spectrum.calibrate_time_zero = false;
+    spectrum.calibrate_flight_path = false;
     for (s, replay) in [(&mut history, true), (&mut fresh, false)] {
         pick(s, DialogIntent::OpenData, input);
         attach(s);
@@ -563,10 +565,7 @@ pub(crate) fn acquisition_changes(
     assert!(history.calibration.is_none());
     let resolved =
         |s| crate::panel_settings::settings(s, nereids_analysis::FitPath::Counts).unwrap();
-    assert_eq!(
-        serde_json::to_value(resolved(&history)).unwrap(),
-        serde_json::to_value(resolved(&fresh)).unwrap()
-    );
+    assert_eq!(resolved(&history), resolved(&fresh));
 }
 
 fn pick(s: &mut AppState, intent: DialogIntent, path: &std::path::Path) {

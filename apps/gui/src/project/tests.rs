@@ -484,8 +484,8 @@ fn independent_panel_settings_and_session_calibration() {
         for pointer in [
             "/isotope_groups/0/members/0/ratio",
             "/isotope_groups/0/subset/retained_fraction",
-            "/panel_groups/0/0/subset/retained_fraction",
-            "/panel_groups/1/0/subset/retained_fraction",
+            "/panels/0/spectrum/groups/0/subset/retained_fraction",
+            "/panels/1/spectrum/groups/0/subset/retained_fraction",
         ] {
             let mut invalid = legacy.clone();
             *invalid.pointer_mut(pointer).unwrap() = (-2.).into();
@@ -523,8 +523,15 @@ fn independent_panel_settings_and_session_calibration() {
             current.isotope_groups[0].subset.as_ref(),
             natural.subset_info()
         );
-        legacy.as_object_mut().unwrap().remove("panel_groups");
-        legacy.as_object_mut().unwrap().remove("reference");
+        let panels = legacy.as_object_mut().unwrap().remove("panels").unwrap();
+        legacy["panel_groups"] = serde_json::json!([
+            panels[0]["spectrum"]["groups"],
+            panels[1]["spectrum"]["groups"]
+        ]);
+        legacy["isotope_groups"][0]["members"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("z");
         legacy.as_object_mut().unwrap().remove("widths_unset");
         let mut resumed = AppState::default();
         serde_json::from_value::<crate::state::SessionCache>(legacy)
@@ -532,6 +539,11 @@ fn independent_panel_settings_and_session_calibration() {
             .apply_to(&mut resumed);
         assert_eq!(resumed.resolution_mode, ResolutionMode::default());
         assert_eq!(resumed.reference, Default::default());
+        assert_eq!(
+            resumed.transmission_settings.spectrum.groups,
+            loaded.transmission_settings.spectrum.groups
+        );
+        assert_eq!(resumed.isotope_groups[0].members[0].z, 26);
         assert!(
             resumed
                 .notices
@@ -622,8 +634,12 @@ fn resume_and_reopen(state: &mut AppState) {
     state.data_type = Some(DataType::PreNormalized);
     state.fit_temperature = true;
     state.fit_energy_range = Some((1., 4.));
+    state.reference.temperature_k = Some(289.);
+    state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
+    state.reference.densities = vec![Some(0.4)];
     state.set_fit_input(FitInput::RawCounts);
     state.fit_energy_range = Some((2., 5.));
+    state.counts_max_iterations = 173;
     let mut worker = crate::jobs::snapshot(state)();
     worker.resolution_mode = ResolutionMode::Moderator {
         shape: [
@@ -643,10 +659,21 @@ fn resume_and_reopen(state: &mut AppState) {
     for mut s in [resumed, reopened] {
         assert_eq!(s.resolution_mode, worker.resolution_mode);
         assert_eq!(
+            (
+                s.counts_max_iterations,
+                s.normalization_reference_ev,
+                &s.transmission_settings.reference
+            ),
+            (173, Some(12.), &worker.transmission_settings.reference)
+        );
+        assert_eq!(
             (s.temperature_k, s.fit_temperature, s.fit_energy_range),
             (Some(357.), false, Some((2., 5.)))
         );
         s.set_fit_input(FitInput::NormalizedTransmission);
+        assert_eq!(s.normalization_reference_ev, Some(3.));
+        assert_eq!(s.reference.temperature_k, Some(289.));
+        assert_eq!(s.reference.densities, [Some(0.4)]);
         assert_eq!(
             (s.temperature_k, s.fit_temperature, s.fit_energy_range),
             (Some(318.), true, Some((1., 4.)))
