@@ -221,18 +221,18 @@ counts in each bin before normalizing and propagating Poisson uncertainty.
 Both arms use the same exclusions. A pixel with zero open counts can still
 contribute sample counts. A zero summed open beam drops the bin.
 
-A NaN transmission is missing. A zero transmission with zero or NaN
-uncertainty also marks a dead or unmeasured point. Give measured zero-count
-bins a positive uncertainty. Omitting measured zeros can raise a regional
-mean in a deep absorption line. Other zero transmissions remain measurements. Positive infinite uncertainty explicitly omits a point.
-Inside the fit window, infinite transmission or any other invalid uncertainty
-fails a spectrum fit. A map marks the affected pixels as failed. It raises
-an error if every selected pixel of a requested shared region is unusable.
-`a.spectrum` leaves gaps at invalid bins and explains them in `region_warning`.
-On desktop, **Analyze** and **Results** show warnings. The message counts
-bad points and gives the first zero-based (row, column) and one-based bin.
-Correct the file or choose another region, or mask pixels with Python `pixel_mask` or MCP
-`data.dead_pixels` or `data.mask_path`.
+Positive infinite uncertainty omits any point, whatever its transmission.
+NaN transmission is missing, as is zero with zero or NaN uncertainty.
+A measured zero needs positive, finite uncertainty. A negative uncertainty
+makes it invalid. Omitting measured zeros can bias a regional mean upward.
+In the fit window, any remaining infinite transmission or invalid uncertainty
+fails a spectrum fit. Maps flag failed pixels and reject a shared region
+with no usable pixels. `a.spectrum` shows gaps at invalid bins and explains
+them in `region_warning`. Desktop **Analyze** and **Results** show warnings.
+The missing-point warning gives only a count. The invalid-point error also
+gives the first zero-based (row, column) and one-based bin.
+Correct the file, change regions or mask pixels with Python `pixel_mask`
+or MCP `data.dead_pixels` or `data.mask_path`.
 
 Without counts, a region uses the arithmetic mean of pixel transmissions in
 each bin. With more than one selected, unmasked pixel, `region_warning` on the
