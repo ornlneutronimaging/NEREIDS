@@ -190,6 +190,15 @@ when adapting an application.
   from 8.10458528518e-5 to 8.11541229787e-5 atoms/barn (+0.13%). The counts
   fit changes from 2.95966922979e-5 to 2.96023393437e-5 atoms/barn (+0.02%).
 
+## [0.3.1] - 2026-12-24
+
+### Security
+
+- **`hdf5-metno` 0.12.3 → 0.15.5** for
+  [RUSTSEC-2026-0719](https://rustsec.org/advisories/RUSTSEC-2026-0719.html):
+  reading an enum datatype from a crafted HDF5 file could overflow a stack
+  buffer. The bundled HDF5 library moves from 2.0.0 to 2.3.0.
+
 ## [0.3.0] - 2026-07-07
 
 ### Added
