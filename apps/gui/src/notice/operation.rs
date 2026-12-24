@@ -163,7 +163,7 @@ pub(crate) const PROJECT_WARNING: &str = "The project needs attention. Review it
 pub(crate) fn fetch_failed(symbols: &str) -> AnalysisError {
     AnalysisError::Input(
         format!(
-            "Nuclear data could not be retrieved for {symbols}. Retry or choose another library."
+            "Nuclear data could not be retrieved for {symbols}. Choose a library with a cached evaluation or use Load local data in Set up to open an ENDF file or ZIP."
         )
         .into(),
     )

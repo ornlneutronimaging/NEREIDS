@@ -109,6 +109,8 @@ def test_load_endf(monkeypatch, tmp_path):
         iron = nr.load_endf(26, 56, library="jeff3.3")
         assert iron.endf_library == "JEFF-3.3"
         local = nr.load_endf_file(str(folder / "Fe-56.endf"))
+        archive = nr.load_endf_file(str(DATA / "endf/parameters/Fe-56.zip"))
+        assert archive.evaluation["sha256"] == local.evaluation["sha256"]
         digest = hashlib.sha256((folder / "Fe-56.endf").read_bytes()).hexdigest()
         for item in (local, iron):
             assert item.evaluation["sha256"] == digest

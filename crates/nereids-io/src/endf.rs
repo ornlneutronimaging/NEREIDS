@@ -196,10 +196,11 @@ impl EndfRetriever {
         library: EndfLibrary,
         mat: u32,
     ) -> Result<String, EndfRetrievalError> {
-        if let Some(url) = nndc_endf_url(isotope, library)
-            && let Ok(text) = self.fetch_text(&url, false)
-        {
-            return Ok(text);
+        if let Some(url) = nndc_endf_url(isotope, library) {
+            match self.fetch_text(&url, false) {
+                Err(e) if !e.is_remote_access_blocked() => {}
+                result => return result,
+            }
         }
         let zip_filename = library.zip_filename(isotope, mat);
         let url = format!("{IAEA_BASE_URL}/{}/{}", library.url_path(), zip_filename);
@@ -230,11 +231,12 @@ impl EndfRetriever {
             })?;
 
         let status = response.status();
-        if !status.is_success() {
+        let cloudflare_challenge = has_cloudflare_challenge(&response);
+        if cloudflare_challenge || !status.is_success() {
             return Err(DownloadError::Http {
                 url: url.to_string(),
                 status,
-                cloudflare_challenge: has_cloudflare_challenge(&response),
+                cloudflare_challenge,
             });
         }
 
@@ -477,9 +479,11 @@ enum DownloadError {
 impl DownloadError {
     fn into_retrieval_error(self, isotope: &Isotope, library: EndfLibrary) -> EndfRetrievalError {
         match self {
-            Self::Http { status, .. } if status == reqwest::StatusCode::NOT_FOUND => {
-                unavailable(isotope, library)
-            }
+            Self::Http {
+                status: reqwest::StatusCode::NOT_FOUND,
+                cloudflare_challenge: false,
+                ..
+            } => unavailable(isotope, library),
             other => other.into_retrieval_error_for_url(),
         }
     }
@@ -490,17 +494,20 @@ impl DownloadError {
                 url,
                 status,
                 cloudflare_challenge,
-            } if is_access_block_status(status) => EndfRetrievalError::RemoteAccessBlocked {
-                status: status.as_u16(),
-                url,
-                message: if cloudflare_challenge {
-                    "The server returned a Cloudflare managed challenge; stop batch fetches and retry later from a normal browser/network."
-                        .to_string()
-                } else {
-                    "The upstream server denied automated access; stop batch fetches and retry later."
-                        .to_string()
-                },
-            },
+            } if cloudflare_challenge || is_access_block_status(status) => {
+                EndfRetrievalError::RemoteAccessBlocked {
+                    status: status.as_u16(),
+                    url,
+                    message: format!(
+                        "{} Choose a library with a cached evaluation or retry later.",
+                        if cloudflare_challenge {
+                            "Cloudflare requested a browser check."
+                        } else {
+                            "The server denied automated access."
+                        }
+                    ),
+                }
+            }
             Self::Http { url, status, .. } => {
                 EndfRetrievalError::NetworkError(format!("HTTP {status} for {url}"))
             }
@@ -679,6 +686,16 @@ mod tests {
         let error = retriever.get(&fe, lib).unwrap_err();
         assert!(matches!(error, EndfRetrievalError::Io(_)));
         assert!(!error.is_unavailable());
+        for (status, cloudflare_challenge) in [(200, true), (403, false)] {
+            let refused = DownloadError::Http {
+                url: "evaluation".into(),
+                status: reqwest::StatusCode::from_u16(status).unwrap(),
+                cloudflare_challenge,
+            }
+            .into_retrieval_error(&fe, lib);
+            assert!(refused.is_remote_access_blocked());
+            assert!(refused.to_string().contains("cached"));
+        }
     }
 
     #[test]
