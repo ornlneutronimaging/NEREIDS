@@ -193,7 +193,10 @@ pub(crate) fn apply(state: &mut AppState) {
         .any(|p| matches!(p, Free { .. }));
     match state.fit_input {
         FitInput::RawCounts => {
-            state.counts_fit_anorm = matches!(s.normalization[0], Free { .. });
+            // A fitted baseline frees the amplitude regardless of the checkbox.
+            if !state.baseline_enabled {
+                state.counts_fit_anorm = matches!(s.normalization[0], Free { .. });
+            }
             state.counts_max_iterations = state.counts_settings.max_iterations;
         }
         FitInput::NormalizedTransmission => {

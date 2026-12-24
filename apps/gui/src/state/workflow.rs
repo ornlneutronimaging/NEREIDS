@@ -470,7 +470,7 @@ pub(crate) enum PeriodicTableTarget {
 }
 
 /// Pulse family and its input values.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ResolutionMode {
     Moderator {
         shape: [Option<f64>; 6],
@@ -484,7 +484,9 @@ pub(crate) enum ResolutionMode {
     /// Tabulated from a VENUS/FTS resolution file.
     Tabulated {
         path: PathBuf,
+        #[serde(skip)]
         data: Option<Arc<nereids_physics::resolution::TabulatedResolution>>,
+        #[serde(skip)]
         error: Option<String>,
     },
 }

@@ -16,7 +16,6 @@ pub(crate) struct IsotopeEntry {
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
-    #[serde(rename = "density")]
     pub(crate) initial_density: f64,
     #[serde(skip)]
     pub(crate) resonance_data: Option<Arc<ResonanceData>>,
@@ -45,7 +44,6 @@ impl IsotopeEntry {
 /// A group of isotopes sharing one density parameter (e.g., all natural W).
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct IsotopeGroupEntry {
-    #[serde(default)]
     pub(crate) subset: Option<nereids_core::types::SubsetInfo>,
     pub(crate) z: u32,
     pub(crate) name: String,
@@ -57,7 +55,6 @@ pub(crate) struct IsotopeGroupEntry {
 /// State for a single member of an isotope group.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct GroupMemberState {
-    #[serde(default, with = "member_z")]
     pub(crate) z: u32,
     pub(crate) a: u32,
     pub(crate) symbol: String,
@@ -66,17 +63,6 @@ pub(crate) struct GroupMemberState {
     pub(crate) resonance_data: Option<Arc<ResonanceData>>,
     #[serde(skip)]
     pub(crate) endf_status: EndfStatus,
-}
-
-// Early sessions recorded only the group’s atomic number.
-mod member_z {
-    pub fn serialize<S: serde::Serializer>(z: &u32, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_some(z)
-    }
-
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
-        <Option<u32> as serde::Deserialize>::deserialize(d).map(Option::unwrap_or_default)
-    }
 }
 
 impl IsotopeGroupEntry {

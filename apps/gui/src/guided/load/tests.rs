@@ -212,6 +212,12 @@ fn reference_measurement(dir: &std::path::Path) {
         )
     );
     assert_eq!(resumed.reference, state.reference);
+    assert!(!resumed.panels_initialized);
+    resumed.isotope_entries[0].initial_density = 0.25;
+    crate::panel_settings::initialize(&mut resumed);
+    for panel in [&resumed.transmission_settings, &resumed.counts_settings] {
+        assert_eq!(panel.spectrum.groups[0].density.start(), 0.25);
+    }
     resumed.hdf5_path = Some(dir.join("absent.h5"));
     load_hdf5_histogram(&mut resumed);
     assert!(resumed.load_error);
@@ -476,13 +482,6 @@ pub(crate) fn acquisition_changes(
             .iter()
             .any(|n| n.step == GuidedStep::Load && n.summary == reminder)
     );
-    let mut old = serde_json::to_value(&cache).unwrap();
-    assert_eq!(
-        old.as_object_mut().unwrap().remove("calibrated"),
-        Some(true.into())
-    );
-    let older = crate::state::resume_session(&serde_json::from_value(old).unwrap());
-    assert!(!older.notices.latest.detail.contains(reminder));
     assert_eq!(resumed.geometry, typed);
     pick(&mut resumed, DialogIntent::OpenData, &histogram);
     assert_eq!(resumed.geometry, typed);

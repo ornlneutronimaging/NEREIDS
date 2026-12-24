@@ -480,19 +480,19 @@ fn independent_panel_settings_and_session_calibration() {
             cache.isotope_groups[0].subset.as_ref(),
             natural.subset_info()
         );
-        let mut legacy = serde_json::to_value(&cache).unwrap();
+        let saved = serde_json::to_value(&cache).unwrap();
         for pointer in [
             "/isotope_groups/0/members/0/ratio",
             "/isotope_groups/0/subset/retained_fraction",
             "/panels/0/spectrum/groups/0/subset/retained_fraction",
             "/panels/1/spectrum/groups/0/subset/retained_fraction",
         ] {
-            let mut invalid = legacy.clone();
+            let mut invalid = saved.clone();
             *invalid.pointer_mut(pointer).unwrap() = (-2.).into();
             let err = serde_json::from_value::<crate::state::SessionCache>(invalid).unwrap_err();
             assert!(err.to_string().contains("subset"), "{err}");
         }
-        let mut incomplete = legacy.clone();
+        let mut incomplete = saved.clone();
         incomplete["isotope_groups"][0]["subset"]["omitted"]
             .as_array_mut()
             .unwrap()
@@ -521,38 +521,6 @@ fn independent_panel_settings_and_session_calibration() {
         assert_eq!(current.reference_groups, loaded.reference_groups);
         assert_eq!(
             current.isotope_groups[0].subset.as_ref(),
-            natural.subset_info()
-        );
-        let panels = legacy.as_object_mut().unwrap().remove("panels").unwrap();
-        legacy["panel_groups"] = serde_json::json!([
-            panels[0]["spectrum"]["groups"],
-            panels[1]["spectrum"]["groups"]
-        ]);
-        legacy["isotope_groups"][0]["members"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("z");
-        legacy.as_object_mut().unwrap().remove("widths_unset");
-        let mut resumed = AppState::default();
-        serde_json::from_value::<crate::state::SessionCache>(legacy)
-            .unwrap()
-            .apply_to(&mut resumed);
-        assert_eq!(resumed.resolution_mode, ResolutionMode::default());
-        assert_eq!(resumed.reference, Default::default());
-        assert_eq!(
-            resumed.transmission_settings.spectrum.groups,
-            loaded.transmission_settings.spectrum.groups
-        );
-        assert_eq!(resumed.isotope_groups[0].members[0].z, 26);
-        assert!(
-            resumed
-                .notices
-                .latest
-                .detail
-                .contains(AppState::REFERENCE_REQUIRED)
-        );
-        assert_eq!(
-            resumed.isotope_groups[0].subset.as_ref(),
             natural.subset_info()
         );
         loaded.set_fit_input(FitInput::NormalizedTransmission);
@@ -653,8 +621,42 @@ fn resume_and_reopen(state: &mut AppState) {
         grid: (1., 100., 32, 128),
     };
     worker.set_response(Some(true));
+    worker.counts_fit_anorm = false;
+    worker.baseline_enabled = true;
+    for panel in [
+        &mut worker.transmission_settings,
+        &mut worker.counts_settings,
+    ] {
+        panel.spectrum.excluded = vec![true];
+        panel.background_shapes[0] = Some(vec![0.25]);
+        panel.region_nuisance = Some(nereids_core::records::RegionNuisance {
+            included: ndarray::arr2(&[[true]]),
+            normalization: true,
+            background: false,
+            temperature: false,
+        });
+    }
     let saved = crate::state::SessionCache::from_state(&worker).unwrap();
-    let resumed = crate::state::resume_session(&saved);
+    let mut resumed = crate::state::resume_session(&saved);
+    for panel in [&resumed.transmission_settings, &resumed.counts_settings] {
+        assert!(panel.spectrum.excluded.is_empty());
+        assert_eq!(panel.background_shapes, [None, None]);
+        assert!(panel.region_nuisance.is_none());
+    }
+    assert!(resumed.baseline_enabled);
+    resumed.baseline_enabled = false;
+    assert_eq!(
+        crate::panel_settings::counts(&resumed)
+            .spectrum
+            .normalization[0],
+        nereids_analysis::Param::Fixed(1.)
+    );
+    let mut other = crate::jobs::snapshot(&worker)();
+    other.set_fit_input(FitInput::NormalizedTransmission);
+    let inactive = crate::state::SessionCache::from_state(&other).unwrap();
+    let mut switched = crate::state::resume_session(&inactive);
+    switched.set_fit_input(FitInput::RawCounts);
+    assert!(switched.baseline_enabled && !switched.counts_fit_anorm);
     let reopened = reopen(&snapshot_from_state(&resumed), None);
     for mut s in [resumed, reopened] {
         assert_eq!(s.resolution_mode, worker.resolution_mode);

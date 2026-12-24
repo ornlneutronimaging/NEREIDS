@@ -1,159 +1,59 @@
 use super::*;
 use crate::{panel_settings, quantity as q};
 
-fn read_width_flags<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[bool; 2]>, D::Error> {
-    serde::Deserialize::deserialize(d).map(Some)
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+enum SessionVersion {
+    V1,
 }
 
-fn write_width_flags<S: serde::Serializer>(
-    flags: &Option<[bool; 2]>,
-    s: S,
-) -> Result<S::Ok, S::Error> {
-    serde::Serialize::serialize(&flags.unwrap_or_default(), s)
-}
-
-fn read_temperature<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
-    let value: serde_json::Value = serde::Deserialize::deserialize(d)?;
-    Ok(value.as_f64())
-}
-
-/// Preferences and pipeline selections retained across sessions.
+/// Only this session format has a complete settings record for each panel.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SessionCache {
-    pub(crate) fitting_type: Option<FittingType>,
-    pub(crate) data_type: Option<DataType>,
-    pub(crate) input_mode: InputMode,
-    #[serde(default, alias = "solver_method")]
-    pub(crate) fit_input: FitInput,
-    #[serde(default)]
+    version: SessionVersion,
+    fitting_type: FittingType,
+    data_type: DataType,
+    input_mode: InputMode,
+    fit_input: FitInput,
     calibrated: bool,
-    /// Beamline flight path (m).
-    pub(crate) flight_path_m: f64,
-    /// Beamline delay (μs).
-    pub(crate) delay_us: Option<f64>,
-    #[serde(default, deserialize_with = "read_settings")]
-    panels: Option<Panels>,
-    // The individual panel fields are read only from older sessions.
-    #[serde(default, skip_serializing, deserialize_with = "read_temperature")]
-    pub(crate) temperature_k: Option<f64>,
-    #[serde(default, skip_serializing)]
-    temperature_entered: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    geometry: Geometry,
+    #[serde(deserialize_with = "read_settings")]
+    panels: Panels,
+    panels_initialized: bool,
+    counts_fit_anorm: bool,
     reference_source: Option<(InputMode, PathBuf)>,
-    #[serde(default, skip_serializing)]
-    reference: Option<(
-        nereids_analysis::ReferenceValues,
-        Vec<nereids_analysis::FitGroup>,
-    )>,
-    /// Proton charge sample.
-    pub(crate) proton_charge_sample: f64,
-    /// Proton charge open beam.
-    pub(crate) proton_charge_ob: f64,
-    #[serde(default)]
-    exposure_entered: Option<bool>,
-    #[serde(default)]
+    proton_charge_sample: f64,
+    proton_charge_ob: f64,
+    exposure_entered: bool,
     exposure_beam: Option<PathBuf>,
-    /// Isotope list: (z, a, symbol, density, enabled).
-    pub(crate) isotopes: Vec<IsotopeEntry>,
-    /// Selected ENDF library name.
-    pub(crate) endf_library_name: String,
-    #[serde(default)]
+    isotopes: Vec<IsotopeEntry>,
+    endf_library_name: String,
     resolution_enabled: bool,
-    /// Pulse family or explicit no broadening.
-    pub(crate) resolution_kind: String,
-    #[serde(default)]
-    moderator: Option<Moderator>,
-    /// Gaussian Δt (μs), only used when resolution_kind == "gaussian".
-    pub(crate) resolution_delta_t_us: f64,
-    /// Gaussian ΔL (m), only used when resolution_kind == "gaussian".
-    pub(crate) resolution_delta_l_m: f64,
-    #[serde(
-        default,
-        deserialize_with = "read_width_flags",
-        serialize_with = "write_width_flags",
-        skip_serializing_if = "Option::is_none"
-    )]
-    widths_unset: Option<[bool; 2]>,
-    /// Tabulated resolution file path (if applicable).
-    pub(crate) resolution_path: Option<String>,
-    /// Energy rebin factor (1 = no rebinning).
-    #[serde(default = "default_rebin_factor")]
-    pub(crate) rebin_factor: usize,
-    /// Whether rebinning has been applied.
-    #[serde(default)]
-    pub(crate) rebin_applied: bool,
-    #[serde(default, skip_serializing, alias = "background_enabled")]
-    pub(crate) transmission_background: bool,
-    #[serde(default, skip_serializing)]
-    background: Option<[nereids_analysis::Param; 5]>,
-    #[serde(default, skip_serializing)]
-    counts_background: Option<[nereids_analysis::Param; 5]>,
-    #[serde(default, skip_serializing, alias = "kl_background_enabled")]
-    pub(crate) counts_fit_anorm: bool,
-    /// Vary the multiplicative baseline.
-    #[serde(default, skip_serializing)]
-    pub(crate) baseline_enabled: bool,
-    #[serde(default)]
+    resolution_mode: ResolutionMode,
+    rebin_factor: usize,
+    rebin_applied: bool,
     pub(crate) counts_charge_ratio_override: Option<f64>,
-    #[serde(default, skip_serializing)]
-    #[serde(rename = "kl_c_ratio")]
-    legacy_charge_ratio: Option<f64>,
-    /// Fit time-zero and flight-path corrections.
-    #[serde(default)]
-    pub(crate) fit_energy_scale: bool,
-    /// Optional fitted energy interval in eV.
-    #[serde(default, skip_serializing)]
-    pub(crate) fit_energy_range: Option<(f64, f64)>,
-    /// Grouped isotope selections whose resonance data must be fetched on restore.
-    #[serde(default, deserialize_with = "read_groups")]
+    fit_energy_scale: bool,
+    #[serde(deserialize_with = "read_groups")]
     pub(crate) isotope_groups: Vec<IsotopeGroupEntry>,
-    #[serde(default, skip_serializing, deserialize_with = "read_panels")]
-    panel_groups: Option<PanelGroups>,
-    #[serde(default, skip_serializing)]
-    panel_ranges: Option<[PanelRange; 2]>,
-    #[serde(default)]
     temperature_bounds: nereids_io::project::settings::TemperatureBounds,
 }
 
-type Moderator = ([Option<f64>; 6], (f64, f64, usize, usize));
 type Panels = Box<[nereids_analysis::FitSettings; 2]>;
-type PanelRange = (Option<nereids_analysis::Param>, Option<(f64, f64)>);
-type PanelGroups = [Vec<nereids_analysis::FitGroup>; 2];
 
-fn read_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Panels>, D::Error> {
-    let panels: Option<Panels> = serde::Deserialize::deserialize(d)?;
-    if let Some(pair) = &panels {
-        validate_groups::<D::Error>(pair.iter().flat_map(|p| &p.spectrum.groups))?;
-    }
-    Ok(panels)
-}
-
-fn validate_groups<'a, E: serde::de::Error>(
-    groups: impl Iterator<Item = &'a nereids_analysis::FitGroup>,
-) -> Result<(), E> {
-    for group in groups {
+fn read_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Panels, D::Error> {
+    let panels: Panels = serde::Deserialize::deserialize(d)?;
+    for group in panels.iter().flat_map(|p| &p.spectrum.groups) {
         if let Some(info) = &group.subset {
             info.validate_members(&group.members)
                 .map_err(serde::de::Error::custom)?;
         }
     }
-    Ok(())
-}
-
-fn read_panels<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<PanelGroups>, D::Error> {
-    let panels: Option<PanelGroups> = serde::Deserialize::deserialize(d)?;
-    validate_groups::<D::Error>(panels.iter().flatten().flatten())?;
     Ok(panels)
 }
 
 fn read_groups<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<IsotopeGroupEntry>, D::Error> {
-    let mut groups: Vec<IsotopeGroupEntry> = serde::Deserialize::deserialize(d)?;
-    for group in &mut groups {
-        for m in &mut group.members {
-            if m.z == 0 {
-                m.z = group.z;
-            }
-        }
+    let groups: Vec<IsotopeGroupEntry> = serde::Deserialize::deserialize(d)?;
+    for group in &groups {
         if let Some(info) = &group.subset {
             let members: Vec<_> = group.members.iter().map(|m| (m.z, m.a, m.ratio)).collect();
             info.validate_members(&members)
@@ -161,10 +61,6 @@ fn read_groups<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<IsotopeGrou
         }
     }
     Ok(groups)
-}
-
-fn default_rebin_factor() -> usize {
-    1
 }
 
 impl ResolutionMode {
@@ -190,151 +86,71 @@ impl ResolutionMode {
 impl SessionCache {
     /// Build a session cache from the current application state.
     pub(crate) fn from_state(state: &AppState) -> Option<Self> {
-        if state.fitting_type.is_none() || state.data_type.is_none() {
-            return None;
-        }
-        let (kind, dt, dl, resolution_path) = state.resolution_mode.project_fields();
-        let geometry = state.acquisition_geometry();
         Some(Self {
-            fitting_type: state.fitting_type,
-            data_type: state.data_type,
+            version: SessionVersion::V1,
+            fitting_type: state.fitting_type?,
+            data_type: state.data_type?,
             input_mode: state.input_mode,
             fit_input: state.fit_input,
             calibrated: state.calibration.is_some(),
-            flight_path_m: geometry.flight_path_m.unwrap_or_default(),
-            delay_us: geometry.time_zero_us,
-            panels: Some(Box::new(panel_settings::saved(state))),
-            temperature_k: None,
-            temperature_entered: None,
+            geometry: state.acquisition_geometry(),
+            panels: Box::new(panel_settings::saved(state).map(|mut panel| {
+                panel.spectrum.excluded = Vec::new();
+                panel.background_shapes = [None, None];
+                panel.region_nuisance = None;
+                panel
+            })),
+            counts_fit_anorm: state.counts_fit_anorm,
+            panels_initialized: state.panels_initialized,
             reference_source: state.reference_source.clone(),
-            reference: None,
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
-            exposure_entered: Some(state.exposure_entered()),
+            exposure_entered: state.exposure_entered(),
             exposure_beam: state.beam_source().cloned(),
             isotopes: state.isotope_entries.clone(),
             endf_library_name: crate::widgets::design::library_name(state.endf_library).to_string(),
             resolution_enabled: state.resolution_enabled,
-            moderator: match &state.resolution_mode {
-                ResolutionMode::Moderator { shape, grid } => Some((*shape, *grid)),
-                _ => None,
-            },
-            resolution_kind: if matches!(
-                state.transmission_settings.instrument,
-                Some(nereids_analysis::TransmissionInstrument::NoBroadening)
-            ) {
-                "no_broadening".into()
-            } else {
-                kind.into()
-            },
-            widths_unset: Some([dt.is_none(), dl.is_none()]),
-            resolution_delta_t_us: dt.unwrap_or_default(),
-            resolution_delta_l_m: dl.unwrap_or_default(),
-            resolution_path,
+            resolution_mode: state.resolution_mode.clone(),
             rebin_factor: state.rebin_factor,
             rebin_applied: state.rebin_applied,
-            transmission_background: false,
-            background: None,
-            counts_background: None,
-            counts_fit_anorm: false,
-            baseline_enabled: false,
             counts_charge_ratio_override: state.counts_charge_ratio_override,
-            legacy_charge_ratio: None,
             fit_energy_scale: state.fit_energy_scale,
-            fit_energy_range: None,
-            panel_ranges: None,
             temperature_bounds: panel_settings::temperature_bounds(state),
-            panel_groups: None,
             isotope_groups: state.isotope_groups.clone(),
         })
     }
 
-    /// Apply cached settings to app state (restores pipeline + config).
     pub(crate) fn apply_to(&self, state: &mut AppState) {
         state.reference_source = self.reference_source.clone();
         state.exposure_beam = self.exposure_beam.clone();
-        (state.reference, state.reference_groups) = self.reference.clone().unwrap_or_default();
-        let reference = (self.panels.is_none()
-            && self.reference.is_none()
-            && (!self.isotopes.is_empty() || !self.isotope_groups.is_empty()))
-        .then_some(AppState::REFERENCE_REQUIRED);
-        state.fitting_type = self.fitting_type;
-        state.data_type = self.data_type;
+        state.fitting_type = Some(self.fitting_type);
+        state.data_type = Some(self.data_type);
         state.preparation_error = None;
         state.input_mode = self.input_mode;
         state.kind_override = None;
-        state.geometry.flight_path_m = (self.flight_path_m > 0.).then_some(self.flight_path_m);
-        state.geometry.time_zero_us = self.delay_us;
-        let message = nereids_io::project::settings::temperature_notice(
-            self.temperature_k
-                .filter(|_| self.temperature_entered.is_none()),
-            match self.fit_input {
-                FitInput::RawCounts => "Counts",
-                FitInput::NormalizedTransmission => "Transmission",
-            },
-        );
-        let temperature = message.as_deref();
-        state.temperature_k = self
-            .temperature_k
-            .filter(|_| temperature.is_none() && self.temperature_entered != Some(false));
-
+        state.geometry = self.geometry;
         state.isotope_entries.clone_from(&self.isotopes);
         state.isotope_groups.clone_from(&self.isotope_groups);
-
         state.endf_library =
             nereids_io::endf::EndfLibrary::from_name(&self.endf_library_name).unwrap_or_default();
-
         state.fit_input = self.fit_input;
         state.fit_input = state.estimator();
         let change = (self.fit_input != state.fit_input).then(|| state.panel_notice());
-        let change = change.as_deref();
-
-        let dt = self.resolution_delta_t_us;
-        let dl = self.resolution_delta_l_m;
-        let unset = self.widths_unset.unwrap_or([dt == 0. && dl == 0.; 2]);
-        state.resolution_mode = match (self.resolution_kind.as_str(), &self.resolution_path) {
-            ("moderator", _) => self
-                .moderator
-                .map_or_else(ResolutionMode::moderator, |(shape, grid)| {
-                    ResolutionMode::Moderator { shape, grid }
-                }),
-            ("tabulated", Some(path)) => ResolutionMode::Tabulated {
-                path: PathBuf::from(path),
-                data: None,
-                error: None,
-            },
-            _ => ResolutionMode::Gaussian {
-                delta_t_us: (!unset[0]).then_some(dt),
-                delta_l_m: (!unset[1]).then_some(dl),
-            },
-        };
-
-        state.set_response(
-            (self.resolution_enabled || self.resolution_kind == "no_broadening")
-                .then_some(self.resolution_enabled),
-        );
+        state.resolution_mode.clone_from(&self.resolution_mode);
+        state.resolution_enabled = self.resolution_enabled;
         state.rebin_factor = self.rebin_factor;
         state.rebin_applied = self.rebin_applied;
-
-        if let Some(background) = self.counts_background {
-            state.counts_settings.background = background;
-        }
-        if let Some(background) = self.background {
-            state.transmission_settings.background = background;
-        } else if self.transmission_background {
-            state.transmission_settings.background[..3]
-                .fill(nereids_analysis::defaults::background(0., true));
-        }
+        state.fit_energy_scale = self.fit_energy_scale;
+        state.temperature_bounds = self.temperature_bounds;
+        panel_settings::restore(state, (*self.panels).clone());
+        state.panels_initialized = self.panels_initialized;
+        panel_settings::apply(state);
         state.counts_fit_anorm = self.counts_fit_anorm;
-        state.baseline_enabled = self.baseline_enabled;
-        let ratio = self
-            .counts_charge_ratio_override
-            .or_else(|| self.legacy_charge_ratio.filter(|&c| c != 1.0));
         let exposure = state.restore_exposure(
             self.proton_charge_sample,
             self.proton_charge_ob,
-            ratio,
-            self.exposure_entered,
+            self.counts_charge_ratio_override,
+            Some(self.exposure_entered),
         );
         let response = state
             .response_missing()
@@ -342,7 +158,7 @@ impl SessionCache {
         let repeat = self
             .calibrated
             .then_some("The reference calibration is not kept. Calibrate again.");
-        let notices = [repeat, response, exposure, temperature, reference, change];
+        let notices = [repeat, response, exposure, change.as_deref()];
         if let Some(summary) = notices.into_iter().flatten().next() {
             let detail = notices.into_iter().flatten().collect::<Vec<_>>().join("\n");
             state.notices.source = GuidedStep::Load;
@@ -350,41 +166,14 @@ impl SessionCache {
                 .notices
                 .warn(summary, detail, crate::notice::Action::Review);
         }
-        state.fit_energy_scale = self.fit_energy_scale;
-        state.fit_energy_range = self.fit_energy_range;
-        if let Some(panels) = &self.panels {
-            panel_settings::restore(state, (**panels).clone());
-            state.temperature_bounds = self.temperature_bounds;
-            return panel_settings::apply(state);
-        }
-        if let Some([transmission, counts]) = &self.panel_groups {
-            panel_settings::initialize(state);
-            state
-                .transmission_settings
-                .spectrum
-                .groups
-                .clone_from(transmission);
-            state.counts_settings.spectrum.groups.clone_from(counts);
-        }
-        if let Some(ranges) = self.panel_ranges
-            && self.temperature_entered.is_some()
-        {
-            state.temperature_bounds = self.temperature_bounds;
-            let panels = [&mut state.transmission_settings, &mut state.counts_settings];
-            for (panel, range) in panels.into_iter().zip(ranges) {
-                (panel.spectrum.temperature, panel.spectrum.energy_range_ev) = range;
-            }
-            panel_settings::apply_range(state);
-        }
     }
 
     /// Describe the cached workflow and isotope selection.
     pub(crate) fn summary(&self) -> String {
         let data = match self.data_type {
-            Some(DataType::Events) => "Events",
-            Some(DataType::PreNormalized) => q::COUNTS,
-            Some(DataType::Transmission) => q::TRANSMISSION,
-            None => "Unknown",
+            DataType::Events => "Events",
+            DataType::PreNormalized => q::COUNTS,
+            DataType::Transmission => q::TRANSMISSION,
         };
         let n_iso = self.isotopes.iter().filter(|i| i.enabled).count();
         if n_iso > 0 {
@@ -417,37 +206,4 @@ impl eframe::Storage for SessionStorage {
         self.0 = value;
     }
     fn flush(&mut self) {}
-}
-#[cfg(test)]
-pub(crate) fn session_temperature_round_trip(state: &mut AppState) {
-    let mut storage = SessionStorage(String::new());
-    for value in [None, Some(293.6), Some(296.), Some(307.5)] {
-        state.temperature_k = value;
-        let cache = SessionCache::from_state(state).unwrap();
-        eframe::set_value(&mut storage, "session", &cache);
-        let resume = |storage: &SessionStorage| {
-            let mut resumed = AppState::default();
-            eframe::get_value::<SessionCache>(storage, "session")
-                .unwrap()
-                .apply_to(&mut resumed);
-            resumed
-        };
-        assert_eq!(resume(&storage).temperature_k, value);
-        if let Some(t) = value {
-            let mut older = cache;
-            older.panels = None;
-            eframe::set_value(&mut storage, "session", &older);
-            storage.0 = storage
-                .0
-                .replacen('(', &format!("(temperature_k:{t:?},"), 1);
-            assert!(storage.0.contains(&format!("temperature_k:{t:?}")));
-            let resumed = resume(&storage);
-            assert_eq!(resumed.temperature_k, value.filter(|&v| v == 307.5));
-            assert_eq!(
-                resumed.notices.latest.detail.contains(&format!("{t} K")),
-                t != 307.5
-            );
-        }
-    }
-    state.temperature_k = None;
 }
