@@ -265,11 +265,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     });
     ui.add_space(6.);
     let sensitivity = report.and_then(|r| r.counts.as_ref()?.sensitivity.as_ref());
-    if sensitivity.is_some() {
-        ui.label("Robust SE is a two-bin sensitivity to dependence. Neither error gives calibrated intervals under dependence or weak identification.");
-    }
-    let heading = if sensitivity.is_some() {
-        "Value ± Poisson SE"
+    let heading = if let Some(s) = sensitivity {
+        ui.label(&s.note);
+        "Value ± Poisson SE and Robust SE"
     } else {
         "Value ± error"
     };
@@ -284,6 +282,14 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
             ui.end_row();
             if let Some(report) = report {
                 let groups = &report.provenance.settings.spectrum.groups;
+                let show_free = state.expert
+                    || (sensitivity.is_some()
+                        && report
+                            .estimates
+                            .iter()
+                            .filter(|e| e.bound != Bound::Fixed)
+                            .count()
+                            == 1);
                 for (i, e) in report.estimates.iter().enumerate() {
                     let group = groups
                         .iter()
@@ -301,7 +307,13 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                             continue;
                         }
                         (q::PATH.name, q::PATH.unit)
-                    } else if state.expert && e.bound != Bound::Fixed {
+                    } else if e.bound != Bound::Fixed
+                        && let Some(&pair) = nereids_analysis::calibration::MODERATOR_UNITS
+                            .iter()
+                            .find(|(name, _)| e.name == *name)
+                    {
+                        pair
+                    } else if show_free && e.bound != Bound::Fixed {
                         (e.name.as_str(), "")
                     } else {
                         continue;
@@ -319,12 +331,16 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         .filter(|_| !fixed)
                     {
                         ui.vertical(|ui| {
-                            ui.monospace(value);
                             if let Some(se) = t.robust_se {
-                                ui.monospace(format!("Robust SE {}", quantity.value(se)));
+                                ui.monospace(format!("{value}   {}", quantity.value(se)));
                             } else {
-                                ui.label("Robust SE unavailable")
-                                    .on_hover_text(t.reason.as_deref().unwrap_or_default());
+                                ui.monospace(value);
+                                if let Some(reason) = &t.reason {
+                                    ui.label(reason);
+                                }
+                            }
+                            if let Some(n) = t.effective_bins {
+                                ui.label(format!("Effective bins {n:.1}"));
                             }
                         });
                     } else {

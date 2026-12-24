@@ -163,6 +163,7 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
             .map(|p| record(py, p))
             .collect::<PyResult<Vec<_>>>()?,
     )?;
+    d.set_item("moderator_units", analysis::calibration::MODERATOR_UNITS)?;
     d.set_item("moderator_grid", defaults::MODERATOR_GRID)?;
     d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;

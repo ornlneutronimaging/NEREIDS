@@ -407,6 +407,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert ("count_errors" in result) == (case == "counts")
         if case == "counts":
             assert result["count_errors"]["pairs"] == [2, 1]
+            assert "smaller second error" in result["count_errors"]["note"]
+            assert result["count_errors"]["estimates"][0]["unit"] == "atoms/barn"
             assert result["count_errors"]["estimates"][2]["poisson_se"] > 0
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]

@@ -207,10 +207,41 @@ pub struct SensitivityError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountSensitivity {
+    pub note: String,
     pub bins: usize,
     pub pairs: [usize; 2],
     /// In the same order as the estimates.
     pub targets: Vec<SensitivityError>,
+}
+
+impl CountSpectra {
+    pub fn valid_errors(&self, estimates: &[Estimate]) -> bool {
+        let Some(s) = self.sensitivity.as_ref() else {
+            return true;
+        };
+        let n = self.open.len();
+        let free = estimates.iter().filter(|e| e.bound == Bound::Free).count();
+        s.bins <= n
+            && s.pairs
+                .iter()
+                .enumerate()
+                .all(|(k, &pairs)| pairs <= s.bins.saturating_sub(1).min(n.saturating_sub(k + 1)))
+            && s.targets.len() == estimates.len()
+            && s.targets.iter().zip(estimates).all(|(t, e)| {
+                t.effective_bins
+                    .is_none_or(|v| v >= 1. && v <= s.bins as f64)
+                    && match (&t.robust_se, &t.reason) {
+                        (Some(v), None) => {
+                            *v > 0.
+                                && v.is_finite()
+                                && e.bound == Bound::Free
+                                && t.effective_bins.is_some_and(|v| s.support(free, v).is_ok())
+                        }
+                        (None, Some(reason)) => !reason.trim().is_empty(),
+                        _ => false,
+                    }
+            })
+    }
 }
 
 impl CountSensitivity {
@@ -221,9 +252,7 @@ impl CountSensitivity {
             );
         }
         if effective < 10. {
-            return Err(format!(
-                "Only about {effective:.1} bins determine this value. Need at least 10."
-            ));
+            return Err("Fewer than 10 effective bins determine this value.".into());
         }
         Ok(())
     }

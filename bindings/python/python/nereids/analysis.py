@@ -297,11 +297,20 @@ class _Result(_Record):
 class FitReport(_Result):
     @property
     def count_errors(self):
-        """Poisson SE and two-bin sensitivity to dependence, in estimate order."""
+        """Poisson SE and two-bin sensitivity to dependence, in estimate order.
+
+        A smaller second error does not mean a more precise value. Neither
+        error calibrates intervals under dependence or weak identification.
+        """
         sensitivity = getattr(self.counts, "sensitivity", None)
         if sensitivity is None:
             return None
-        return [dict(name=e.name, poisson_se=e.standard_error, robust_se=t.robust_se,
+        units = dict(_policy["moderator_units"])
+        units.update({"temperature": "K", "background coefficient 2": "√eV",
+                      "background coefficient 3": "1/√eV", "background coefficient 5": "√eV"})
+        return [dict(name=e.name, value=e.value,
+                     unit="atoms/barn" if e.name.startswith("density of ") else units.get(e.name, "1"),
+                     poisson_se=e.standard_error, robust_se=t.robust_se,
                      effective_bins=t.effective_bins, reason=t.reason)
                 for e, t in zip(self.estimates, sensitivity.targets, strict=True)]
 

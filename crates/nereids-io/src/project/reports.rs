@@ -37,35 +37,6 @@ pub struct ProjectReports {
     pub calibration: Option<CalibrationReport>,
 }
 
-fn valid_errors(c: &CountSpectra, estimates: &[Estimate]) -> bool {
-    use crate::records::Bound;
-    let Some(s) = c.sensitivity.as_ref() else {
-        return true;
-    };
-    let n = c.open.len();
-    let free = estimates.iter().filter(|e| e.bound == Bound::Free).count();
-    s.bins <= n
-        && s.pairs
-            .iter()
-            .enumerate()
-            .all(|(k, &pairs)| pairs <= s.bins.saturating_sub(1).min(n.saturating_sub(k + 1)))
-        && s.targets.len() == estimates.len()
-        && s.targets.iter().zip(estimates).all(|(t, e)| {
-            t.effective_bins
-                .is_none_or(|v| v >= 1. && v <= s.bins as f64)
-                && match (&t.robust_se, &t.reason) {
-                    (Some(v), None) => {
-                        *v > 0.
-                            && v.is_finite()
-                            && e.bound == Bound::Free
-                            && t.effective_bins.is_some_and(|v| s.support(free, v).is_ok())
-                    }
-                    (None, Some(reason)) => !reason.trim().is_empty(),
-                    _ => false,
-                }
-        })
-}
-
 fn valid_fit(f: &FitReport) -> bool {
     let bins = f.predicted.len();
     let expected_bins = f.provenance.axis.values.len().checked_sub(usize::from(
@@ -85,7 +56,7 @@ fn valid_fit(f: &FitReport) -> bool {
                 ]
                 .into_iter()
                 .all(|len| len == bins)
-                    && valid_errors(c, &f.estimates)
+                    && c.valid_errors(&f.estimates)
             }
             (None, crate::settings::FitPath::Transmission) => true,
             _ => false,

@@ -45,6 +45,7 @@ pub(crate) fn estimate(
             .count()
     });
     let mut report = CountSensitivity {
+        note: "Robust SE measures sensitivity to dependence up to two bins apart. A smaller second error does not mean a more precise value. Neither error gives calibrated intervals under dependence or weak identification.".into(),
         bins,
         pairs,
         targets: Vec::new(),
@@ -139,7 +140,13 @@ pub(crate) fn rescale_width(target: &mut SensitivityError, scale: f64) {
 #[cfg(test)]
 pub(crate) fn dense_check() {
     let h = [1., 0., -1., 0.].map(|x| x / 64.);
-    assert!((error(&h) * (4_f64 / 3.).sqrt() - 1. / 48.).abs() < 1e-15);
+    for (total, expected) in [(720., 0.024072764955161714), (540., 0.03614010987294833)] {
+        let mut adjusted = h;
+        for (x, counts) in adjusted.iter_mut().zip([170., 180., 190., 180.]) {
+            *x *= 720. / (total - counts);
+        }
+        assert!((error(&adjusted) - expected).abs() < 1e-15);
+    }
     let h = [1., -2., 0., 5., 2., -1., 4.];
     let mut dense = 0.;
     for (i, x) in h.iter().enumerate() {

@@ -639,7 +639,11 @@ def _width_error():
 
     mean = engine.predict_bins(*setup(beam, fixed(.4)), expected_open=beam, level=2)[1]
     d, _, c = setup(np.random.default_rng(678).poisson(mean), engine.Param.free(.3, .01, 1.))
-    est = engine.fit(d, engine.Selection.pixel(0, 0), items, c).count_errors[-1]
+    report = engine.fit(d, engine.Selection.pixel(0, 0), items, c)
+    est = report.count_errors[-1]
+    assert (est["name"], est["unit"]) == ("burst width", "µs")
+    assert est["value"] == report.estimates[-1].value
+    assert est["poisson_se"] == report.estimates[-1].standard_error
     # Finite difference in width, while the solver fits squared width.
     assert est["robust_se"] == pytest.approx(.00066037315, rel=1e-4)
     assert est["effective_bins"] == pytest.approx(12.50077, rel=1e-4)
@@ -669,11 +673,12 @@ def test_grouped_fixed_density_has_held_covariance():
                         [(_isotope(), .00015)], family="none", c=1., t0_us=0., flight_path_m=10.,
                         temperature_k=0., fix_densities=True, normalization=[(1., .1, 2.), 0., 0.])
     single = engine.fit(*args)
+    assert "smaller second error" in single.as_dict()["counts"]["sensitivity"]["note"]
     assert single.counts.sensitivity.pairs == [3, 2]
     assert single.count_errors[2]["poisson_se"] == single.estimates[2].standard_error
     assert single.count_errors[2]["robust_se"] is None
     assert single.count_errors[2]["effective_bins"] <= 4
-    assert "Only about" in single.count_errors[2]["reason"]
+    assert "Fewer than 10" in single.count_errors[2]["reason"]
     assert result.provenance.flux_weighting == "open"
     assert result.grid.uniform_fallback_bins == 0
 

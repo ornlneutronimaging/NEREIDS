@@ -219,11 +219,10 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=[estimates[f"Normalization({i})"] for i in range(3)],
                    reference_energy_ev=result.reference_energy_ev, background=[estimates[f"Background({i})"] for i in range(5)])
     if result.counts is not None:
-        if result.count_errors is not None:
+        if (errors := result.count_errors) is not None:
             sensitivity = result.counts.sensitivity
-            summary["count_errors"] = dict(estimates=result.count_errors, bins=sensitivity.bins,
-                pairs=sensitivity.pairs, note="Robust SE is a two-bin sensitivity to dependence. "
-                "Neither error gives calibrated intervals under dependence or weak identification.")
+            summary["count_errors"] = dict(estimates=errors, bins=sensitivity.bins,
+                pairs=sensitivity.pairs, note=sensitivity.note)
         summary["provenance"]["flux_weighting"] = result.provenance.flux_weighting
         summary.update(flux_weighting=result.provenance.flux_weighting, uniform_fallback_bins=result.grid.uniform_fallback_bins,
                        half_deviance=result.counts.half_deviance,

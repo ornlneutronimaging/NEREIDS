@@ -14,7 +14,11 @@ pub(super) fn sensitivity_check() {
     let s = check(&d, &c);
     assert!(
         s.targets[0].robust_se.is_none()
-            && s.targets[0].reason.as_ref().unwrap().contains("Only about")
+            && s.targets[0]
+                .reason
+                .as_ref()
+                .unwrap()
+                .contains("Fewer than 10")
     );
     assert!(s.targets[1].reason.is_some());
     assert!(check(&data(20), &c).targets[0].robust_se.is_none());

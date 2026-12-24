@@ -686,8 +686,8 @@ fn embedded_project_matches_library_calls() {
         )
         .is_ok()
     );
-    let path = dir.path().join("fit.h5");
     project.reports.fit = Some(Arc::new(tf));
+    let path = dir.path().join("fit.h5");
     for (d, settings) in [(&ratios, t), (&d, c)] {
         let mut limited = settings.clone();
         limited.max_iterations = 0;
