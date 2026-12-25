@@ -100,10 +100,15 @@ fn detector_clock_and_selection() {
         ndarray::arr2(&[[true, true]])
     );
     adapters::exposure();
+    let dir = tempfile::tempdir().unwrap();
+    let (project, d, isotopes) = adapters::single_pixel(&dir.path().join("single-pixel.h5"));
+    pooled::check(&isotopes, project.transmission.clone());
+    adapters::configurations(&d, &isotopes, &project.transmission, &project.counts);
 }
 
 #[test]
 fn defaults_and_quality() {
+    parsed::parsed_evaluation_reports_round_trip();
     assert_eq!(
         defaults::markdown(),
         include_str!("../../../docs/guide/src/defaults.md")
@@ -258,47 +263,17 @@ fn embedded_project_matches_library_calls() {
     };
     use nereids_transmission::fit::{TransmissionConfig, TransmissionData, fit_transmission};
     use nereids_transmission::{Instrument, Layout, Normalization, Parameter as T, Role};
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../apps/gui/tests/data/single-pixel.h5");
     let dir = tempfile::tempdir().unwrap();
     let copy = dir.path().join("single-pixel.h5");
-    std::fs::copy(fixture, &copy).unwrap();
-    let mut project = load_project(&copy).unwrap();
-    project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
-    project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
-    let sample = Arc::new(project.sample_data.clone().unwrap());
-    let open = Arc::new(project.open_beam_data.clone().unwrap());
-    let edges = project.measured_edges_us.clone().unwrap();
+    let (mut project, d, isotopes) = adapters::single_pixel(&copy);
+    let rd = isotopes[&(26, 56)].clone();
+    let edges = d.axis.values.clone();
     let times = edges
         .windows(2)
         .map(|w| w[0].midpoint(w[1]))
         .collect::<Vec<_>>();
-    let d = Dataset {
-        axis: Axis {
-            values: edges.clone(),
-            unit: TofMicroseconds,
-            kind: BinEdges,
-        },
-        geometry: Geometry {
-            time_zero_us: Some(project.delay_us),
-            flight_path_m: Some(project.flight_path_m),
-        },
-        incident_flux: None,
-        measurement: Measurement::Counts {
-            sample,
-            open_beam: open,
-            exposure: Exposure::Override(1.),
-        },
-        endf_library: None,
-        detected_count: 0,
-        pixel_mask: None,
-    };
-    let rd = Arc::new(project.endf_cache[0].1.clone());
-    let isotopes = Isotopes::from([((26, 56), rd.clone())]);
     let t = &project.transmission;
     let c = &project.counts;
-    pooled::check(&isotopes, t.clone());
-    adapters::configurations(&d, &isotopes, t, c);
     adapters::descending_spectra(&d, &isotopes, t, &times);
     let selection = Selection::Pixel(0, 0);
     let no_progress = |_: usize, _: usize, _: Option<f64>| false;
