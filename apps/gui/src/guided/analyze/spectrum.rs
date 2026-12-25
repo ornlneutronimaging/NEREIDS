@@ -192,7 +192,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
     }
     .and_then(|fit| fit.report)
-    .filter(|r| matches_selection(r) && r.provenance.axis == state.axis);
+    .filter(|r| matches_selection(r))
+    .filter(|r| super::run::measured_axis(state).is_ok_and(|axis| axis == r.provenance.axis));
     let results = state.guided_step == crate::state::GuidedStep::Results;
     let counts = |r: &nereids_analysis::FitReport| {
         r.provenance.settings.path == nereids_analysis::FitPath::Counts

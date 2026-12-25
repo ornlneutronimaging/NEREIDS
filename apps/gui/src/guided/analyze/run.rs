@@ -106,7 +106,7 @@ pub(crate) fn inspect(
     Ok(())
 }
 
-fn measured_axis(
+pub(super) fn measured_axis(
     state: &AppState,
 ) -> Result<nereids_analysis::Axis, nereids_analysis::AnalysisError> {
     Ok(if state.spectrum_values().is_some() {
