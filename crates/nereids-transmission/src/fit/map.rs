@@ -304,7 +304,11 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         groups: config.groups,
         layout,
     };
-    let shared = Mutex::default();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A free-temperature spectrum can cost about 90 MiB per extra worker.
+    let shared: [Mutex<_>; 3] = Default::default();
+    let pool = control.pixel_workers(count) > shared.len();
+    let next = AtomicUsize::new(0);
     let cache = SharedLevels::default();
     let fixed = matches!(config.layout.temperature_k, Parameter::Fixed(_));
     fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
@@ -323,7 +327,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     control.visit_pixels(
         count,
         |i| (progress.cancel)(i, count),
-        |i, (previous, exceptional): &mut (Vec<bool>, Mutex<_>), local| {
+        |i, (previous, exceptional, slot): &mut (Vec<bool>, Mutex<_>, Option<usize>), local| {
             let values = pixel(i)?;
             let data = data(&axis, &values);
             let domain: Vec<_> = axis
@@ -337,7 +341,10 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
             // A shared last-temperature cache serializes independent temperature searches.
             let common = domain == axis.global;
             let levels = if common && fixed {
-                &shared
+                &shared[0]
+            } else if common && pool {
+                let index = slot.get_or_insert_with(|| next.fetch_add(1, Ordering::Relaxed));
+                &shared[*index % shared.len()]
             } else {
                 if domain != *previous {
                     *exceptional = Mutex::default();
