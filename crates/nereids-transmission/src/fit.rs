@@ -773,6 +773,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            opaque_floor: false,
             remaining_se: fit.remaining_se,
             bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),
             uniform_fallback_bins: 0,

@@ -461,6 +461,7 @@ pub(crate) fn summarize(
         Default::default()
     };
     Ok(CountsFit {
+        opaque_floor: model.opaque_floor(p),
         sensitivity: None,
         remaining_se: fit.remaining_se,
         termination: fit.termination.expect("successful Poisson fit"),

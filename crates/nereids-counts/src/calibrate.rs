@@ -678,6 +678,7 @@ pub(crate) fn fit_reference(
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
     let stats = CalibrationStatistics {
+        opaque_floor: fitted.opaque_floor(&fit.parameters[model.geometry.len()..]),
         remaining_se: fit.remaining_se,
         bound_parameters: crate::types::bound_parameters(&parameter_names, &fit.active_bounds)
             .map(str::to_owned)

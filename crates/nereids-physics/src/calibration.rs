@@ -85,6 +85,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    pub opaque_floor: bool,
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
     pub bound_parameters: Vec<String>,

@@ -505,6 +505,7 @@ pub fn calibrate(
         }
         FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
+    counts::warn_floor(&mut inputs.provenance, stats.opaque_floor);
     let unweighted = inputs.unweighted();
     if unweighted
         && let nereids_physics::calibration::FitStatistic::ChiSquare(value) = stats.statistic

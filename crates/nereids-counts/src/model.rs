@@ -326,6 +326,14 @@ impl<'a> Prepared<'a> {
 }
 
 impl<'a> CountsModel<'a> {
+    pub(crate) fn opaque_floor(&self, p: &[f64]) -> bool {
+        self.data.background[0].is_some()
+            && self.config.background_scales[0].free()
+            && self
+                .prediction_pairs(p, None)
+                .is_ok_and(|pairs| pairs.iter().any(|pair| pair.b > 0. && pair.means().1 == 0.))
+    }
+
     pub(crate) fn minimum_energy_ev(&self) -> f64 {
         self.prepared.minimum_energy_ev
     }

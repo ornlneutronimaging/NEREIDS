@@ -170,6 +170,7 @@ These expected counts also supply the default response weights. Quadrature level
 
 Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
 Supply beam-independent backgrounds in counts per bin through `settings.background_shapes`. The two multipliers in `settings.background_scales` default to one.
+With a free open-beam background, opaque bins can make errors too small. Fix that background or omit those bins.
 
 ### Estimate a sample temperature
 
