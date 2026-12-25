@@ -20,6 +20,8 @@ pub(crate) struct SessionCache {
     panels: Panels,
     panels_initialized: bool,
     counts_fit_anorm: bool,
+    #[serde(default)]
+    pending_sample: Option<(InputMode, PathBuf)>,
     reference_source: Option<(InputMode, PathBuf)>,
     proton_charge_sample: f64,
     proton_charge_ob: f64,
@@ -99,6 +101,7 @@ impl SessionCache {
             })),
             counts_fit_anorm: state.counts_fit_anorm,
             panels_initialized: state.panels_initialized,
+            pending_sample: state.pending_sample.clone(),
             reference_source: state.reference_source.clone(),
             proton_charge_sample: state.proton_charge_sample.unwrap_or_default(),
             proton_charge_ob: state.proton_charge_ob.unwrap_or_default(),
@@ -118,6 +121,7 @@ impl SessionCache {
     }
 
     pub(crate) fn apply_to(&self, state: &mut AppState) {
+        state.pending_sample = self.pending_sample.clone();
         state.reference_source = self.reference_source.clone();
         state.exposure_beam = self.exposure_beam.clone();
         state.fitting_type = Some(self.fitting_type);

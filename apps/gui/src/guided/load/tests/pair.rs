@@ -53,6 +53,21 @@ pub(super) fn estimator(dir: &std::path::Path) {
                 switched.fit_temperature = free;
                 switched.fit_energy_range = Some(window);
             }
+            let mut again = crate::jobs::snapshot(&state)();
+            again.proton_charge_sample = Some(2.);
+            again.proton_charge_ob = Some(3.);
+            again.set_counts_charge_ratio_override(Some(1.));
+            stack("sample.tif", 100.);
+            let beam = stack("beam.tif", 200.);
+            pick(&mut again, DialogIntent::TiffOpenBeam, &beam);
+            assert_eq!(
+                again.proton_charge_sample.zip(again.proton_charge_ob),
+                Some((2., 3.))
+            );
+            assert_eq!(again.counts_charge_ratio_override, Some(1.));
+            assert_eq!(again.sample_data.as_ref().unwrap()[[0, 0, 0]], 100.);
+            stack("sample.tif", 80.);
+            stack("beam.tif", value);
             let saved = crate::state::SessionCache::from_state(&switched).unwrap();
             let mut resumed = crate::state::resume_session(&saved);
             let pick = |s: &mut AppState, intent, file| {
@@ -68,6 +83,10 @@ pub(super) fn estimator(dir: &std::path::Path) {
             };
             pick(&mut resumed, DialogIntent::OpenData, dir.join("sample.tif"));
             assert!(resumed.sample_data.is_some() && resumed.open_beam_data.is_none());
+            let sample = resumed.sample_data.clone().unwrap();
+            let beam = dir.join("fraction.tif");
+            pick(&mut resumed, DialogIntent::TiffOpenBeam, beam);
+            assert!(Arc::ptr_eq(resumed.sample_data.as_ref().unwrap(), &sample));
             on_spectrum_picked(&mut resumed, axis.clone());
             on_tiff_open_beam_picked(&mut resumed, dir.join("whole.tif"));
             crate::jobs::start(&mut resumed, Operation::Tiff, load_all_data);
@@ -99,10 +118,28 @@ pub(super) fn estimator(dir: &std::path::Path) {
             assert!(resumed.notices.latest.summary.contains(resumed.fit_label()));
             let prior = resumed.notices.latest.summary.clone();
             assert!(resumed.notices.active.iter().any(|n| n.summary == prior));
+            resumed.set_counts_charge_ratio_override(Some(1.));
+            assert_eq!(resumed.notices.latest.summary, resumed.fit_label());
+            assert!(
+                resumed
+                    .notices
+                    .active
+                    .iter()
+                    .any(|n| n.action == Some(crate::notice::Action::ReviewFit)
+                        && !n.detail.contains("proton charges"))
+            );
             clear_beam(&mut resumed);
             assert!(!resumed.notices.active.iter().any(|n| n.summary == prior));
             assert!(
                 resumed
+                    .notices
+                    .active
+                    .iter()
+                    .any(|n| n.summary.contains("proton charges"))
+            );
+            resumed.set_counts_charge_ratio_override(Some(1.));
+            assert!(
+                !resumed
                     .notices
                     .active
                     .iter()
@@ -229,5 +266,71 @@ pub(super) fn estimator(dir: &std::path::Path) {
         assert_eq!(restored.fit_input, path);
         assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
         tiff::check_panel_change(&state, stack("transmission.tif", 0.8));
+    }
+}
+
+pub(super) fn pending_events(dir: &std::path::Path, dual: &std::path::Path) {
+    use InputMode::{Hdf5Event, Hdf5Histogram};
+    for kind_override in [Some(Hdf5Event), None] {
+        let mut state = AppState {
+            kind_override,
+            ..Default::default()
+        };
+        pick(&mut state, DialogIntent::OpenData, dual);
+        if kind_override.is_none() {
+            assert_eq!(state.input_mode, Hdf5Histogram);
+            state.reference.temperature_k = Some(312.);
+            state.reference.densities = vec![Some(0.08)];
+            state.geometry.flight_path_m = Some(10.25);
+            select_kind(&mut state, Hdf5Event);
+            let mut back = crate::jobs::snapshot(&state)();
+            select_kind(&mut back, Hdf5Histogram);
+            load_hdf5_histogram(&mut back);
+            assert_eq!(back.reference.temperature_k, Some(312.));
+            assert_eq!(back.reference.densities, [Some(0.08)]);
+            assert_eq!(back.geometry.flight_path_m, Some(10.25));
+        }
+        let saved = crate::state::SessionCache::from_state(&state).unwrap();
+        let mut resumed = crate::state::resume_session(&saved);
+        pick(&mut resumed, DialogIntent::OpenData, dual);
+        assert_eq!(resumed.input_mode, Hdf5Event);
+        if kind_override.is_none() {
+            assert_eq!(resumed.geometry.flight_path_m, Some(10.25));
+            resumed.event_tof_min_us = 400.;
+            resumed.event_tof_max_us = 560.;
+            resumed.event_n_bins = 2;
+            crate::guided::bin::histogram_events(&mut resumed);
+            assert!(resumed.sample_data.is_some());
+            assert_eq!(resumed.reference, Default::default());
+            assert_eq!(resumed.geometry.flight_path_m, None);
+        }
+    }
+    let mut state = AppState::default();
+    pick(&mut state, DialogIntent::OpenData, dual);
+    state.reference.temperature_k = Some(312.);
+    let kept = state.sample_data.clone().unwrap();
+    for (kind, missing) in [
+        (Hdf5Event, "neutrons"),
+        (Hdf5Histogram, "histogram"),
+        (Hdf5Event, "neutrons/x"),
+        (Hdf5Event, "neutrons/y"),
+    ] {
+        let file = dir.join("mismatch.h5");
+        std::fs::copy(dual, &file).unwrap();
+        hdf5::File::open_rw(&file)
+            .unwrap()
+            .unlink(&format!("entry/{missing}"))
+            .unwrap();
+        state.kind_override = Some(kind);
+        state.file_dialogs.inject(DialogIntent::OpenData, file);
+        crate::file_dialog::dispatch_results(&mut state);
+        let Some(crate::edits::Confirm::Replace(_, accept)) = state.confirm.take() else {
+            panic!("expected confirmation")
+        };
+        accept(&mut state);
+        crate::jobs::wait(&mut state);
+        assert!(state.load_error, "{missing}");
+        assert!(Arc::ptr_eq(&kept, state.sample_data.as_ref().unwrap()));
+        assert_eq!(state.reference.temperature_k, Some(312.));
     }
 }

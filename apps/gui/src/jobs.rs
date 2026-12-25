@@ -155,6 +155,7 @@ macro_rules! session {
                 reference,
                 reference_groups,
                 exposure_beam,
+                pending_sample,
                 reference_source,
                 calibration_source,
                 counts_max_iterations,
