@@ -606,7 +606,7 @@ def _execute(manifest, output_dir, max_pixels=None):
         raise
     if notes:
         if output_dir is None:
-            return {"warnings": notes}
+            return {"warnings": notes + result["warnings"]}
         result["provenance"]["time_notes"] = notes
     return result
 

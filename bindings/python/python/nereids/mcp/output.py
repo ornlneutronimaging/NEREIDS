@@ -48,7 +48,7 @@ def publish(manifest, directory, fit):
             "success": True,
             "message": "NEREIDS resonance workflow completed",
             "manifest_path": manifest["manifest_path"],
-            "validation_warnings": result.get("provenance", {}).get("time_notes", []),
+            "validation_warnings": result.get("provenance", {}).get("time_notes", []) + result.get("warnings", []),
             "results": result,
         })
         text = json.dumps(summary, indent=2, allow_nan=False)

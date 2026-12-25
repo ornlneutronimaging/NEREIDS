@@ -123,9 +123,10 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
 
 
 def _counts_calibration(t0_us=(0., -.2, .2), **instrument):
-    calibration, _ = cases.reference(engine.calibrate(*cases.counts("calibrate",
+    calibration, report = cases.reference(engine.calibrate(*cases.counts("calibrate",
         [100, 100], [100, 100], [99., 100., 101.], [(_isotope(), .00015)], temperature_k=0., t0_us=t0_us,
-        c=1., **instrument)))
+        c=1., incident_flux=[(90., 1.), (91., 2.)], **instrument)))
+    assert not report.provenance.as_dict().get("warnings")
     return calibration.as_dict()
 
 

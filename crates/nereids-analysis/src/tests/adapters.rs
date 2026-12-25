@@ -3,11 +3,46 @@ use crate::run::Inputs;
 use nereids_core::units::EnergyScale;
 use nereids_transmission::{Instrument, Parameter as T};
 
+pub(super) fn single_pixel(
+    copy: &std::path::Path,
+) -> (nereids_io::project::ProjectSnapshot, Dataset, Isotopes) {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apps/gui/tests/data/single-pixel.h5");
+    std::fs::copy(fixture, copy).unwrap();
+    let mut project = load_project(copy).unwrap();
+    project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
+    project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
+    let sample = Arc::new(project.sample_data.clone().unwrap());
+    let open = Arc::new(project.open_beam_data.clone().unwrap());
+    let edges = project.measured_edges_us.clone().unwrap();
+    let d = Dataset {
+        axis: Axis {
+            values: edges,
+            unit: TofMicroseconds,
+            kind: BinEdges,
+        },
+        geometry: Geometry {
+            time_zero_us: Some(project.delay_us),
+            flight_path_m: Some(project.flight_path_m),
+        },
+        incident_flux: None,
+        measurement: Measurement::Counts {
+            sample,
+            open_beam: open,
+            exposure: Exposure::Override(1.),
+        },
+        endf_library: None,
+        detected_count: 0,
+        pixel_mask: None,
+    };
+    let rd = Arc::new(project.endf_cache[0].1.clone());
+    let isotopes = Isotopes::from([((26, 56), rd)]);
+    (project, d, isotopes)
+}
+
 pub(super) fn saved_reports(path: &std::path::Path, saved: &nereids_io::project::ProjectSnapshot) {
     use hdf5::types::VarLenUnicode;
     let copy = path.with_file_name("reports.h5");
-    std::fs::copy(path, &copy).unwrap();
-    super::parsed::parsed_evaluation_reports_round_trip();
     let mut example = load_project(path).unwrap();
     let message = crate::report::stop_message(0.002);
     assert!(message.contains("2.0000e-3 standard errors"));

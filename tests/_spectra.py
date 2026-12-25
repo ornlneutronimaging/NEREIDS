@@ -26,6 +26,45 @@ def case(mode, path, values, other, axis, fields):
     return data, selection, items, settings, calibration, progress
 
 
+def check_table_ranges(items, edges, options):
+    import pytest
+    def run(bins, flux, pulse=None, excluded=None):
+        d, sel, iso, cfg, *rest = transmission(
+            "fit", None, [.5]*3, [.001]*3, items, bin_edges_us=bins, incident_flux=flux, **options)
+        if pulse:
+            cfg.instrument = pulse
+        if excluded:
+            cfg.spectrum.excluded = excluded
+        return analysis.fit(d, sel, iso, cfg, *rest).provenance.as_dict().get("warnings", [])
+    short = [(98., 1.), (103., 2.)]
+    with pytest.warns(UserWarning, match="98–103 µs.*Selected centres span 99–105 µs.*held at the end value") as notes:
+        assert len(run(edges[::-1], short)) == 1
+    assert len(notes) == 1
+    values = np.full((3, 1, 1), .5)
+    d, _, iso, cfg, *rest = transmission("map", None, values, values/100, items,
+        bin_edges_us=edges, incident_flux=short, **options)
+    empty = analysis.map(d, [[False]], iso, cfg, *rest)
+    assert not empty.provenance.as_dict().get("warnings")
+    assert not run(edges, short, excluded=[False, False, True])
+    assert not run(edges, [(99., 1.), (101.5, 2.)], excluded=[False, False, True])
+    single = {"Tabulated": dict(energies=[10.], kernels=[([-.2,0.,.2],[0.,1.,0.])],
+        reference_ev=10., width=[analysis.Param.fixed(1.), analysis.Param.fixed(.2)])}
+    assert not run(edges, None, single)
+    assert not run(edges, [(99., 2.), (103., 2.)])
+    assert not run(edges, list(zip((edges[:-1]+edges[1:])/2, [1., 2., 3.])))
+    pulse = {"Measured": {"Tabulated": dict(energies=[40., 50.], kernels=[
+        ([-h, 0., h], [0., 1., 0.]) for h in (.2, .4)])}}
+    with pytest.warns(UserWarning, match="Beam spectrum.*Tabulated pulse covers 40–50 eV.*Selected bin edges span") as notes:
+        assert len(run(edges, short, pulse)) == 1
+    assert len(notes) == 1
+    shape = [analysis.Param.fixed(x) for x in (1., 1., .6, 0., 0., 0.)]
+    grid = {"Moderator": dict(shape=shape, energy_bounds=[40., 50.], grid_shape=[16, 100])}
+    with pytest.warns(UserWarning, match="Moderator grid covers 40–50 eV"):
+        assert len(run(edges, None, grid)) == 1
+    shape[0] = analysis.Param.fixed(0.)
+    assert not run(edges, None, grid)
+
+
 def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
     if isotopes is not None:
         fields["isotopes"] = isotopes

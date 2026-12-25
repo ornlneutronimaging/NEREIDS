@@ -257,3 +257,82 @@ pub(crate) fn fit_axis(
         light_time_note,
     })
 }
+
+pub(crate) fn check_tables(input: &mut crate::run::Inputs<'_>) {
+    let mut bins = input.excluded.iter().enumerate().filter(|(_, x)| !**x);
+    let Some((i, _)) = bins.next() else { return };
+    let j = bins.next_back().map_or(i, |(j, _)| j);
+    let (a, b) = (input.times[i], input.times[j]);
+
+    let p = std::sync::Arc::make_mut(&mut input.provenance);
+    let mut note = String::new();
+    let mut check = |name, unit, [lo, hi]: [f64; 2], x: f64, y: f64, selected| {
+        let (min, max) = (x.min(y), x.max(y));
+        if min < lo - lo.abs() * 1e-12 || max > hi + hi.abs() * 1e-12 {
+            note += &format!(
+                "{name} covers {lo}–{hi} {unit}. Selected {selected} span {min}–{max} {unit}. "
+            );
+        }
+    };
+    if let Some(f) = &p.incident_flux
+        && f.windows(2).any(|w| w[0].1 != w[1].1)
+    {
+        let range = [f[0].0, f[f.len() - 1].0];
+        check("Beam spectrum", "µs", range, a, b, "centres");
+    }
+    if let Some((name, bounds)) = pulse_range(p) {
+        let scale = input.calibration.map_or(input.scale, |c| c.energy_scale);
+        let (times, span) = match &input.edges {
+            Some(v) => ([v[i], v[j + 1]], "bin edges"),
+            None => ([a, b], "centres"),
+        };
+        let [x, y] = times.map(|t| scale.energy_ev(t));
+        check(name, "eV", bounds, x, y, span);
+    }
+    if !note.is_empty() {
+        note.push_str("Outside a table the response is held at the end value.");
+        p.warnings.push(note);
+    }
+}
+
+fn pulse_range(p: &crate::Provenance) -> Option<(&'static str, [f64; 2])> {
+    use crate::Param::Fixed;
+    use L::{Constant, InverseLambda, SqrtE};
+    use nereids_core::records::{SavedLaw as L, SavedResolution as R, TransmissionInstrument as I};
+    let fixed = |l: &L| matches!(l, Constant(_) | SqrtE(0., _) | InverseLambda(_, 0.));
+    let saved = match (&p.calibration, &p.settings.instrument) {
+        (Some(c), _) => Some(&c.resolution),
+        (_, Some(I::Measured(r))) => Some(r),
+        _ => None,
+    };
+    let (e, k, scaled) = if let Some(r) = saved {
+        match r {
+            R::Moderator {
+                alpha: a,
+                storage: s,
+                energy_bounds: b,
+                ..
+            } if !fixed(a) || !fixed(s) => return Some(("Moderator grid", *b)),
+            R::Tabulated { energies, kernels } => (energies, kernels, false),
+            _ => return None,
+        }
+    } else {
+        match &p.settings.instrument {
+            Some(I::Moderator {
+                energy_bounds: b,
+                shape,
+                ..
+            }) if shape[0] != Fixed(0.) => return Some(("Moderator grid", *b)),
+            Some(I::Tabulated {
+                energies,
+                kernels,
+                width,
+                ..
+            }) => (energies, kernels, width[1] != Fixed(0.)),
+            _ => return None,
+        }
+    };
+    k.windows(2)
+        .any(|w| scaled || w[0] != w[1])
+        .then_some(("Tabulated pulse", [*e.first()?, *e.last()?]))
+}

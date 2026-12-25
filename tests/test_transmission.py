@@ -690,6 +690,7 @@ def test_bin_flux_and_orientation():
                 normalization=[(.45, 0., 1.), 0., 0.], background=[0., 0., 1/scale, 0., 0.])
     isotopes = [(isotope[0][0], 0.)]
     flux = [(98., 98.), (107., 107.)]
+    cases.check_table_ranges(isotopes, edges, args)
     nodes, weights = np.polynomial.legendre.leggauss(16)
 
     def expected(knots):

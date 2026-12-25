@@ -107,7 +107,10 @@ impl<'a> Inputs<'a> {
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
-        Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)
+        let mut fit =
+            Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)?;
+        axis::check_tables(&mut fit);
+        Ok(fit)
     }
 
     fn for_operation(
@@ -560,7 +563,10 @@ pub fn map_with_region(
     if !excluded.is_some_and(|cube| cube.outer_iter().any(|bin| coords.iter().any(|&p| bin[p]))) {
         check_estimator(dataset, settings, true)?;
     }
-    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let mut inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    if coords.is_empty() {
+        Arc::make_mut(&mut inputs.provenance).warnings.clear();
+    }
     let mut out = crate::report::empty_map(&inputs, &coords);
     let mut region = RegionalFit::default();
     if !coords.is_empty() {

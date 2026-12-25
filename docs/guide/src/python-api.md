@@ -157,6 +157,13 @@ For a linearly interpolated relative rate on the detector clock, pass
 `incident_flux=[(time_us, rate), ...]` when constructing the dataset.
 Quadrature levels range from 0 to 5.
 
+A fit warns if an explicit beam spectrum, tabulated pulse or moderator grid
+ends inside the selected range. Beyond either end the model holds the last
+available value on that side. Beam rates need to span the selected bin
+centres. Pulse tables and moderator grids are checked at selected edges
+(centres for point data). Constant responses stay quiet. This check can
+miss a pulse tail. It skips calibration because the time scale may move.
+
 For counts the function requires increasing edges and returns expected counts in a `(2, N)` array,
 open beam first and sample second. Both rows are NaN in excluded bins. Supply one nonnegative expected open count per bin before background.
 These expected counts also supply the default response weights. Quadrature levels range from 0 to 3.

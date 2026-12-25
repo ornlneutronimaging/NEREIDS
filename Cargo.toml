@@ -101,3 +101,14 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 opener = { version = "0.8", features = ["reveal"] }
 time = { version = "0.3", default-features = false, features = ["formatting", "macros"] }
 tempfile = "3"
+
+# Speed up the numerical kernels and desktop fixtures in test builds only.
+[profile.test.package]
+nereids-physics = { opt-level = 1 }
+libm = { opt-level = 1 }
+vello_common = { opt-level = 1 }
+read-fonts = { opt-level = 1 }
+skrifa = { opt-level = 1 }
+egui = { opt-level = 1 }
+vello_cpu = { opt-level = 1 }
+hdf5-metno = { opt-level = 1 }

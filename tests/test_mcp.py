@@ -356,6 +356,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
     fit = dict(fix_densities=True, normalization=[(1., .1, 2.), 0., 0.], temperature_k=0.)
     if not is_transmission:
         arrays["pc_ratio"] = 1.
+    if case in {"counts", "counts_map"}:
+        fit["incident_flux"] = [[90., 1.], [91., 2.]]
     if case == "counts_map":
         fit["keep_map_spectra"] = True
     if case == "transmission":
@@ -404,6 +406,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert validation["mode"] == mode
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
+        if not is_transmission:
+            assert "Beam spectrum" in validation["warnings"][0]
         if case == "counts_map":
             fit["isotopes"] = []
             path.write_text("---\n" + json.dumps(config) + "\n---\n")
@@ -614,13 +618,15 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             f["entry"].attrs["flight_path_m"] = 10.
     for mode in ("single_spectrum", "density_map"):
         path = tmp_path / "analysis.json"
-        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data,
-                                        fit=dict(fix_densities=True, temperature_k=0.))))
+        fit = dict(fix_densities=True, temperature_k=0., incident_flux=[[90., 1.], [91., 2.]])
+        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data, fit=fit)))
         with pytest.warns(UserWarning, match="Unit missing"):
             dry = server.process_resonance_dataset(str(path), dry_run=True)
             run = server.process_resonance_dataset(str(path))
         notes = [f"{arm}. Unit missing. Read as nanoseconds." for arm in ("Sample", "Open beam")]
-        assert dry["validation"]["warnings"] == run["validation_warnings"] == notes
+        table, = run["results"]["warnings"]
+        assert "Beam spectrum" in table
+        assert dry["validation"]["warnings"] == run["validation_warnings"] == notes + [table]
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"]["time_notes"] == notes
 
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
