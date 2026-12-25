@@ -130,9 +130,9 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                 state.log_provenance(
                     ProvenanceEventKind::DataLoaded,
                     format!(
-                        "Loaded sample TIFF: {n_frames} frames from {}{}",
-                        path.display(),
+                        "Loaded sample TIFF: {n_frames} frames{} from {}",
                         tiff_load_suffix(&info),
+                        path.display(),
                     ),
                 );
                 state.sample_data = Some(Arc::new(data));
@@ -158,10 +158,9 @@ pub(crate) fn load_all_data(state: &mut AppState) {
                     state.log_provenance(
                         ProvenanceEventKind::DataLoaded,
                         format!(
-                            "Loaded open-beam TIFF: {} frames from {}{}",
+                            "Loaded open-beam TIFF: {} frames{suffix} from {}",
                             data.shape()[0],
                             path.display(),
-                            suffix,
                         ),
                     );
                 }
