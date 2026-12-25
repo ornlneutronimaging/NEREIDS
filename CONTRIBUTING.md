@@ -128,8 +128,9 @@ cargo test --workspace --exclude nereids-python
 4. Open a PR against `next`
 5. PRs go through automated CI and code review before merge
 
-Only `next` receives feature merges. The release branches `qa` and `main`
-advance by fast-forward only. For a candidate, fast-forward `qa` to `next`
+Only `next` receives feature merges. After the owner's
+[one-time transition](docs/guide/src/releases.md#one-time-transition-for-040),
+`qa` and `main` only fast-forward. For a candidate, fast-forward `qa` to `next`
 and push a lightweight RC tag. Hold `next` at that commit through acceptance,
 then fast-forward `main` to it and push the lightweight stable tag to publish.
 All three branches point to the released commit. The manifests already say
