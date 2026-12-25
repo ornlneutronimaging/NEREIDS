@@ -143,7 +143,7 @@ fn check(
         Mode::PickFile if !path.is_file() => Err("Enter the path to an existing file.".into()),
         Mode::PickFolder if !path.is_dir() => Err("Enter the path to an existing folder.".into()),
         Mode::SaveFile => {
-            if text.is_empty() || text.ends_with('/') || path.is_dir() {
+            if text == "~" || matches!(text.rsplit('/').next(), Some("" | "." | "..")) {
                 return Err("Enter a file name.".into());
             }
             if project {
@@ -187,6 +187,18 @@ pub(super) fn exercise() {
     );
     fs::create_dir_all(&nested).unwrap();
     fs::create_dir_all(&other).unwrap();
+    for text in ["", ".", "..", "~", "data/", "data/."] {
+        assert!(check(Mode::SaveFile, folder, text, false).is_err());
+    }
+    for (project, ext) in [(false, "png"), (true, "nrd.h5")] {
+        let target = folder.join(format!("data.{ext}"));
+        assert_eq!(
+            check(Mode::SaveFile, folder, "data", project).unwrap(),
+            (target.clone(), false)
+        );
+        fs::create_dir(target).unwrap();
+        assert!(check(Mode::SaveFile, folder, "data", project).is_err());
+    }
     let file = folder.join("é.txt");
     fs::write(&file, "1").unwrap();
     let d = FileDialogs {

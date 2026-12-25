@@ -272,6 +272,14 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
     std::fs::write(&path, b"original").unwrap();
     dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
     assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    let Some(crate::edits::Confirm::Replace(text, accept)) = state.confirm.take() else {
+        panic!("expected a replacement prompt");
+    };
+    assert!(text.contains(path.to_str().unwrap()));
+    accept(&mut state);
+    crate::jobs::wait(&mut state);
+    assert_eq!(std::fs::read(&path).unwrap(), image);
+    std::fs::write(&path, b"original").unwrap();
     state.file_dialogs.inject(
         DialogIntent::SaveTilePng {
             tile_idx: 0,

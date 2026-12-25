@@ -629,6 +629,8 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
+    let ask_png = matches!(intent, SaveTilePng { replace: false, .. }) && path.is_file();
+    let prompt = ask_png.then(|| format!("Replace the existing file at {}?", path.display()));
     let run = move |s: &mut AppState| {
         crate::jobs::start(s, op, move |state| {
             use crate::guided::load;
@@ -641,7 +643,11 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
                     label,
                     replace,
                 } => crate::guided::result_widgets::save_tile_png(
-                    state, tile_idx, &label, &path, replace,
+                    state,
+                    tile_idx,
+                    &label,
+                    &path,
+                    replace || ask_png,
                 ),
                 InstallLocalEndf { library } => {
                     crate::guided::configure::install_local_endf(state, &path, library)
@@ -674,7 +680,9 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             }
         })
     };
-    if replace && op == Op::Uncertainty {
+    if let Some(text) = prompt {
+        crate::edits::request(state, true, text, run);
+    } else if replace && op == Op::Uncertainty {
         crate::edits::request(
             state,
             true,
