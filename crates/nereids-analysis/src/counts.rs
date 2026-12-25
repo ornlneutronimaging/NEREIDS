@@ -8,6 +8,12 @@ use nereids_counts::{
 use nereids_physics::calibration::CalibrationStatistics;
 use std::sync::Arc;
 
+pub(super) fn warn_floor(p: &mut Arc<Provenance>, opaque: bool) {
+    if opaque {
+        Arc::make_mut(p).warnings.push("The fit predicts zero sample counts in some bins. Fitting the open-beam background may underestimate standard errors. Hold its scale fixed or exclude those bins.".into());
+    }
+}
+
 pub(super) fn error(e: CountsError) -> AnalysisError {
     let no_progress = matches!(e, CountsError::NoProgress(_));
     let detail = e.to_string();
@@ -317,6 +323,7 @@ fn report(selection: Selection, input: &Inputs<'_>, data: &CountsData, f: Counts
         counts: None,
     };
     if !f.expected_open.is_empty() {
+        warn_floor(&mut report.provenance, f.opaque_floor);
         attach_spectra(
             input,
             data,
@@ -553,6 +560,7 @@ pub(super) fn map(
         config.incident_flux = Some(Arc::from(rates.as_slice()));
         provenance.incident_flux = Some(rates);
     }
+    let mut opaque = false;
     let mut done = 0;
     let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
     visit_counts_pixels(
@@ -571,6 +579,7 @@ pub(super) fn map(
             }
             let p = coords[i];
             let result = result.and_then(|(data, fit)| {
+                opaque |= fit.as_ref().is_ok_and(|f| f.opaque_floor);
                 fit.map(|f| report(Selection::Pixel(p.0, p.1), input, &data, f))
                     .map_err(error)
             });
@@ -579,6 +588,7 @@ pub(super) fn map(
         },
     )
     .map_err(error)?;
+    warn_floor(&mut out.provenance, opaque);
     if done == total {
         progress(total, total, None);
     }

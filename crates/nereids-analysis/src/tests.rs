@@ -477,6 +477,31 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(arms.expected_open, direct.expected_open);
     assert_eq!(arms.expected_sample, direct.expected_sample);
     let mask = Array2::from_elem((1, 1), true);
+    let mut foil = d.clone();
+    let mut settings = c.clone();
+    settings.background_shapes[0] = Some(vec![1.; times.len()]);
+    let free = defaults::free(20., Some(0.), Some(100.));
+    for (depth, floor, warn) in [
+        (1100., free, true),
+        (1100., Param::Fixed(20.), false),
+        (2_f64.ln(), free, false),
+    ] {
+        settings.spectrum.groups[0].density = Param::Fixed(depth);
+        settings.background_scales[0] = floor;
+        if let Measurement::Counts { sample, .. } = &mut foil.measurement {
+            Arc::make_mut(sample).fill(if depth > 1. { 0. } else { 40. });
+        }
+        let f = fit(&foil, &selection, &isotopes, &settings, None, &no_progress).unwrap();
+        assert_eq!(
+            f.provenance
+                .warnings
+                .iter()
+                .any(|w| w.contains("open-beam background")),
+            warn
+        );
+        let m = map(&foil, &mask, &isotopes, &settings, None, &no_progress).unwrap();
+        assert_eq!(m.provenance.warnings, f.provenance.warnings);
+    }
     let unweighted_map = map(&unit, &mask, &isotopes, t, None, &no_progress).unwrap();
     let replay = |data: &Dataset| {
         predict_pixel(data, &isotopes, &unweighted_map, 0, 0)
