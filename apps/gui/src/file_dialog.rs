@@ -539,9 +539,27 @@ fn which_on_path(bin: &str) -> bool {
 /// Check the FileChooser interface asynchronously on the session bus.
 #[cfg(target_os = "linux")]
 fn spawn_portal_canary(ctx: Option<egui::Context>) -> std::sync::mpsc::Receiver<CanaryVerdict> {
+    use rustix::{fd::BorrowedFd, fs, io};
+    use std::os::unix::process::CommandExt;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let verdict = match crate::helper("busctl")
+        let mut cmd = std::process::Command::new("busctl");
+        // SAFETY: On Linux x86-64 and aarch64 the child uses only stack storage and raw
+        // syscalls (including Linux-only getdents64). Its private table keeps each borrow valid.
+        unsafe {
+            cmd.pre_exec(|| {
+                let dir = fs::open(c"/proc/self/fd", fs::OFlags::DIRECTORY, fs::Mode::empty())?;
+                let mut buf = [std::mem::MaybeUninit::uninit(); 1024];
+                let mut entries = fs::RawDir::new(dir, &mut buf);
+                while let Some(entry) = entries.next() {
+                    if let Ok(fd @ 3..) = entry?.file_name().to_str().unwrap_or_default().parse() {
+                        io::fcntl_setfd(BorrowedFd::borrow_raw(fd), io::FdFlags::CLOEXEC)?;
+                    }
+                }
+                Ok(())
+            });
+        }
+        let verdict = match cmd
             .args([
                 "--user",
                 "--timeout=2",

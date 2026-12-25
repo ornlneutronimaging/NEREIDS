@@ -30,6 +30,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sysinfo = "0.37"
 dirs = { workspace = true }
+opener = { workspace = true }
 tracing = { workspace = true }
 log = { workspace = true }
 tracing-appender = { workspace = true }
@@ -39,7 +40,6 @@ tempfile = { workspace = true }
 
 # The Linux wheel must avoid a link-time GTK dependency.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-opener = { workspace = true }
 rfd = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
