@@ -568,9 +568,16 @@ fn spawn_portal_canary(ctx: Option<egui::Context>) -> std::sync::mpsc::Receiver<
     rx
 }
 
+fn ensure_png(path: &mut PathBuf) {
+    let name = path.to_string_lossy();
+    if !name.to_ascii_lowercase().ends_with(".png") {
+        path.as_mut_os_string().push(".png");
+    }
+}
+
 /// Apply completed picker requests to their originating operation.
 pub(crate) fn dispatch_results(state: &mut AppState) {
-    let Some((intent, path)) = state.file_dialogs.take_any() else {
+    let Some((intent, mut path)) = state.file_dialogs.take_any() else {
         return;
     };
     use crate::notice::Operation as Op;
@@ -586,7 +593,10 @@ pub(crate) fn dispatch_results(state: &mut AppState) {
             state.export_directory = Some(path);
             return;
         }
-        SaveTilePng { .. } => Op::Export,
+        SaveTilePng { .. } => {
+            ensure_png(&mut path);
+            Op::Export
+        }
         InstallLocalEndf { .. } => Op::Fetch,
         ResolutionFile(_) => Op::Pulse,
         OpenData => {

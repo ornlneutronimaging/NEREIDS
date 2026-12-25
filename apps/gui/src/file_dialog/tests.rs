@@ -262,7 +262,9 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
     };
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("Fe56.png");
-    dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
+    let bare = dir.path().join("Fe56");
+    std::fs::write(&bare, b"untouched").unwrap();
+    dispatch_save_tile_png(&mut state, 0, "Fe56", bare.clone());
     assert!(
         state.notices.latest.detail.starts_with("Saved PNG:"),
         "expected success, got {:?}",
@@ -270,7 +272,7 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
     );
     let image = std::fs::read(&path).unwrap();
     std::fs::write(&path, b"original").unwrap();
-    dispatch_save_tile_png(&mut state, 0, "Fe56", path.clone());
+    dispatch_save_tile_png(&mut state, 0, "Fe56", bare.clone());
     assert_eq!(std::fs::read(&path).unwrap(), b"original");
     let Some(crate::edits::Confirm::Replace(text, accept)) = state.confirm.take() else {
         panic!("expected a replacement prompt");
@@ -279,6 +281,7 @@ fn dispatch_save_tile_png_saves_matching_density_tile() {
     accept(&mut state);
     crate::jobs::wait(&mut state);
     assert_eq!(std::fs::read(&path).unwrap(), image);
+    assert_eq!(std::fs::read(bare).unwrap(), b"untouched");
     std::fs::write(&path, b"original").unwrap();
     state.file_dialogs.inject(
         DialogIntent::SaveTilePng {
@@ -301,14 +304,16 @@ fn dispatch_save_tile_png_temperature_and_invalid_index() {
     };
     let dir = tempfile::tempdir().expect("tempdir");
 
-    let temp_path = dir.path().join("temperature.png");
+    let temp_path = dir.path().join("temperature.tif");
     dispatch_save_tile_png(&mut state, 1, "temperature", temp_path.clone());
     assert!(
         state.notices.latest.detail.starts_with("Saved PNG:"),
         "expected temperature tile at n_density to save, got {:?}",
         state.notices.latest.detail
     );
-    assert!(temp_path.exists());
+    assert!(!temp_path.exists());
+    let png = std::fs::read(dir.path().join("temperature.tif.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
 
     let ghost_path = dir.path().join("ghost.png");
     dispatch_save_tile_png(&mut state, 2, "temperature", ghost_path.clone());

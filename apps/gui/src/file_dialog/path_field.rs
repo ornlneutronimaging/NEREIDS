@@ -148,8 +148,8 @@ fn check(
             }
             if project {
                 path = crate::project::ensure_extension(path);
-            } else if !text.to_ascii_lowercase().ends_with(".png") {
-                path.as_mut_os_string().push(".png");
+            } else {
+                super::ensure_png(&mut path);
             }
             match fs::symlink_metadata(&path) {
                 Ok(_) if path.is_file() => Ok((path, true)),
