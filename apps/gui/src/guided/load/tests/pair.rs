@@ -83,6 +83,10 @@ pub(super) fn estimator(dir: &std::path::Path) {
             };
             pick(&mut resumed, DialogIntent::OpenData, dir.join("sample.tif"));
             assert!(resumed.sample_data.is_some() && resumed.open_beam_data.is_none());
+            let sample = resumed.sample_data.clone().unwrap();
+            let beam = dir.join("fraction.tif");
+            pick(&mut resumed, DialogIntent::TiffOpenBeam, beam);
+            assert!(Arc::ptr_eq(resumed.sample_data.as_ref().unwrap(), &sample));
             on_spectrum_picked(&mut resumed, axis.clone());
             on_tiff_open_beam_picked(&mut resumed, dir.join("whole.tif"));
             crate::jobs::start(&mut resumed, Operation::Tiff, load_all_data);
@@ -275,12 +279,31 @@ pub(super) fn pending_events(dir: &std::path::Path, dual: &std::path::Path) {
         pick(&mut state, DialogIntent::OpenData, dual);
         if kind_override.is_none() {
             assert_eq!(state.input_mode, Hdf5Histogram);
+            state.reference.temperature_k = Some(312.);
+            state.reference.densities = vec![Some(0.08)];
+            state.geometry.flight_path_m = Some(10.25);
             select_kind(&mut state, Hdf5Event);
+            let mut back = crate::jobs::snapshot(&state)();
+            select_kind(&mut back, Hdf5Histogram);
+            load_hdf5_histogram(&mut back);
+            assert_eq!(back.reference.temperature_k, Some(312.));
+            assert_eq!(back.reference.densities, [Some(0.08)]);
+            assert_eq!(back.geometry.flight_path_m, Some(10.25));
         }
         let saved = crate::state::SessionCache::from_state(&state).unwrap();
         let mut resumed = crate::state::resume_session(&saved);
         pick(&mut resumed, DialogIntent::OpenData, dual);
         assert_eq!(resumed.input_mode, Hdf5Event);
+        if kind_override.is_none() {
+            assert_eq!(resumed.geometry.flight_path_m, Some(10.25));
+            resumed.event_tof_min_us = 400.;
+            resumed.event_tof_max_us = 560.;
+            resumed.event_n_bins = 2;
+            crate::guided::bin::histogram_events(&mut resumed);
+            assert!(resumed.sample_data.is_some());
+            assert_eq!(resumed.reference, Default::default());
+            assert_eq!(resumed.geometry.flight_path_m, None);
+        }
     }
     let mut state = AppState::default();
     pick(&mut state, DialogIntent::OpenData, dual);

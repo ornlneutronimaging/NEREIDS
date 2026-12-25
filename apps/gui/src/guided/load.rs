@@ -74,7 +74,7 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
         if kind == InputMode::Hdf5Event
             && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
         {
-            state.sample_loaded(Default::default());
+            state.pending_sample = state.measurement();
         }
     }
 }
@@ -97,8 +97,9 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         return;
     }
     let previous = state
-        .reference_source
+        .pending_sample
         .clone()
+        .or_else(|| state.reference_source.clone())
         .or_else(|| state.measurement());
     state.exposure_beam = state.beam_source().cloned();
     if tiff {

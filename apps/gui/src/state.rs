@@ -89,6 +89,7 @@ pub(crate) struct AppState {
     pub(crate) temperature_k: Option<f64>,
     pub(crate) reference: nereids_analysis::ReferenceValues,
     pub(crate) exposure_beam: Option<PathBuf>,
+    pub(crate) pending_sample: Option<(InputMode, PathBuf)>,
     pub(crate) reference_source: Option<(InputMode, PathBuf)>,
     pub(crate) calibration_source: CalibrationSource,
     pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
@@ -463,6 +464,7 @@ impl AppState {
     }
 
     pub(crate) fn clear_loaded_results(&mut self) {
+        self.pending_sample = None;
         self.selected_pixel = None;
         self.rois.clear();
         self.selected_roi = None;
@@ -634,6 +636,7 @@ impl Default for AppState {
             temperature_k: None,
             reference: Default::default(),
             exposure_beam: None,
+            pending_sample: None,
             reference_source: None,
             calibration_source: Default::default(),
             reference_groups: Vec::new(),

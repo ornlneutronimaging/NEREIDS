@@ -270,7 +270,9 @@ pub(crate) fn load_all_data(state: &mut AppState) {
 /// Open-beam TIFF stack picked.
 pub(crate) fn on_tiff_open_beam_picked(state: &mut AppState, path: std::path::PathBuf) {
     state.invalidate_results();
-    state.sample_data = None;
+    if state.spectrum_path.is_some() {
+        state.sample_data = None;
+    }
     state.open_beam_path = Some(path);
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
