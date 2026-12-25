@@ -12,7 +12,8 @@ from check_sources import sources
 
 MANIFEST = Path("tests/references.toml")
 WORKSPACE = ["--workspace", "--exclude", "nereids-python"]
-PROFILE = ["--profile", "lean", "--build-jobs", "2", *WORKSPACE]
+BUILD_JOBS = "4" if os.environ.get("GITHUB_JOB") == "check" else "2"
+PROFILE = ["--profile", "lean", "--build-jobs", BUILD_JOBS, *WORKSPACE]
 
 
 def tier(reason):
