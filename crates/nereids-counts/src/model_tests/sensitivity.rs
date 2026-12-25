@@ -4,7 +4,6 @@ pub(super) fn sensitivity_check() {
     crate::sensitivity::dense_check();
     zero_beam();
     opaque_floor();
-    cancelled_signal();
     let check = |d: &CountsData, c: &CountsConfig| {
         fit_counts(d, &calibration(), c)
             .unwrap()
@@ -89,31 +88,37 @@ fn opaque_floor() {
     d.background[0] = Some(vec![1.; 4].into());
     let mut c = config();
     c.uniform_flux = true;
-    c.background_scales[0] = Parameter {
-        initial: 25.,
-        lower: 0.,
-        upper: 100.,
-    };
     c.groups[0].density.initial = 0.015;
-    let material = Arc::make_mut(&mut c.groups[0].members[0].0);
-    let xs = material.smooth.get_mut(&1).unwrap();
     let cal = calibration();
     let [a, b] = [3, 2].map(|i| cal.energy_scale.energy_ev(d.bin_edges_us[i]));
-    // At density 0.01 the first two bins have depth 747, then transmission is 1/2 and 1/4.
+    // Two opaque bins followed by transmission of 1/2 and 1/4.
     let w = 100. * 2_f64.ln();
-    xs.points = vec![
-        (0.01, 2. * w),
-        (a, 2. * w),
-        (a + 1e-8, w),
-        (b, w),
-        (b + 1e-8, 74700.),
-        (1000., 74700.),
-    ];
-    xs.boundaries = vec![6];
-    let f = fit_counts(&d, &cal, &c).unwrap();
-    close(f.densities[0], 0.01, 1e-8);
-    close(f.density_errors[0].unwrap(), 0.004164702, 1e-8);
-    close(f.fitted_background[0].unwrap(), 20., 1e-4);
+    for (depth, start) in [(747., 25.), (748., 28.)] {
+        c.background_scales[0] = Parameter {
+            initial: start,
+            lower: 0.,
+            upper: 100.,
+        };
+        let material = Arc::make_mut(&mut c.groups[0].members[0].0);
+        let xs = material.smooth.get_mut(&1).unwrap();
+        xs.points = vec![
+            (0.01, 2. * w),
+            (a, 2. * w),
+            (a + 1e-8, w),
+            (b, w),
+            (b + 1e-8, depth * 100.),
+            (1000., depth * 100.),
+        ];
+        xs.boundaries = vec![6];
+        for bg in [[0.; 5], [1., 0., 0., -1., 0.], [0., 0., 0., 1., 1e6]] {
+            c.background = bg.map(Parameter::fixed);
+            let f = fit_counts(&d, &cal, &c).unwrap();
+            close(f.densities[0], 0.01, 1e-8);
+            close(f.density_errors[0].unwrap(), 0.004164702, 1e-8);
+            close(f.fitted_background[0].unwrap(), 20., 1e-4);
+        }
+    }
+    cancelled_signal();
 }
 
 fn cancelled_signal() {

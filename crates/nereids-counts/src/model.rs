@@ -597,6 +597,8 @@ impl<'a> CountsModel<'a> {
             }
         }
         if derivatives {
+            // The attenuated signal can round to zero before its slopes, independently of background.
+            let signal = project(&direct)?;
             let mut column = |i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
                 let values: Vec<_> = self
                     .prepared
@@ -605,8 +607,10 @@ impl<'a> CountsModel<'a> {
                     .enumerate()
                     .map(|(j, bin)| if bin.is_some() { value(j) } else { 0. })
                     .collect();
-                for (row, v) in jac.iter_mut().zip(project(&values)?) {
-                    row[i] = v;
+                for (j, v) in project(&values)?.into_iter().enumerate() {
+                    if signal[j] != 0. || i >= self.norm_start + 3 {
+                        jac[j][i] = v;
+                    }
                 }
                 Ok(())
             };
@@ -723,16 +727,11 @@ impl<'a> CountsModel<'a> {
         offset: usize,
     ) -> Result<Vec<Vec<f64>>, CountsError> {
         let mut jac = vec![vec![0.; offset + p.len()]; 2 * ratios.len()];
-        let no_background = self.background(p)[..4] == [0.; 4];
         for (i, (pair, row)) in self.pairs(p, ratios, None)?.iter().zip(rows).enumerate() {
             if !self.data.included(i) {
                 continue;
             }
             for (j, v) in row.iter().enumerate() {
-                // Bin integration can round the attenuated mean to zero before its slopes.
-                if no_background && j < offset + self.norm_start + 3 && pair.means().1 == 0. {
-                    continue;
-                }
                 let mut da = 0.;
                 let mut ds = pair.b * v;
                 let mut k = offset + self.detector_start();
