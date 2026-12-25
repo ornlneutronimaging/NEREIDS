@@ -64,6 +64,8 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 ## ENDF Loading
 
 ```python
+import nereids
+
 u238 = nereids.load_endf(92, 238, library="endf8.1")
 u238_local = nereids.load_endf_file("examples/data/u238_ex027.endf")
 ```
@@ -202,22 +204,25 @@ The estimate key `temperature` and its standard error share this definition.
 Reports record it in
 `provenance.temperature_model`.
 
-Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. The example uses a time origin of zero and a 25 m path.
+Use `nereids.analysis` to keep selection, settings and the report together. Consult the [defaults](defaults.md) before migrating scripts. Supply measured geometry and set `settings.spectrum.temperature` explicitly. Fit the [forward model](#forward-modeling) above with the same response and geometry.
 
 ```python
 from nereids import analysis as a
 
-data = a.Dataset.transmission(transmission, sigma, times_us=times_us,
-                              t0_us=0., flight_path_m=25.)
-materials = [(isotope, 0.001)]
+data = a.Dataset.transmission(
+    transmission, np.full_like(transmission, .01), energies_ev=energies,
+    flight_path_m=25., t0_us=0.,
+)
+materials = [(u238, .0008)]
 settings = a.defaults.fit(data, materials)
-settings.instrument = "None"
+settings.instrument = {"Gaussian": [a.Param.fixed(5.), a.Param.fixed(.005), a.Param.fixed(0.)]}
 settings.spectrum.temperature = a.Param.fixed(300.)
 pixel = a.Selection.pixel(0, 0)
 observed = a.spectrum(data, pixel)
 report = a.fit(data, pixel, materials, settings)
 prediction = report.predicted
 record = report.as_dict()
+print(report.estimates[0].value)  # 0.001 atoms/barn
 ```
 
 `report.provenance.endf_library` records the nuclear data library used for a spectrum, a map or a replayed pixel. `load_endf` and `IsotopeGroup.load_endf` attach the library to each `ResonanceData` object. Grouping these evaluations preserves that source.
@@ -513,7 +518,7 @@ folder_stack, info = nereids.load_tiff_folder(
     pixel_policy="reject",  # "reject" | "clip" | "allow" (default "reject")
     return_info=True,       # also return the load-provenance dict
 )
-info["n_chunks"]            # DAQ chunks detected (1 if not chunked)
+info["n_chunks"]            # DAQ chunks detected (0 for unchunked frame names)
 info["chunks_summed"]       # True when they were summed element-wise
 info["n_clipped_pixels"]    # pixels clamped under pixel_policy="clip"
 # full key set: n_files, n_chunks, chunk_ids, chunks_summed,

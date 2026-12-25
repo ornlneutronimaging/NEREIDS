@@ -76,18 +76,18 @@ For detector cubes, pass an inclusion mask to `a.map`. The [density mapping exam
 TIFF and NeXus loaders use the spectral axis first:
 
 ```python
-stack = nereids.load_tiff_stack("transmission_stack.tif")
+stack = nereids.load_tiff_stack("transmission_stack.tif", pixel_policy="allow")
 
 sample = nereids.load_nexus_histogram("sample.nxs")
 open_beam = nereids.load_nexus_histogram("open_beam.nxs")
-energies = nereids.tof_to_energy_centers(
+energy_centers = nereids.tof_to_energy_centers(
     sample.tof_edges_us,
     sample.flight_path_m, delay_us=0.,
 )
 ```
 
-NeXus counts are loaded in ascending TOF order. Reverse axis 0 before fitting
-against the ascending energy centers returned by `tof_to_energy_centers(...)`.
+Keep counts and edges in ascending time order for fitting. For a plot against
+ascending `energy_centers`, reverse axis 0 of the counts.
 The [Data I/O and NeXus/TOF](./data-io.md) chapter covers the full workflow.
 
 ## Detectability Analysis

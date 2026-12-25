@@ -136,7 +136,7 @@ width (1.12 µs = 7 × 0.16 µs). Bin *centers* would sit at
 half-multiples, so `shutter_time` is definitively the frame start (left
 bin edge). Note that PLEIADES's sidecar helper uses these values
 directly as frame TOFs, which differs from the true bin centers by half
-a bin width; NEREIDS uses energies evaluated at time-bin midpoints. A constant
+a bin width. `tof_to_energy_centers` evaluates energies at those midpoints. A constant
 offset of this kind is absorbed by the fitted t₀ in the energy-scale
 fit.
 
@@ -193,7 +193,7 @@ meta = nereids.probe_nexus("sample.nxs")
 print(meta.has_histogram, meta.has_events, meta.flight_path_m)
 ```
 
-Use `load_nexus_histogram(...)` for pre-histogrammed data:
+This example uses paired histograms with measured time-bin edges.
 
 ```python
 sample = nereids.load_nexus_histogram("sample.nxs")
@@ -206,7 +206,7 @@ The loader reads VENUS/rustpix-style histogram data from
 `/entry/histogram/counts` and returns:
 
 - `counts`: `float64` array with shape `(n_tof, height, width)`.
-- `tof_edges_us`: ascending TOF bin edges in microseconds.
+- `tof_edges_us`: ascending time edges in microseconds, or `None` if only centres are recorded in `tof_centers_us`.
 - `flight_path_m`: optional file metadata.
 - `dead_pixels`: optional `(height, width)` mask.
 
@@ -280,10 +280,8 @@ non-finite entries, decreasing timestamps) raises `ValueError`.
 
 ## TOF Edges to Energy Centers
 
-NeXus loaders return counts in ascending TOF order. Neutron energy decreases
-as TOF increases, so direct TOF-bin conversion would be descending in energy.
-`tof_to_energy_centers(...)` returns ascending energy centers suitable for
-NEREIDS fitting:
+NeXus counts are in ascending time order. For a plot against ascending
+energy centers, reverse axis 0 of the counts.
 
 ```python
 flight_path_m = sample.flight_path_m
@@ -294,13 +292,15 @@ energies = nereids.tof_to_energy_centers(
 )
 ```
 
-Pass raw NeXus counts in increasing time order with their measured edges.
+Fit raw NeXus counts in increasing time order with their measured edges. This example assumes equal exposures and negligible instrument broadening.
 
 ```python
 from nereids import analysis as a
 
+nereids.require_matching_edges(sample.tof_edges_us, open_beam.tof_edges_us)
+u238 = nereids.load_endf(92, 238)
 data = a.Dataset.counts(sample.counts, open_beam.counts, sample.tof_edges_us,
-                        t0_us=0., flight_path_m=flight_path_m, exposure_ratio=charge_ratio)
+                        t0_us=0., flight_path_m=flight_path_m, exposure_ratio=1.)
 materials = [(u238, .0005)]
 settings = a.defaults.fit(data, materials)
 settings.instrument = "None"

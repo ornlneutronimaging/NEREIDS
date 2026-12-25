@@ -150,9 +150,8 @@ calibrant yields a contaminated, non-transferable result:
 
 ## Guidance
 
-- **Density / isotopic characterization** is robust to the resolution-model
-  choice; **temperature** is sensitive — calibrate carefully before trusting a
-  fitted temperature.
+- An incorrect response can bias both density and temperature even when the
+  fit converges. Check the fit against a reference of known density.
 - **The resolution *width* is well-determined; the resolution *family* is not,
   from a calibrant alone.** The moderator kernel is anchored at
   emission. Its pulse is zero for negative delays. The fit uses the time

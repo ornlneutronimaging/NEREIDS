@@ -131,7 +131,7 @@ Minimal spectrum manifest:
     "isotopes": [
       {"isotope": "Hf-177", "endf_file": "Hf-177.endf", "initial_density": 1e-5}
     ],
-    "fit": {"max_iter": 100},
+    "fit": {"temperature_k": 293.6, "max_iter": 100},
     "resolution": {
       "kind": "gaussian",
       "flight_path_m": 25.0,
@@ -191,13 +191,17 @@ times_us = [nereids.energy_to_tof(e, 25.) for e in energies]
 from nereids import analysis as a
 
 data = a.Dataset.transmission(trans_3d, sigma_3d, times_us=times_us, t0_us=0., flight_path_m=25.)
-materials = [(u238, 0.005), (fe56, 0.01)]
+materials = [(u238, 0.004), (fe56, 0.008)]
 settings = a.defaults.fit(data, materials)
 settings.instrument = "None"
 settings.spectrum.temperature = a.Param.fixed(293.6)
 result = a.map(data, a.Selection.region([]), materials, settings)
 print(result.status_counts.as_dict())
+for name in ("density of U-238", "density of Fe-56"):
+    print(name, result.estimates[name].value)
 ```
+
+All 16 pixels should give 0.005 atoms/barn for U-238 and 0.01 for Fe-56.
 
 See the [examples/notebooks/](examples/notebooks/) directory for 19 tutorial
 notebooks covering foundations, building blocks, workflows, and applications.
