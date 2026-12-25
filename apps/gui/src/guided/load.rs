@@ -97,7 +97,7 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         .or_else(|| state.measurement());
     state.exposure_beam = state.beam_source().cloned();
     if tiff {
-        let transmission = name.contains("transmission") || name.contains("normalized");
+        let transmission = tiff::transmission_word(&name).is_some();
         select_kind(
             state,
             state.kind_override.unwrap_or(if transmission {
@@ -187,6 +187,13 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         } else {
             &state.hdf5_path
         });
+        if tiff
+            && state.sample_path.is_some()
+            && state.kind_override.is_none()
+            && state.project_file_path.is_none()
+        {
+            tiff::kind_hint(ui, kind, &name);
+        }
         ui.horizontal(|ui| {
             if design::field(ui, "Sample", "", "", |ui| ui.button("Choose sample")).clicked() {
                 choose_sample(state);
@@ -364,12 +371,8 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(path.file_name().unwrap_or_default().to_string_lossy());
         }
     });
-    if state.input_mode == InputMode::TransmissionTiff
-        && state
-            .spectrum_path
-            .as_deref()
-            .is_some_and(|p| !tiff::is_frame_starts(p))
-    {
+    let starts = state.spectrum_path.as_deref().map(tiff::is_frame_starts);
+    if state.input_mode == InputMode::TransmissionTiff && starts == Some(false) {
         use nereids_io::spectrum::SpectrumUnit;
         let previous = state.axis.unit;
         ui.horizontal(|ui| {
@@ -387,12 +390,8 @@ fn spectrum_section(ui: &mut egui::Ui, state: &mut AppState) {
             super::normalize::beamline_changed(state);
         }
     }
-    if let Some(vals) = state.spectrum_values() {
-        ui.label(
-            egui::RichText::new(format!("Parsed: {} values", vals.len()))
-                .size(crate::theme::size(ui, 10.0))
-                .color(ThemeColors::from_ctx(ui.ctx()).fg2),
-        );
+    if let Some(starts) = starts {
+        tiff::axis_hint(ui, state, starts);
     }
 }
 

@@ -222,10 +222,69 @@ fn measured_tiff_axis_and_normalization() {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let edges = fixture::normalization_files(dir.path());
+    let sample = dir.path().join("normalized.tif");
+    std::fs::copy(dir.path().join("sample.tif"), &sample).unwrap();
+    for (name, units, values) in [
+        (
+            "times_Spectra.txt",
+            "frame starts in seconds",
+            "5 bin edges from 97000000 to 101000000 µs",
+        ),
+        (
+            "times.txt",
+            "Using microseconds for a plain list",
+            "4 bin centres from 97 to 100 µs",
+        ),
+    ] {
+        let mut test = start();
+        let times = dir.path().join(name);
+        std::fs::write(&times, "97\n98\n99\n100\n").unwrap();
+        step(&mut test, GuidedStep::Load);
+        pick(&mut test, "Choose sample", &sample);
+        test.get_by_label_contains("name contains ‘normalized’");
+        pick(&mut test, "Spectrum file", &times);
+        test.get_by_label_contains(units);
+        test.get_by_label(values);
+        if name == "times.txt" {
+            activate(&mut test, Role::RadioButton, "Energy (eV)");
+            test.get_by_label("4 bin centres from 97 to 100 eV");
+            activate(&mut test, Role::RadioButton, "Time (µs)");
+            pick(
+                &mut test,
+                "Supply uncertainties",
+                &dir.path().join("open.tif"),
+            );
+            step(&mut test, GuidedStep::Configure);
+            number(&mut test, "Flight path", 25.);
+            number(&mut test, "Time origin", 100.);
+            step(&mut test, GuidedStep::Load);
+            test.get_by_label_contains("No bin starts after light arrives");
+            test.state_mut().state.expert = true;
+            activate(&mut test, Role::RadioButton, "Energy (eV)");
+            std::fs::write(&times, "97\n98\n99\n").unwrap();
+            press(&mut test, "Reload files");
+            dispatch(&mut test, Role::Button, "Replace");
+            test.get_by_label_contains("times.txt has the wrong number of rows. Use one centre");
+        }
+    }
+    let mut refused = start();
+    step(&mut refused, GuidedStep::Load);
+    pick(&mut refused, "Choose sample", &sample);
+    let wrong = dir.path().join("run_Spectra.txt");
+    std::fs::copy(&edges, &wrong).unwrap();
+    feedback::pick_path(&mut refused, "Spectrum file", &wrong);
+    refused.get_by_label_contains(
+        "run_Spectra.txt has the wrong number of rows. Assumed frame starts in seconds",
+    );
+    refused.get_by_label_contains("choose a copy named run.txt");
+    assert!(refused.state().state.load_error);
     step(&mut gui, GuidedStep::Load);
     pick(&mut gui, "Choose sample", &dir.path().join("sample.tif"));
     pick(&mut gui, "Choose open beam", &dir.path().join("open.tif"));
     pick(&mut gui, "Spectrum file", &edges);
+    gui.get_by_label_contains("Assumed counts");
+    gui.get_by_label_contains("Assumed microseconds for a plain list");
+    gui.get_by_label_contains("5 bin edges from");
     assert!(!gui.state().state.load_error);
     press(&mut gui, "Continue to Set up");
     number(&mut gui, "Flight path", fixture::PATH_M);
