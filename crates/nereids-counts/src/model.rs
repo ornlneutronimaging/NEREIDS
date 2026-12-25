@@ -728,6 +728,10 @@ impl<'a> CountsModel<'a> {
                 continue;
             }
             for (j, v) in row.iter().enumerate() {
+                // Bin integration can round the attenuated mean to zero before its slopes.
+                if j < offset + self.norm_start + 3 && pair.means().1 == 0. {
+                    continue;
+                }
                 let mut da = 0.;
                 let mut ds = pair.b * v;
                 let mut k = offset + self.detector_start();
