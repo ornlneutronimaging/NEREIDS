@@ -58,7 +58,7 @@ def load_tiff_stack(path, pixel_policy="reject"):
 def load_tiff_folder(folder, pattern=None, sum_chunks=True, pixel_policy="reject", *, return_info=False):
     """Load single-frame TIFFs in detector frame order.
 
-    Matching chunk and frame indices sort numerically. Other folders use filename order. Warnings report summed chunks, mixed or incomplete frame sets, and clipped pixels.
+    Multiple files need a common prefix and numeric frame indices. Chunk and frame indices sort numerically. Warnings report summed chunks, inconsistent chunk contents and clipped pixels.
 
     Parameters
     ----------
@@ -87,7 +87,7 @@ def load_tiff_folder(folder, pattern=None, sum_chunks=True, pixel_policy="reject
         The path exists and is a file.
 
     ValueError
-        The frame dimensions, pixel policy or pixel values are invalid, or the requested chunk sum has inconsistent frames.
+        Filenames are ambiguous, frame dimensions, pixel policy or values are invalid, or the requested chunk sum has inconsistent frames.
 
     OSError
         Reading or decoding a frame failed.

@@ -192,7 +192,7 @@ and moderator pulse width.
 
 - Module: [`resolution`](api/nereids_physics/resolution/)
 - SAMMY reference: `convolution/` module, manual Sec. III.C
-- Supports: Gaussian convolution, Gaussian + exponential tail, tabulated resolution functions
+- Supports: Gaussian convolution, Gaussian + exponential tail, tabulated resolution functions and the Ikeda–Carpenter moderator model
 
 ## Transmission Model
 
@@ -235,7 +235,7 @@ is binomial with probability \(r/(1+r)\). With count templates the beam
 estimate is the larger root of the likelihood score equation or zero at the boundary.
 
 The response average uses the observed, already broadened open-beam rate.
-This weighting is exact when the beam is smooth across a resolution width.
+This approximation assumes a smooth beam across each resolution width.
 Each bin contributes one signed square root of the paired Poisson deviance.
 Degrees of freedom equal the number of supported bins minus the number of
 free fit parameters after profiling. An included bin has support if either

@@ -1,7 +1,7 @@
 # Fit a spectrum and inspect a map
 
 This walkthrough starts with a sample stack and a matching open beam. The example
-uses simulated counts for Fe-56 and F-19 on a 16 × 16 detector with 240 time
+uses synthetic Fe-56 and F-19 resonances on a 16 × 16 detector with 240 time
 bins. Use your own acquisition settings for measured data.
 
 ## Home
@@ -45,7 +45,9 @@ Enter the **Flight path** in metres and **Time origin** in microseconds.
 The example uses 25 m and 2 µs. Choose **Add Isotope...**, select Fe and
 Fe-56, then choose **Add selected**. Open **Add isotope or element** and choose
 **Add Element...** for natural fluorine. Select F and choose **Add F Group**.
-Wait for both entries to say **Loaded**.
+Wait for both entries to say **Loaded**. The desktop loads library evaluations.
+The gallery uses synthetic Fe-56 and F-19 lines at 48 and 58 eV respectively,
+so these steps alone will give different curves.
 
 **Family** starts blank. Choose a response to continue. Select **None**
 only when you intend to fit without broadening. If a project or session has
@@ -98,7 +100,9 @@ If a saved input has no entry marker and holds a preset of 296 K or
 value to confirm it or supply another temperature. A free start stays free
 with its saved bounds. Completed fits retain their recorded temperatures.
 
-Enter **Free-gas effective temperature** in kelvin. Leave it fixed or select **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
+Enter **Free-gas effective temperature** in kelvin. The simulation uses 296 K.
+The screenshot shows 293.6 K. Leave the temperature fixed or select
+**Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
@@ -125,7 +129,8 @@ structure the model missed and **Provenance** for the settings used.
 
 Return to **Analyze**, set the target to **Map** and choose **Fit map**.
 When both results are available, use **View** to switch between **Single fit**
-and **Map**. In the map view, select an isotope in **Map** to inspect its density.
+and **Map**. Select an isotope in **Map** to inspect its density. In the gallery simulation,
+Fe-56 averages about 0.00025 atoms/barn on the left and 0.00065 on the right.
 Choose **Fit status** and select a pixel to read its status. **Summary**
 reports convergence across the detector.
 

@@ -61,12 +61,11 @@ counts_map = density_map(a.Dataset.counts(sample.counts, beam.counts, edges, exp
 
 The desktop and Markdown report show how many pixels reached each limit. The temperature mean and standard deviation use only converged, determined, free temperatures away from limits. Both are absent if none qualify. Zero densities still count in the density mean. Desktop exports include `limit_counts` in `fit-settings.json`. HDF5 also stores `temperature_standard_error` and an `at_limit_<parameter>` mask for each affected parameter.
 
-For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use the bin-center times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
+For the transmission path, normalize with the two exposure values and pass the measured standard deviations. Use time centres for point samples and edges for counts summed over bins. Supply times in microseconds and keep both arrays in detector order. A transmission reference with known density and uncertainties can also be calibrated with `a.calibrate`.
 
 ```python
 transmission, sigma = nr.normalize(sample.counts, beam.counts, 1., 1.)
-times = (edges[1:] + edges[:-1]) / 2
-transmission_map = density_map(a.Dataset.transmission(transmission, sigma, times_us=times, **axis))
+transmission_map = density_map(a.Dataset.transmission(transmission, sigma, bin_edges_us=edges, **axis))
 
 for result in [counts_map, transmission_map]:
     density = result.estimates["density of Fe-56"]
@@ -76,3 +75,5 @@ for result in [counts_map, transmission_map]:
         else:
             print(y, x, result.status[y, x])
 ```
+
+Both maps should give 0.0001 and 0.0002 atoms/barn.

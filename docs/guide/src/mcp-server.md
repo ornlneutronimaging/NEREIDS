@@ -149,7 +149,7 @@ Minimal single-spectrum manifest:
 ---
 ```
 
-Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. For local or hand-built evaluations, set `analysis.endf_library` to the known source. The field is `null` when no source is known.
+Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
 
 Fits, maps and calibrations require an instrument response. To choose no broadening explicitly, use this manifest setting.
 
@@ -183,16 +183,14 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
   `open_beam_counts`, and measured `tof_edges_us` by default. Arrays may be 1D spectra
   or 3D cubes; 3D cubes are summed over pixels before fitting one spectrum.
 - `transmission_npz`, `transmission`, or `spectrum`: a `.npz` or text file
-  with `transmission`, `uncertainty` or explicit unweighted fitting, and an energy grid.
+  with `transmission` and either `uncertainty` or explicit unweighted fitting.
 
 `density_map` and `spatial_map` fit every pixel in a 3D cube. They support:
 
 - `transmission_npz` or `transmission`: a `.npz` file with 3D
   `transmission` and 3D `uncertainty` arrays or explicit unweighted fitting.
-- `transmission_tiff` or `tiff`: a multi-frame TIFF transmission stack plus
-  an `energy_grid` in frame order. Set `start_ev` to the first frame’s energy,
-  `stop_ev` to the last frame’s lower energy, and `n_points` to the frame count.
-  Times and any measured time-bin edges must increase along the stack.
+- `transmission_tiff` or `tiff`: a multi-frame TIFF transmission stack in
+  increasing time order (decreasing energy).
 - `counts_npz` or `counts`: a `.npz` file with 3D `sample_counts` and
   `open_beam_counts` arrays and their measured `tof_edges_us`.
 - `nexus_histogram` or `nexus`: sample and open-beam NeXus histogram files,
@@ -200,9 +198,16 @@ and `sample_background_scale` to fixed multipliers or `[initial, lower, upper]` 
 
 Supply transmission uncertainties or choose `"unweighted": true` in `data` for errors scaled by residual standard deviation. Supply `delay_us` and `flight_path_m` for measured times or resolution unless a calibration provides them. Both NeXus file masks combine with any user mask. Supply `data.dead_pixels` as a grid or `data.mask_path` as a NumPy (.npy) file. Use booleans or integers 0 and 1. For NPZ files, each manifest mask replaces its archive counterpart (`dead_pixels` or `detected_dead_pixels`). An all-false mask clears it. True excludes the pixel. Set `data.detect_pixels=false` to disable automatic detection. Summaries include `detected_count` and `exposure_source` (`explicit` or `charges`). For counts, supply `proton_charge_sample` and `proton_charge_ob` or an explicit `pc_ratio` in `data` or the NPZ file. The ratio takes precedence. Use `pc_ratio=1` for equal exposures. When used, both charges must be positive and finite.
 
-Paired arrays must have matching shapes. A transmission spectrum has one energy or time coordinate per plane. Raw counts require one more detector time-bin edge than planes. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
+For N transmission planes, supply N energies in frame order for point samples
+or N+1 increasing detector time edges in `data.bin_edges_us` for bin means.
+An `energy_grid` with `start_ev`, `stop_ev` and `n_points` is linear in energy.
+For evenly spaced flight times, supply the actual energies or measured edges.
 
-The `calibrate_counts` and `calibrate_transmission` tools require the free-gas effective temperature `temperature_k` in kelvin in `config` and `density` or `initial_density` on each reference component. Calibration holds these values fixed. A resolution object or `family="fixed"` holds the kernel. Choose a parametric family for free widths. Explicit instrument triples hold companion scalar settings constant. Each tool returns a `calibration` record and `fit_statistics` containing the fit quality. Set `fit.calibration` to the calibration record or to its JSON filename relative to the manifest. Both sample fitting paths accept a calibration from either reference path. Without a calibration, provide the instrument geometry. NeXus files can supply the nominal flight path in their metadata.
+Paired counts need matching shapes and N+1 increasing time edges. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
+
+`calibrate_counts` and `calibrate_transmission` hold `config.temperature_k` (free-gas effective temperature in kelvin) and each reference `density` or `initial_density` fixed. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). With scalar inputs, calibration fits geometry and the timing width. To hold the widths fixed, bound the time origin alone, e.g. `"t0_us": [0, -0.2, 0.2]` in `config`. A measured table stays fixed by default.
+
+Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. Otherwise provide the geometry. NeXus metadata can supply the nominal flight path.
 
 Example NeXus density-map manifest:
 
