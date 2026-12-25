@@ -14,7 +14,7 @@ elemental composition maps.
 The analysis pipeline:
 
 1. **Load** raw TOF imaging data (TIFF stacks, NeXus/HDF5, or pre-normalized transmission)
-2. **Normalize** sample and open-beam measurements for display
+2. **Normalize** sample and open-beam measurements for display and transmission fits
 3. **Configure** isotopes of interest using ENDF nuclear data
 4. **Fit** paired whole counts on increasing time-bin edges directly, or fit transmission otherwise
 5. **Map** fitted parameters (areal density, free-gas effective temperature) across each pixel

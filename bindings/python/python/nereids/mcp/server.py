@@ -126,7 +126,14 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
 
     Supply initial_density or density in atoms/barn. Gaussian timing (µs) and path (m) use W = √2 σ
     in exp(−x²/W²). Scalar inputs free geometry and timing (positive start). Geometry triples hold
-    scalar widths constant. Tables stay constant. Moderator calibration is unavailable."""
+    scalar widths constant.
+
+    Parameters
+    ----------
+    config : dict
+        Measured tables stay constant by default. To fit scale and exponent, set family="tabulated"
+        with two (start, lower, upper) triples in shape. For family="moderator", supply six shape
+        values. Set family and shape outside resolution."""
     return _reference("counts", sample_counts, open_beam_counts, bin_edges_us,
                       _reference_options(isotopes, config))
 
