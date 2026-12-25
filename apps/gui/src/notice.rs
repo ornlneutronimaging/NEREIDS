@@ -126,7 +126,7 @@ fn redact(text: &str) -> String {
     let mut safe = text
         .lines()
         .map(|line| {
-            let mut words = line.split_whitespace();
+            let mut words = line.split_whitespace().peekable();
             let mut out = Vec::new();
             while let Some(word) = words.next() {
                 let Some((dir, mut file)) = word.rsplit_once(['/', '\\']) else {
@@ -141,26 +141,16 @@ fn redact(text: &str) -> String {
                     out.push(word);
                     continue;
                 }
-                // Follow a spaced folder through its last separator, keeping the error text.
-                let folder = matches!(out.last(), Some(&"directory" | &"directory:"));
-                let mut rest = words.clone();
-                while !file.ends_with(':') {
-                    let Some(part) = rest.next() else { break };
-                    if part.starts_with(['/', '\\']) || part.contains(":\\") {
-                        break;
-                    }
-                    if let Some((_, last)) = part.rsplit_once(['/', '\\']) {
-                        file = last;
-                        words = rest.clone();
-                    } else if folder {
-                        words = rest.clone();
-                    }
-                    if part.ends_with(':') {
-                        break;
-                    }
+                if !file.contains('.')
+                    && let Some(next) = words.peek()
+                    && !next.starts_with(['/', '\\'])
+                    && !next.contains(':')
+                    && let Some((_, last)) = next.rsplit_once(['/', '\\'])
+                {
+                    file = last;
+                    words.next();
                 }
-                let hide = folder || !file.contains('.');
-                out.push(if hide { "[path]" } else { file });
+                out.push(file);
             }
             out.join(" ")
         })
@@ -452,7 +442,9 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
                 .file_dialogs
                 .pick_file(DialogIntent::ResolutionFile(target), Default::default());
         }
-        SaveAs if ui.button("Save as").clicked() => crate::project::save_project_dialog(state),
+        SaveAs if crate::guided::can_save(state) && ui.button("Save as").clicked() => {
+            crate::project::save_project_dialog(state)
+        }
         Sample if ui.button("Choose another sample").clicked() => {
             crate::guided::load::choose_sample(state)
         }
