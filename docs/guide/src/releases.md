@@ -25,19 +25,6 @@ the README. Keep the Homebrew template paired with its verified DMG checksum.
 For a dry run, run `gh workflow run publish.yml --ref next -f dry_run=true`,
 check the artifact builds and stop here. Leave branches and tags untouched.
 
-## One-time transition for 0.4.0
-
-`main` and `next` diverged after 0.3.0. There is no `qa` yet. Before
-creating any release tag, stop for the repository owner.
-
-1. Back up the old `main` tip as `archive/main-pre-0.4.0` and verify the
-   remote backup. Keep archive tags outside `v*`, which starts publication.
-2. After server tests and push CI pass, hold `next` and create `qa` at that
-   commit. Review this first candidate **untagged**, checking both dates.
-3. Only after acceptance, verify that `next` and `qa` still match the
-   accepted commit and the backup still matches `main`. The owner starts
-   `main` at that commit once. From then on both branches only fast-forward.
-
 ## Cut a candidate
 
 For both candidate and stable tags, the tagged commit must have been the
@@ -46,14 +33,13 @@ in a multi-commit push gets no CI run of its own. Publish also runs the
 reachability, Clippy, rustdoc and cask update checks.
 
 After server tests and push CI pass, hold `next` through acceptance.
-Set `RC_TAG` to an unused candidate tag such as `v0.4.0rc1`. Before
-each candidate or stable tag, fetch and verify that `main` is an ancestor
-of the candidate. Stop if any check fails.
+Set `RC_TAG` to an unused candidate tag such as `v0.4.0rc1`. Create or
+fast-forward `qa` and push the lightweight tag together. Leave `main`
+where it is so the live guide still matches the published packages.
 
 ```sh
 git fetch --tags origin &&
   candidate=$(git rev-parse origin/next) &&
-  git merge-base --is-ancestor origin/main "$candidate" &&
   git tag --no-sign "${RC_TAG:?}" "$candidate" &&
   git push --atomic origin "refs/tags/$RC_TAG:refs/heads/qa" "refs/tags/$RC_TAG"
 ```
@@ -64,10 +50,22 @@ The tag runs CI and attaches wheels, the source distribution and the macOS
 DMG to a GitHub prerelease. Package registries and Homebrew receive only
 stable releases. For fixes, merge into `next` and cut a new candidate.
 
+## One-time transition for 0.4.0
+
+`main` and `next` diverged after 0.3.0. Once QA accepts a tagged candidate
+and the stable release is ready, stop for the repository owner.
+
+1. Back up the old `main` tip as `archive/main-pre-0.4.0` and verify the
+   remote backup. Keep archive tags outside `v*`, which starts publication.
+2. Verify that `next` and `qa` still point to the accepted tag's commit and
+   that the backup still matches `main`. The owner starts `main` at the
+   accepted commit once. From then on `qa` and `main` only fast-forward.
+
 ## Publish the accepted candidate
 
-Set `ACCEPTED_TAG` to the tag QA accepted. Verify that `next` and `qa` still
-point to its commit before promoting it to `main` with the stable tag.
+Set `ACCEPTED_TAG` to the tag QA accepted. Before the stable tag, verify
+that `next` and `qa` still point to its commit and that `main` is an
+ancestor of that commit. Stop if any check fails.
 
 ```sh
 git fetch --tags origin &&
