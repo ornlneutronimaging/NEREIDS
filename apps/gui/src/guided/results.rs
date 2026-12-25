@@ -248,6 +248,9 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
     if !state.inspecting_map()
         && let Some(single) = &state.pixel_fit_result
     {
+        for warning in &single.warnings {
+            crate::guided::warning_label(ui, warning);
+        }
         analyze::results::fit_results_panel(ui, state, single);
     } else {
         result_widgets::pixel_inspector(ui, state);

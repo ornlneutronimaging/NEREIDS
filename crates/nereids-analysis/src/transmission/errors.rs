@@ -1,5 +1,6 @@
-use crate::{AnalysisError, FitPath, FitStop, ModelContext, Statistic};
+use crate::{AnalysisError, Bound, FitPath, FitStop, ModelContext, Statistic};
 use nereids_transmission::Role;
+use nereids_transmission::fit::ActiveBound;
 use nereids_transmission::fit::{ModelError, TransmissionError};
 
 pub(super) fn parameter(role: Role, groups: &[crate::FitGroup]) -> String {
@@ -66,6 +67,15 @@ fn fit_error(error: TransmissionError) -> String {
     }
 }
 
+pub(super) fn bound(value: ActiveBound) -> Bound {
+    match value {
+        ActiveBound::Free => Bound::Free,
+        ActiveBound::Lower => Bound::Lower,
+        ActiveBound::Upper => Bound::Upper,
+        ActiveBound::Fixed => Bound::Fixed,
+    }
+}
+
 pub(crate) fn analysis_error(error: TransmissionError) -> AnalysisError {
     use TransmissionError::*;
     if let PreOriginLimit(e) = error {
@@ -111,11 +121,7 @@ pub(crate) fn analysis_error(error: TransmissionError) -> AnalysisError {
                 last: Box::new(FitStop {
                     parameters: last.parameters.iter().map(|p| p.value).collect(),
                     parameter_names: last.parameters.iter().map(|p| p.name.clone()).collect(),
-                    active_bounds: last
-                        .parameters
-                        .iter()
-                        .map(|p| super::bound(p.bound))
-                        .collect(),
+                    active_bounds: last.parameters.iter().map(|p| bound(p.bound)).collect(),
                     moving: last.moving.clone(),
                     insensitive: last.insensitive.clone(),
                     cancelled: last.cancelled,

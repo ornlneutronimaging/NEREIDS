@@ -78,6 +78,7 @@ def test_exact_two_group_densities():
 
 
 def test_weighted_normalization_and_fit_window():
+    cases.check_ratio_warning(_reference())
     isotope, times, _, sigma = _reference()
     times, sigma = times[:4], sigma[:4] * [2, 4, 1, 0]
     fit = engine.fit(*cases.transmission("fit", times, [1, 2, 3, np.nan], sigma, [(isotope[0][0], 0.)],

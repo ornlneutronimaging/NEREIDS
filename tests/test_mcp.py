@@ -358,6 +358,8 @@ def _check_manifest(tmp_path, case, monkeypatch):
         arrays["pc_ratio"] = 1.
     if case == "counts_map":
         fit["keep_map_spectra"] = True
+    if case == "transmission":
+        arrays["uncertainty"][:] = .5
     if case == "transmission_map":
         arrays["transmission"][0] -= .02
         arrays["transmission"][2] += .02
@@ -398,6 +400,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
+        assert validation["warnings"] == dry["validation"]["warnings"] == result.get("warnings", [])
         assert validation["mode"] == mode
         assert result["provenance"]["endf_library"] == ("JEFF-3.3" if is_transmission else None)
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
@@ -415,6 +418,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 assert validation["mode"] == mode and validation["data_kind"] == kind
                 assert validation["data_paths"] and validation["isotopes"] == [IRON]
         if case == "transmission":
+            assert "may bias" in validation["warnings"][0]
             assert result["bin_averaged"]
             for key in ("mask_key", "edges_key", "uncertainty_key", "energy_key"):
                 invalid = dict(config, data=config["data"] | {key: "misspelled"})

@@ -319,3 +319,78 @@ pub(super) fn evaluation_library(
         None
     }
 }
+
+pub(crate) fn low_counts(
+    values: &[f64],
+    sigma: &[f64],
+    excluded: Option<&[bool]>,
+) -> Option<(f64, usize)> {
+    let mut counts: Vec<_> = values
+        .iter()
+        .zip(sigma)
+        .enumerate()
+        .filter(|(i, (_, s))| s.is_finite() && !excluded.is_some_and(|mask| mask[*i]))
+        .map(|(_, (&t, &s))| (t / s).powi(2))
+        .collect();
+    let n = counts.len();
+    if n == 0 {
+        return None;
+    }
+    let (left, middle, _) = counts.select_nth_unstable_by(n / 2, f64::total_cmp);
+    let mut median = *middle;
+    if n.is_multiple_of(2) {
+        median = median.midpoint(left.iter().copied().fold(0., f64::max));
+    }
+    (median < 1.5 * n as f64).then_some((median, n))
+}
+
+pub(super) fn warn_ratio(
+    p: &mut std::sync::Arc<Provenance>,
+    low: Option<(f64, usize)>,
+    pixels: Option<usize>,
+) {
+    let detail = if let Some((m, n)) = low {
+        let which = if pixels.is_some() {
+            "shared region, "
+        } else {
+            ""
+        };
+        let unit = if m.round() == 1. { "count" } else { "counts" };
+        format!("{which}about {m:.0} effective {unit} per bin across {n} fitted bins")
+    } else if let Some(count @ 1..) = pixels {
+        let unit = if count == 1 {
+            "pixel meets"
+        } else {
+            "pixels meet"
+        };
+        format!("{count} {unit} the low-count condition")
+    } else {
+        return;
+    };
+    std::sync::Arc::make_mut(p).warnings.push(format!(
+        "If these uncertainties were computed from the same counts, low counts may bias the fit ({detail}) — fit the original counts if they are whole counts with bin edges, or use fewer, wider bins."
+    ));
+}
+
+pub(super) fn spectrum_low(
+    input: &crate::run::Inputs<'_>,
+    data: &SpectrumData,
+) -> Option<(f64, usize)> {
+    if input.unweighted() {
+        return None;
+    }
+    low_counts(&data.values, &data.uncertainty, Some(&input.excluded))
+}
+
+pub(super) fn warn_map(
+    out: &mut MapReport,
+    pixels: usize,
+    fit: &mut Option<FitReport>,
+    shared: Option<(f64, usize)>,
+) {
+    if let Some(f) = fit {
+        warn_ratio(&mut f.provenance, shared, None);
+    }
+    warn_ratio(&mut out.provenance, shared, Some(0));
+    warn_ratio(&mut out.provenance, None, Some(pixels));
+}

@@ -98,7 +98,9 @@ def _reference(path, values, other, axis, options):
     data, selection, items, settings, _ = inputs("calibrate", path, values, other, axis, options)
     report = nereids.analysis.calibrate(data, selection, items, settings, progress)
     key = "chi_square" if report.statistic_kind == "ChiSquare" else "deviance"
-    statistics = {"provenance": report.provenance.as_dict(), key: report.statistic,
+    provenance = report.provenance.as_dict()
+    statistics = {"provenance": provenance, key: report.statistic,
+        **({"warnings": provenance["warnings"]} if "warnings" in provenance else {}),
         "degrees_of_freedom": report.degrees_of_freedom,
         "bound_parameters": report.bound_parameters, "errors_conditional": report.errors_conditional,
         **({"stop_message": report.stop_message} if getattr(report, "stop_message", None) else {}),

@@ -240,6 +240,7 @@ impl<'a> Inputs<'a> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let provenance = Arc::new(Provenance {
+            warnings: Vec::new(),
             light_time_note,
             temperature_model: crate::TEMPERATURE_MODEL.into(),
             scattering_limit: None,
@@ -472,7 +473,7 @@ pub fn calibrate(
             },
         )?);
     }
-    let inputs = Inputs::for_operation(
+    let mut inputs = Inputs::for_operation(
         dataset,
         reference,
         &settings,
@@ -494,6 +495,8 @@ pub fn calibrate(
             let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
                 .map_err(|e| transmission::at_bin(&inputs, e))?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
+            let low = report::spectrum_low(&inputs, &data);
+            report::warn_ratio(&mut inputs.provenance, low, None);
             region_warning = data.region_warning;
             fit
         }
@@ -756,6 +759,12 @@ pub fn predict_pixel_with_exclusions(
         errors_scaled_by_residual_variance: map.unweighted,
         counts: None,
     };
+    // Keep setup warnings on replay, without the map-wide count of low-count pixels.
+    if provenance.warnings != inputs.provenance.warnings {
+        Arc::make_mut(&mut report.provenance)
+            .warnings
+            .clone_from(&inputs.provenance.warnings);
+    }
     match provenance.settings.path {
         FitPath::Transmission => {
             transmission::replay(&inputs, map, &mut report, observed, missing)?

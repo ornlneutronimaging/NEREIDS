@@ -83,6 +83,8 @@ fn temperature_model() -> String {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Provenance {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light_time_note: Option<String>,
     #[serde(default = "temperature_model")]

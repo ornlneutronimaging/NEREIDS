@@ -14,17 +14,23 @@ pub(super) fn warn_scattering(
     py: Python<'_>,
     limit: Option<&analysis::ScatteringLimit>,
 ) -> PyResult<()> {
-    if let Some(limit) = limit {
-        if let Err(error) = py
-            .import("warnings")?
-            .call_method1("warn", (&limit.warning,))
-        {
+    warn(py, limit.map(|s| s.warning.as_str()))
+}
+
+fn warn_fit(py: Python<'_>, p: &analysis::Provenance) -> PyResult<()> {
+    warn_scattering(py, p.scattering_limit.as_ref())?;
+    warn(py, p.warnings.iter().map(String::as_str))
+}
+
+fn warn<'a>(py: Python<'_>, messages: impl IntoIterator<Item = &'a str>) -> PyResult<()> {
+    for message in messages {
+        if let Err(error) = py.import("warnings")?.call_method1("warn", (message,)) {
             if !error.is_instance_of::<pyo3::exceptions::PyUserWarning>(py) {
                 return Err(error);
             }
             py.import("logging")?
                 .call_method1("getLogger", ("nereids",))?
-                .call_method1("warning", (&limit.warning,))?;
+                .call_method1("warning", (message,))?;
         }
     }
     Ok(())
@@ -471,7 +477,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
-                warn_scattering(py, result.provenance.scattering_limit.as_ref())?;
+                warn_fit(py, &result.provenance)?;
                 let fields = record(py, &result)?;
                 fields.set_item(
                     "_reduced",
@@ -487,13 +493,9 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
-                warn_scattering(
-                    py,
-                    result
-                        .provenance
-                        .as_ref()
-                        .and_then(|p| p.scattering_limit.as_ref()),
-                )?;
+                if let Some(p) = &result.provenance {
+                    warn_fit(py, p)?;
+                }
                 record(py, &result)?.into_py_any(py)
             }
             "predict" => {
@@ -506,7 +508,7 @@ impl _Dataset {
                         )
                     })
                     .map_err(error)?;
-                warn_scattering(py, report.provenance.scattering_limit.as_ref())?;
+                warn_fit(py, &report.provenance)?;
                 (report.predicted, record(py, &report.provenance)?).into_py_any(py)
             }
             "map" => {
@@ -528,7 +530,7 @@ impl _Dataset {
                         })
                     })?
                     .map_err(error)?;
-                warn_scattering(py, map.provenance.scattering_limit.as_ref())?;
+                warn_fit(py, &map.provenance)?;
                 let d = planes(py, &map)?;
                 d.set_item(
                     "region_fit",

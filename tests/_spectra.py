@@ -39,6 +39,51 @@ def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
     return analysis.predict_bins(data, items, settings, beam, level=refinement_level, calibration=cal)
 
 
+def check_ratio_warning(reference):
+    import pytest
+    items, t, y, _ = reference
+    times, values = t[:4], y[:4]
+    settings = dict(family="none", normalization=[1., 0., 0.], temperature_k=0., t0_us=0., flight_path_m=10.)
+    def fit(sn):
+        return analysis.fit(*transmission("fit", times, values, values/np.sqrt(sn), items, **settings))
+    with pytest.warns(UserWarning, match="same counts") as messages:
+        result = fit([1., 2., 4., 100.])
+    assert len(messages)==1 and "about 3 effective counts per bin across 4" in result.provenance.warnings[0]
+    assert not getattr(fit([1., 4., 9., 30.]).provenance, "warnings", None)
+    cube = np.broadcast_to(values[:, None, None], (4, 1, 3))
+    sigma = cube / np.sqrt([4., 4., 100.])
+    sigma[0, 0, 1] = np.inf
+    mask = np.zeros(cube.shape, bool)
+    mask[1, 0, 1] = True
+    with pytest.warns(UserWarning, match="1 pixel meets the low-count condition") as messages:
+        result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
+    assert len(messages)==1 and result.fitted.all()
+    assert not result.pixel(0, 2).provenance.as_dict().get("warnings")
+    assert not result.pixel(0, 0).provenance.as_dict().get("warnings")
+    geometry = dict(family="none", temperature_k=0., t0_us=(.02, -.3, .3), flight_path_m=10.)
+    with pytest.warns(UserWarning, match="may bias the fit") as messages:
+        cal = analysis.calibrate(*transmission("calibrate", t, y, y/2, items, **geometry))
+    assert len(messages) == 1 and "effective counts" in cal.provenance.warnings[0]
+    flat = np.broadcast_to([[[.5, 1., 9.]]], (len(t), 1, 3))
+    errors = np.broadcast_to([[[1., 2., 1.]]], flat.shape)
+    with pytest.warns(UserWarning, match="shared region") as messages:
+        region = analysis.map(*transmission("map", t, flat, errors, [(items[0][0], 0.)], family="none",
+            temperature_k=0., fix_densities=True, t0_us=0., flight_path_m=10.,
+            normalization=[(1., 0., 10.), 0., 0.], region_mask=[[True, True, False]]))
+    assert len(messages) == 1 and "may bias the fit" in region.region_fit.provenance.warnings[0]
+    assert len(region.provenance.warnings) == 1 and "pixel" not in region.provenance.warnings[0]
+    # Each pixel has two bins with four effective counts. The region has four such bins.
+    values = np.full((4, 1, 2), .75)
+    errors = np.full_like(values, .375)
+    errors[::2, 0, 0] = errors[1::2, 0, 1] = np.inf
+    opts = dict(settings, normalization=[(1., 0., 10.), 0., 0.], fix_densities=True)
+    args = ("map", times, values, errors, [(items[0][0], 0.)])
+    assert not analysis.map(*transmission(*args, **opts)).provenance.as_dict().get("warnings")
+    with pytest.warns(UserWarning, match="shared region.*4 effective counts per bin across 4") as notes:
+        region = analysis.map(*transmission(*args, region_mask=[[True, True]], **opts))
+    assert len(notes) == 1 and region.fitted.all()
+
+
 def estimate(report, name):
     return next(e for e in report.estimates if e.name == name)
 

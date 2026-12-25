@@ -116,6 +116,7 @@ impl SpectrumDisplay {
                 .iter()
                 .map(|v| v.warning.clone())
                 .chain(f.provenance.light_time_note.iter().cloned())
+                .chain(f.provenance.warnings.iter().cloned())
                 .collect(),
             report: Some(f),
         }
@@ -230,6 +231,7 @@ impl MapDisplay {
                         .map(|v| v.warning.clone()),
                 )
                 .chain(map.provenance.light_time_note.iter().cloned())
+                .chain(map.provenance.warnings.iter().cloned())
                 .collect(),
             grid: Array2::from_shape_fn(shape, |p| {
                 (map.status[p] == nereids_analysis::FITTED).then(|| GridDiagnostics {
