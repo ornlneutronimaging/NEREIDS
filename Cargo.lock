@@ -2737,6 +2737,7 @@ dependencies = [
  "rand 0.9.4",
  "rand_distr",
  "rfd",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "sysinfo",

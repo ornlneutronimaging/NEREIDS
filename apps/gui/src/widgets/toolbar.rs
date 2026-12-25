@@ -125,10 +125,13 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
                 });
                 ui.checkbox(&mut state.display.contrast, "Increase contrast");
                 ui.checkbox(&mut state.display.reduced_motion, "Reduce motion");
-                ui.hyperlink_to(
-                    "Documentation",
-                    "https://ornlneutronimaging.github.io/NEREIDS/",
-                );
+                const DOCS: &str = "https://ornlneutronimaging.github.io/NEREIDS/";
+                #[cfg(not(target_os = "linux"))]
+                ui.hyperlink_to("Documentation", DOCS);
+                #[cfg(target_os = "linux")]
+                if ui.link("Documentation").clicked() {
+                    open(DOCS.into());
+                }
                 if ui.button("About NEREIDS").clicked() {
                     state.about = true;
                     ui.close();
@@ -138,9 +141,7 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
                     ui.close();
                 }
                 if ui.button("Open log folder").clicked() {
-                    let file = crate::logging::log_file_path();
-                    let dir = crate::logging::log_dir();
-                    std::thread::spawn(move || reveal_log_in_file_manager(&file, &dir));
+                    open(crate::logging::log_dir());
                     ui.close();
                 }
                 if ui.button("Copy log path").clicked() {
@@ -160,21 +161,22 @@ fn help_menu(ctx: &egui::Context, ui: &mut egui::Ui, state: &mut AppState) -> Op
     menu.inner.map(|_| menu.response.id)
 }
 
-/// Reveal the log file or its parent directory on a worker thread.
-fn reveal_log_in_file_manager(file: &std::path::Path, dir: &std::path::Path) {
-    if file.exists() {
-        match opener::reveal(file) {
-            Ok(()) => return,
-            Err(err) => {
-                tracing::warn!(error = %err, "opener::reveal failed; falling back to open(dir)");
+fn open(target: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        let result = crate::helper("xdg-open").arg(target).status();
+        #[cfg(not(target_os = "linux"))]
+        let result = {
+            let file = crate::logging::log_file_path();
+            if file.exists() && opener::reveal(file).is_ok() {
+                return;
             }
+            opener::open(target)
+        };
+        if let Err(err) = result {
+            tracing::error!("Cannot open desktop item. {err}");
         }
-    } else {
-        tracing::info!("today's log file not created yet; opening log directory");
-    }
-    if let Err(open_err) = opener::open(dir) {
-        tracing::error!(error = %open_err, "opener::open failed");
-    }
+    });
 }
 
 fn advanced_count(state: &AppState) -> usize {

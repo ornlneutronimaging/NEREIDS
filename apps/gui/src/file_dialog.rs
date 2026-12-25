@@ -541,7 +541,7 @@ fn which_on_path(bin: &str) -> bool {
 fn spawn_portal_canary(ctx: Option<egui::Context>) -> std::sync::mpsc::Receiver<CanaryVerdict> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let verdict = match std::process::Command::new("busctl")
+        let verdict = match crate::helper("busctl")
             .args([
                 "--user",
                 "--timeout=2",
