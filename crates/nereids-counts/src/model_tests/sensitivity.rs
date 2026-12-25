@@ -119,6 +119,46 @@ fn opaque_floor() {
         }
     }
     cancelled_signal();
+
+    // A quarter count of beam can round away a subnormal transmission.
+    let mut d = data(2);
+    d.exposure_ratio = 1.;
+    d.open[0] = 1;
+    d.sample = vec![0, 50];
+    d.background[0] = Some(vec![0.75, 0.].into());
+    let mut c = config();
+    c.groups[0].density.initial = 0.01;
+    let xs = Arc::make_mut(&mut c.groups[0].members[0].0)
+        .smooth
+        .get_mut(&1)
+        .unwrap();
+    xs.points = vec![
+        (0.01, w),
+        (cal.energy_scale.energy_ev(101.), 74450.),
+        (1000., 74450.),
+    ];
+    xs.boundaries = vec![3];
+    xs.interp_codes = vec![1];
+    let f = fit_counts(&d, &cal, &c).unwrap();
+    close(f.densities[0], 0.01, 1e-8);
+    close(f.expected_open[0], 1., 1e-8);
+
+    // A tiny starting normalization still has a slope at half transmission.
+    let mut d = data(1);
+    d.exposure_ratio = 1.;
+    d.sample[0] = 60;
+    d.background[1] = Some(vec![10.].into());
+    let mut c = config();
+    c.groups[0].density = Parameter::fixed(2_f64.ln() / 2.);
+    c.normalization[0] = Parameter {
+        initial: f64::MIN_POSITIVE,
+        lower: 0.,
+        upper: 3.,
+    };
+    c.incident_flux = Some(vec![(90., 1e-16), (110., 1e-16)].into());
+    let f = fit_counts(&d, &cal, &c).unwrap();
+    close(f.expected_sample[0], 60., 1e-5);
+    close(f.normalization[0], 1., 1e-6);
 }
 
 fn cancelled_signal() {

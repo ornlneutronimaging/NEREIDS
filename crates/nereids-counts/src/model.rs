@@ -520,7 +520,9 @@ impl<'a> CountsModel<'a> {
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
-            let attenuated = self.data.exposure_ratio * (-tau).exp();
+            // Zero opaque nodes before the signal and its slopes can underflow separately.
+            let t = (-tau).exp();
+            let attenuated = self.data.exposure_ratio * if t < 1e-300 { 0. } else { t };
             let signal = attenuated * baseline;
             let expected = if background[..4] == [0.; 4] {
                 signal
@@ -597,8 +599,6 @@ impl<'a> CountsModel<'a> {
             }
         }
         if derivatives {
-            // The attenuated signal can round to zero before its slopes, independently of background.
-            let signal = project(&direct)?;
             let mut column = |i: usize, value: &dyn Fn(usize) -> f64| -> Result<(), CountsError> {
                 let values: Vec<_> = self
                     .prepared
@@ -607,10 +607,8 @@ impl<'a> CountsModel<'a> {
                     .enumerate()
                     .map(|(j, bin)| if bin.is_some() { value(j) } else { 0. })
                     .collect();
-                for (j, v) in project(&values)?.into_iter().enumerate() {
-                    if signal[j] != 0. || i >= self.norm_start + 3 {
-                        jac[j][i] = v;
-                    }
+                for (row, v) in jac.iter_mut().zip(project(&values)?) {
+                    row[i] = v;
                 }
                 Ok(())
             };
