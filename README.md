@@ -6,7 +6,7 @@
 [![CI](https://github.com/ornlneutronimaging/NEREIDS/actions/workflows/ci.yml/badge.svg)](https://github.com/ornlneutronimaging/NEREIDS/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/nereids)](https://pypi.org/project/nereids/)
 [![crates.io](https://img.shields.io/crates/v/nereids-core)](https://crates.io/crates/nereids-core)
-[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue)](https://github.com/ornlneutronimaging/NEREIDS/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-guide-blue)](https://ornlneutronimaging.github.io/NEREIDS/)
 [![API](https://img.shields.io/badge/docs-rustdoc-orange)](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_transmission/)
 
@@ -109,7 +109,7 @@ Datasets can include `manifest_intermediate.md`, `smcp_manifest.md`,
 manifests use frontmatter between `---` delimiters; JSON frontmatter is
 supported without extra YAML dependencies.
 
-See the [MCP server guide](docs/guide/src/mcp-server.md) for supported data
+See the [MCP server guide](https://github.com/ornlneutronimaging/NEREIDS/blob/main/docs/guide/src/mcp-server.md) for supported data
 kinds, manifest fields, NeXus histogram handling, and output artifacts.
 
 Minimal spectrum manifest:
@@ -203,7 +203,7 @@ for name in ("density of U-238", "density of Fe-56"):
 
 All 16 pixels should give 0.005 atoms/barn for U-238 and 0.01 for Fe-56.
 
-See the [examples/notebooks/](examples/notebooks/) directory for 19 tutorial
+See the [examples/notebooks/](https://github.com/ornlneutronimaging/NEREIDS/tree/main/examples/notebooks/) directory for 19 tutorial
 notebooks covering foundations, building blocks, workflows, and applications.
 
 ## Architecture
@@ -230,7 +230,7 @@ cross sections, Doppler broadening and instrument response.
 
 - **[User Guide](https://ornlneutronimaging.github.io/NEREIDS/)** -- Installation, quickstart, architecture
 - **[API Reference](https://ornlneutronimaging.github.io/NEREIDS/api/nereids_transmission/)** -- Rustdoc for all crates
-- **[Jupyter Notebooks](examples/notebooks/)** -- 19 tutorials organized by complexity
+- **[Jupyter Notebooks](https://github.com/ornlneutronimaging/NEREIDS/tree/main/examples/notebooks/)** -- 19 tutorials organized by complexity
 
 ## Troubleshooting
 
@@ -279,11 +279,11 @@ If you use NEREIDS in your research, please cite:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, coding standards,
+See [CONTRIBUTING.md](https://github.com/ornlneutronimaging/NEREIDS/blob/main/CONTRIBUTING.md) for development setup, coding standards,
 and the PR process.
 
 ## License
 
-MIT. See [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](https://github.com/ornlneutronimaging/NEREIDS/blob/main/LICENSE) for details.
 
 Copyright (c) 2025-2026, UT-Battelle, LLC (Oak Ridge National Laboratory).

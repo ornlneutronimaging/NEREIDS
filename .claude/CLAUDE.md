@@ -142,11 +142,11 @@ when working single-threaded on one feature branch.
 - The manifests already say 0.4.0. The bump script skips the changelog
   and citation when the version matches. Set both dates during
   [release preparation](../docs/guide/src/releases.md#prepare-the-release).
-- Wait for the owner's [one-time transition](../docs/guide/src/releases.md#one-time-transition-for-040).
-  Then fast-forward `qa` to `next` and push a lightweight RC tag. On acceptance,
-  fast-forward `main` to that same commit and push a lightweight stable tag.
-  Both `qa` and `main` advance by fast-forward only and never receive merges.
-  Hold `next` at the candidate so all three branches coincide at release.
+- Create or fast-forward `qa` to `next` and push a lightweight RC tag.
+  Hold `next` there through acceptance. Just before the stable 0.4.0 release,
+  wait for the owner's [one-time transition](../docs/guide/src/releases.md#one-time-transition-for-040).
+  Publish the accepted commit on `main` with a lightweight stable tag.
+  Neither `qa` nor `main` takes merges.
 - No other remotes configured.  The `KedoKudo/NEREIDS` fork exists on GitHub
   but is not added as a local remote (removed to avoid `gh` targeting the
   wrong repo).
