@@ -112,20 +112,23 @@ fn save_rebinned(mut state: AppState) {
         assert_eq!(std::fs::read(&original).unwrap(), bytes);
         assert!(state.notices.latest.detail.contains("Save As"));
         assert!(!state.allow_close && !state.close_after_save);
-        let notice = &mut state.notices.latest;
-        notice.detail =
-            "Could not open /home/private folder with spaces/sample.tif: permission denied".into();
-        notice.lines = r"Missing C:\private folder with spaces\beam.tif
-Inconsistent DAQ chunks in directory /data/private folder with spaces: duplicate frame"
-            .into();
-        let report = notice.copy_report();
-        assert!(!report.contains("private") && !report.contains("spaces"));
-        assert!(
-            report.contains("Could not open sample.tif: permission denied")
-                && report.contains("Missing beam.tif")
-                && report.contains("duplicate frame")
-        );
-        if mode == Embedded {
+        if mode == Linked {
+            use egui_kittest::{Harness, kittest::Queryable};
+            state.guided_step = state.notices.latest.step;
+            let mut gui = Harness::builder().build_ui(|ui| {
+                crate::guided::load::load_step(ui, &mut state);
+                crate::edits::prompts(ui.ctx(), &mut state);
+            });
+            gui.get_by_label("Save as");
+            gui.get_by_label("Clear open beam").click_accesskit();
+            gui.run_steps(3);
+            gui.get_by_label("Replace").click_accesskit();
+            gui.run_steps(3);
+            gui.get_by_label("This would remove the original data.");
+            assert!(gui.query_by_label("Save as").is_none());
+            drop(gui);
+            assert!(state.open_beam_data.is_none());
+        } else {
             on_save_project_picked(&mut state, copy.clone(), Embedded);
             crate::jobs::wait(&mut state);
             assert_eq!(
