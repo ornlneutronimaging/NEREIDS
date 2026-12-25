@@ -29,11 +29,11 @@ jobs:
           exit 1
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - run: python scripts/check_python_api_drift.py
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           cache-on-failure: true
       - run: python3 scripts/check_graph.py
-      - uses: taiki-e/install-action@4684b8405694ae9dd42c9f39ba901a70ae83f4a3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: nextest
       - run: python3 -m pip install --config-settings='maturin.build-args=--profile dev' '.[mcp]' 'pytest>=8.3' pytest-timeout h5py tifffile
@@ -81,7 +81,7 @@ jobs:
           end
       - run: python3 scripts/check_sources.py
       - run: python3 scripts/check_comments.py
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           cache-on-failure: true
       - run: cargo check -p nereids-python -j 4
@@ -97,11 +97,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           cache-on-failure: true
       - run: cargo test --workspace --all-targets --no-run -j 4
-      - uses: taiki-e/install-action@4684b8405694ae9dd42c9f39ba901a70ae83f4a3
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: nextest
       - run: python3 -m pip install 'maturin>=1,<2' pytest pytest-timeout h5py tifffile
@@ -121,7 +121,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           cache-on-failure: true
       - run: cargo test -p nereids-gui --bin nereids-gui --no-run -j 4
@@ -141,7 +141,7 @@ jobs:
       - id: image
         shell: bash
         run: echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+      - uses: Swatinem/rust-cache@770a4141d216c808f6a0edd5ce7e70f2a7731e2f # v2
         with:
           cache-targets: ${{ runner.os != 'Windows' }}
           key: ${{ matrix.os }}-${{ steps.image.outputs.version }}
