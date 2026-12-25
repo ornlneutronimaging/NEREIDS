@@ -87,6 +87,7 @@ jobs:
       - run: cargo check -p nereids-python -j 4
       - run: cargo check -p nereids-gui -j 4
       - run: python3 scripts/check_reachability.py
+      - run: cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 
   workspace-tests:
     if: github.ref_type != 'tag'
