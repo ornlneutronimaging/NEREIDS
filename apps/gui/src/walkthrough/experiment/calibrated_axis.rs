@@ -141,11 +141,7 @@ fn measure(energy: bool) -> (f64, Vec<f64>) {
     for reopen in [false, true] {
         if reopen {
             press(&mut gui, "Save");
-            activate(
-                &mut gui,
-                Role::RadioButton,
-                "Link to source files (recommended)",
-            );
+            activate(&mut gui, Role::RadioButton, "Link to source files");
             pick(&mut gui, "Save project", &saved);
             feedback::settle(&mut gui);
             gui = start();

@@ -8,7 +8,7 @@ import secrets
 from contextlib import suppress
 from itertools import count
 
-from .manifest import _json_safe
+from .manifest import _get_data_config, _json_safe, _normalise_kind, _workflow_config
 
 
 _SUMMARY = "nereids_mcp_result.json"
@@ -51,7 +51,14 @@ def publish(manifest, directory, fit):
             "validation_warnings": result.get("provenance", {}).get("time_notes", []) + result.get("warnings", []),
             "results": result,
         })
-        text = json.dumps(summary, indent=2, allow_nan=False)
+        saved = summary | {"manifest_path": os.path.basename(summary["manifest_path"])}
+        if path := result.get("data_path"):
+            data = _get_data_config(_workflow_config(manifest))
+            nexus = _normalise_kind(data.get("kind"), "").startswith("nexus")
+            read = not nexus or path.endswith(".npz")
+            name = os.path.basename(path) if read and os.path.isfile(path) else None
+            saved["results"] = summary["results"] | {"data_path": name}
+        text = json.dumps(saved, indent=2, allow_nan=False)
         with (work / _SUMMARY).open("x") as stream:
             if stream.write(text) != len(text):
                 raise OSError("Incomplete summary write")

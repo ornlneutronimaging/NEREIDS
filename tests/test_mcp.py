@@ -214,7 +214,13 @@ def _check_publication(root, mode, failure, monkeypatch):
         assert reply["summary_json"] == str(folder / summary)
         assert reply["results"]["output_npz"] == str(folder / archive)
         saved = json.loads((folder / summary).read_text())
-        assert saved["results"] == reply["results"] | {"output_npz": archive}
+        assert reply["manifest_path"] == str(manifest)
+        assert reply["results"]["data_path"] == str(root / data)
+        assert saved["manifest_path"] == manifest.name
+        assert saved["results"] == reply["results"] | {"output_npz": archive, "data_path": data}
+        assert str(root) not in json.dumps(saved)
+        for output in folder.iterdir():
+            assert root.parent.name.encode() not in output.read_bytes()
         with np.load(folder / archive) as result:
             assert ("status" if spatial else "transmission") in result
 
@@ -625,6 +631,8 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     for mode in ("single_spectrum", "density_map"):
         path = tmp_path / "analysis.json"
         fit = dict(fix_densities=True, temperature_k=0., incident_flux=[[90., 1.], [91., 2.]])
+        if mode == "density_map":
+            data["path"] = "."
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data, fit=fit)))
         with pytest.warns(UserWarning, match="Unit missing"):
             dry = server.process_resonance_dataset(str(path), dry_run=True)
@@ -633,7 +641,18 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
         table, = run["results"]["warnings"]
         assert "Beam spectrum" in table
         assert dry["validation"]["warnings"] == run["validation_warnings"] == notes + [table]
-        assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"]["time_notes"] == notes
+        saved = json.loads(Path(run["summary_json"]).read_text())["results"]
+        assert saved["provenance"]["time_notes"] == notes
+        if mode == "density_map":
+            assert run["results"]["data_path"] == str(tmp_path)
+            assert saved["data_path"] is None
+            assert tmp_path.name.encode() not in Path(run["summary_json"]).read_bytes()
+            data["path"] = path.name
+            path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data, fit=fit)))
+            with pytest.warns(UserWarning, match="Unit missing"):
+                ignored = server.process_resonance_dataset(str(path))
+            assert json.loads(Path(ignored["summary_json"]).read_text())["results"]["data_path"] is None
+            del data["path"]
 
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))

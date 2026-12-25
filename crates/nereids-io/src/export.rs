@@ -6,6 +6,19 @@ use ndarray::Array2;
 
 use crate::error::IoError;
 
+fn report_event(message: &str) -> &str {
+    let separator = if message.starts_with("Loaded ") {
+        " from "
+    } else if message.starts_with("Exported ") || message.starts_with("Saved ") {
+        " to "
+    } else {
+        return message;
+    };
+    message
+        .split_once(separator)
+        .map_or(message, |(event, _)| event)
+}
+
 fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
@@ -254,7 +267,7 @@ pub fn export_markdown_report(
         report.push_str("|------|-------|\n");
         for (timestamp, message) in provenance {
             let ts = escape_md_cell(timestamp);
-            let msg = escape_md_cell(message);
+            let msg = escape_md_cell(report_event(message));
             report.push_str(&format!("| {ts} | {msg} |\n"));
         }
         report.push('\n');

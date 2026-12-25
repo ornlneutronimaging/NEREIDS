@@ -53,10 +53,74 @@ fn raw_counts_and_bin_edges() {
     assert!(apply_rebin(&mut state).is_err());
     assert!(!state.rebin_applied);
     state.axis.kind = SpectrumValueKind::BinEdges;
+    save_rebinned(crate::jobs::snapshot(&state)());
     apply_rebin(&mut state).unwrap();
     assert_eq!(state.spectrum_values().unwrap(), &[1., 8.]);
     super::super::normalize::prepare_transmission(&mut state);
     let norm = state.normalized.as_ref().unwrap();
     assert_eq!(norm.transmission[[0, 0, 0]], 0.82);
     assert!((norm.uncertainty[[0, 0, 0]] - 0.1221638244326036).abs() < 1e-15);
+}
+
+fn save_rebinned(mut state: AppState) {
+    use crate::project::{load_project_from_path, on_save_project_picked, save_project_quick};
+    use crate::state::SaveDataMode::{Embedded, Linked};
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("fine.nrd.h5");
+    let copy = dir.path().join("combined.nrd.h5");
+    state.hdf5_path = Some(dir.path().join("missing.h5"));
+    state.hdf5_ob_path = Some(dir.path().join("beam.h5"));
+    on_save_project_picked(&mut state, original.clone(), Embedded);
+    crate::jobs::wait(&mut state);
+    let bytes = std::fs::read(&original).unwrap();
+    for mode in [Linked, Embedded] {
+        let mut state = AppState::default();
+        load_project_from_path(&mut state, &original);
+        crate::jobs::wait(&mut state);
+        crate::project::save_project_dialog(&mut state);
+        assert!(state.save_data_mode == Embedded);
+        state.show_save_modal = false;
+        if mode == Embedded {
+            state.rebin_factor = 2;
+            start(&mut state);
+            crate::jobs::wait(&mut state);
+            assert!(state.rebin_applied);
+            state.close_after_save = true;
+            save_project_quick(&mut state);
+        } else {
+            on_save_project_picked(&mut state, original.clone(), Linked);
+        }
+        crate::jobs::wait(&mut state);
+        assert_eq!(std::fs::read(&original).unwrap(), bytes);
+        assert!(state.notices.latest.detail.contains("Save As"));
+        assert!(!state.allow_close && !state.close_after_save);
+        if mode == Linked {
+            use egui_kittest::{Harness, kittest::Queryable};
+            state.guided_step = state.notices.latest.step;
+            let mut gui = Harness::builder().build_ui(|ui| {
+                crate::guided::load::load_step(ui, &mut state);
+                crate::edits::prompts(ui.ctx(), &mut state);
+            });
+            gui.get_by_label("Save as");
+            gui.get_by_label("Clear open beam").click_accesskit();
+            gui.run_steps(3);
+            gui.get_by_label("Replace").click_accesskit();
+            gui.run_steps(3);
+            gui.get_by_label("This would remove the original data.");
+            assert!(gui.query_by_label("Save as").is_none());
+            drop(gui);
+            assert!(state.open_beam_data.is_none());
+        } else {
+            on_save_project_picked(&mut state, copy.clone(), Embedded);
+            crate::jobs::wait(&mut state);
+            assert_eq!(
+                nereids_analysis::load_project(&copy)
+                    .unwrap()
+                    .sample_data
+                    .unwrap()
+                    .shape()[0],
+                1
+            );
+        }
+    }
 }

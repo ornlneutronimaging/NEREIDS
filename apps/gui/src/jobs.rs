@@ -208,6 +208,7 @@ macro_rules! session {
                 project_file_path,
                 save_data_mode,
                 last_save_mode,
+                saved_bins,
                 analyze_tof_slice_index,
                 tof_slice_index
             ],
@@ -464,6 +465,7 @@ fn commit(
                         s.remember(path);
                     }
                     s.unsaved = false;
+                    s.saved_bins = s.sample_data.as_ref().map_or(0, |a| a.shape()[0]);
                     if op == Save && s.close_after_save {
                         s.allow_close = true;
                     }

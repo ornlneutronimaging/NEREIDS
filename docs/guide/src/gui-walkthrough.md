@@ -142,7 +142,8 @@ the `unweighted` flag. For older maps without a report, HDF5 writes
 are NaN. Older exports called the reduced transmission statistic `chi_squared`.
 
 Use **Save** to keep the project. Embed the data if the original files will
-be unavailable when you reopen it. If adding the project suffix would
+be unavailable when you reopen it. Even embedded projects contain source
+folder names. If adding the project suffix would
 replace a file, check the final name before choosing **Replace**.
 
 ## Regenerate the figures
