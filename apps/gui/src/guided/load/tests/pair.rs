@@ -114,6 +114,16 @@ pub(super) fn estimator(dir: &std::path::Path) {
             assert!(resumed.notices.latest.summary.contains(resumed.fit_label()));
             let prior = resumed.notices.latest.summary.clone();
             assert!(resumed.notices.active.iter().any(|n| n.summary == prior));
+            resumed.set_counts_charge_ratio_override(Some(1.));
+            assert_eq!(resumed.notices.latest.summary, resumed.fit_label());
+            assert!(
+                resumed
+                    .notices
+                    .active
+                    .iter()
+                    .any(|n| n.action == Some(crate::notice::Action::ReviewFit)
+                        && !n.detail.contains("proton charges"))
+            );
             clear_beam(&mut resumed);
             assert!(!resumed.notices.active.iter().any(|n| n.summary == prior));
             assert!(
@@ -252,5 +262,52 @@ pub(super) fn estimator(dir: &std::path::Path) {
         assert_eq!(restored.fit_input, path);
         assert!(!restored.notices.latest.detail.contains(q::FIT_PAIRED));
         tiff::check_panel_change(&state, stack("transmission.tif", 0.8));
+    }
+}
+
+pub(super) fn pending_events(dir: &std::path::Path, dual: &std::path::Path) {
+    use InputMode::{Hdf5Event, Hdf5Histogram};
+    for kind_override in [Some(Hdf5Event), None] {
+        let mut state = AppState {
+            kind_override,
+            ..Default::default()
+        };
+        pick(&mut state, DialogIntent::OpenData, dual);
+        if kind_override.is_none() {
+            assert_eq!(state.input_mode, Hdf5Histogram);
+            select_kind(&mut state, Hdf5Event);
+        }
+        let saved = crate::state::SessionCache::from_state(&state).unwrap();
+        let mut resumed = crate::state::resume_session(&saved);
+        pick(&mut resumed, DialogIntent::OpenData, dual);
+        assert_eq!(resumed.input_mode, Hdf5Event);
+    }
+    let mut state = AppState::default();
+    pick(&mut state, DialogIntent::OpenData, dual);
+    state.reference.temperature_k = Some(312.);
+    let kept = state.sample_data.clone().unwrap();
+    for (kind, missing) in [
+        (Hdf5Event, "neutrons"),
+        (Hdf5Histogram, "histogram"),
+        (Hdf5Event, "neutrons/x"),
+        (Hdf5Event, "neutrons/y"),
+    ] {
+        let file = dir.join("mismatch.h5");
+        std::fs::copy(dual, &file).unwrap();
+        hdf5::File::open_rw(&file)
+            .unwrap()
+            .unlink(&format!("entry/{missing}"))
+            .unwrap();
+        state.kind_override = Some(kind);
+        state.file_dialogs.inject(DialogIntent::OpenData, file);
+        crate::file_dialog::dispatch_results(&mut state);
+        let Some(crate::edits::Confirm::Replace(_, accept)) = state.confirm.take() else {
+            panic!("expected confirmation")
+        };
+        accept(&mut state);
+        crate::jobs::wait(&mut state);
+        assert!(state.load_error, "{missing}");
+        assert!(Arc::ptr_eq(&kept, state.sample_data.as_ref().unwrap()));
+        assert_eq!(state.reference.temperature_k, Some(312.));
     }
 }

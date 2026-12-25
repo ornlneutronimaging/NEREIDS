@@ -259,15 +259,7 @@ fn reference_measurement(dir: &std::path::Path) {
     use crate::state::SessionCache;
     let original = crate::walkthrough::copy_fixture(dir, "offset-histogram.h5");
     let other = crate::walkthrough::copy_fixture(dir, "missing-flight-path.h5");
-    let mut pending = AppState {
-        kind_override: Some(InputMode::Hdf5Event),
-        ..Default::default()
-    };
-    pick(&mut pending, DialogIntent::OpenData, &other);
-    let saved = SessionCache::from_state(&pending).unwrap();
-    let mut resumed = crate::state::resume_session(&saved);
-    pick(&mut resumed, DialogIntent::OpenData, &other);
-    assert_eq!(resumed.input_mode, InputMode::Hdf5Event);
+    pair::pending_events(dir, &other);
     let mut state = AppState {
         fitting_type: Some(FittingType::Single),
         data_type: Some(DataType::PreNormalized),

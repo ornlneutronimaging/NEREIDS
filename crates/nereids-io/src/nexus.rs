@@ -527,7 +527,13 @@ fn probe_event_group(entry: &hdf5::Group) -> (bool, Option<usize>) {
     let n_events = neutrons
         .dataset("event_time_offset")
         .ok()
-        .map(|ds| ds.shape().first().copied().unwrap_or(0));
+        .filter(|ds| ds.ndim() == 1)
+        .map(|ds| ds.size())
+        .filter(|&n| {
+            ["x", "y"]
+                .iter()
+                .all(|name| neutrons.dataset(name).is_ok_and(|ds| ds.shape() == [n]))
+        });
 
     (n_events.is_some(), n_events)
 }

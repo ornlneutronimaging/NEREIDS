@@ -71,6 +71,11 @@ fn select_kind(state: &mut AppState, kind: InputMode) {
     } else {
         state.sample_path = None;
         state.spectrum_path = None;
+        if kind == InputMode::Hdf5Event
+            && state.nexus_metadata.as_ref().is_some_and(|m| m.has_events)
+        {
+            state.sample_loaded(Default::default());
+        }
     }
 }
 
@@ -129,16 +134,18 @@ pub(crate) fn recognize(state: &mut AppState, path: PathBuf) {
         );
         match (state.input_mode, &state.nexus_metadata) {
             (InputMode::Hdf5Histogram, Some(m)) if m.has_histogram => load_hdf5_histogram(state),
-            (InputMode::Hdf5Event, Some(m)) if m.has_events => {
-                state.sample_loaded(Default::default())
-            }
             (_, Some(m)) if !m.has_histogram && !m.has_events => state.notices.error(
                 crate::notice::Operation::Nexus,
                 "Choose a NeXus file with a supported histogram or events.".into(),
                 "Expected counts in /entry/histogram or events in /entry/neutrons.".into(),
                 Some(crate::notice::Action::Sample),
             ),
-            _ => {}
+            (InputMode::Hdf5Event, Some(m)) if m.has_events => {}
+            (_, Some(_)) => state.notices.io(
+                crate::notice::Operation::Nexus,
+                crate::notice::operation::FileError::WrongInputKind,
+            ),
+            (_, None) => {}
         }
     }
     if previous != state.measurement()

@@ -95,8 +95,17 @@ impl AppState {
 
     pub(crate) fn settings_changed(&mut self) {
         if self.exposure_entered() && self.exposure().is_ok() {
+            let review = crate::notice::Action::ReviewFit;
+            let panel =
+                self.notices.active.iter().any(|n| {
+                    n.action == Some(review) && n.summary.ends_with(Self::REENTER_EXPOSURE)
+                });
             self.notices
                 .clear_where(|n| n.summary.ends_with(Self::REENTER_EXPOSURE));
+            if panel {
+                self.notices
+                    .warn(self.fit_label(), self.panel_notice(), review);
+            }
         }
         self.pixel_changed = Ok(self.pixel_fit_result.is_some());
         self.map_changed = Ok(self.spatial_result.is_some());
