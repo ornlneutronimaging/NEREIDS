@@ -44,7 +44,6 @@ rfd = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rfd = { workspace = true, features = ["xdg-portal", "wayland"] }
-egui-file-dialog = { workspace = true }
 # Load Wayland dynamically to keep the client library out of the wheel.
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
 

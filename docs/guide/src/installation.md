@@ -114,10 +114,10 @@ dependencies**:
 2. **zenity** — automatic fallback when no portal is reachable.
    Recommended for `ssh -X` sessions and containers:
    `sudo dnf install zenity` / `sudo apt-get install zenity`.
-3. **Built-in file browser** — rendered by the GUI itself, works in
-   every environment (root, containers, no D-Bus). Selected
-   automatically when neither portal nor zenity is available; the GUI
-   shows a banner saying so.
+3. **Path field** — if neither is available, type or paste a file or
+   folder path. Use a full path, `~` for home or a path relative to the
+   folder shown. There are no folder listings, shortcuts or filters. To
+   use the field while waiting for a native dialog, choose **Enter path**.
 
 The rest of the UI is the standard egui/winit/GL stack. Desktop Linux
 distros ship these; minimal / container / server installs may not:

@@ -144,7 +144,7 @@ impl eframe::App for NereidsApp {
 
         if let Some(msg) = self.state.file_dialogs.take_warning() {
             self.state.notices.warn(
-                "The system file picker is unavailable. Use the built-in picker.",
+                "The system file picker is unavailable. Enter the path instead.",
                 msg,
                 crate::notice::Action::Log,
             );
