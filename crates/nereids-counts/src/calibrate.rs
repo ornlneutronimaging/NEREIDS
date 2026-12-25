@@ -320,6 +320,9 @@ impl PoissonModel for CalibrationModel<'_> {
     fn bins(&self, _: &[Option<u64>]) -> usize {
         self.data.informative_bins()
     }
+    fn reported_bins(&self, _: &[Option<u64>]) -> usize {
+        self.data.supported_bins(self.config)
+    }
     fn singular_information(&self, columns: &[usize]) -> PoissonError {
         crate::fit::singular_parameters(self.parameter_names, columns)
     }
@@ -636,12 +639,8 @@ pub(crate) fn fit_reference(
         model = fine;
     };
     let mut result = reference.calibration(&fit.parameters)?;
-    let indices: Vec<_> = model
-        .geometry
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.free())
-        .map(|(i, _)| i)
+    let indices: Vec<_> = (0..model.geometry.len())
+        .filter(|&i| model.geometry[i].free())
         .collect();
     let fitted = model.prepare(&fit.parameters)?;
     for i in 0..model.geometry.len() {

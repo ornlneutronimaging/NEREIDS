@@ -352,6 +352,20 @@ impl CountsData {
             .filter(|&i| self.included(i) && (background || self.open[i] > 0 || self.sample[i] > 0))
             .count()
     }
+    // Empty pairs constrain a background only where its mean can be positive.
+    pub(crate) fn supported_bins(&self, config: &CountsConfig) -> usize {
+        (0..self.open.len())
+            .filter(|&i| {
+                self.included(i)
+                    && (self.open[i] > 0
+                        || self.sample[i] > 0
+                        || (0..2).any(|a| {
+                            config.background_scales[a].upper > 0.
+                                && self.background[a].as_ref().is_some_and(|v| v[i] > 0.)
+                        }))
+            })
+            .count()
+    }
     pub(crate) fn observed(&self) -> Vec<Option<u64>> {
         [&self.open, &self.sample]
             .into_iter()

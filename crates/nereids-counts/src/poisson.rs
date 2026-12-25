@@ -17,6 +17,10 @@ pub(crate) trait PoissonModel {
     fn bins(&self, counts: &[Option<u64>]) -> usize {
         counts.iter().flatten().count()
     }
+    // The observation guard also admits sparse problems identified by their bounds.
+    fn reported_bins(&self, counts: &[Option<u64>]) -> usize {
+        self.bins(counts)
+    }
     fn singular_information(&self, _columns: &[usize]) -> PoissonError {
         PoissonError::SingularInformation
     }
@@ -553,7 +557,7 @@ pub(crate) fn fit_poisson(
                 last_invalid: None,
                 parameters,
                 half_deviance: deviance,
-                degrees_of_freedom: included,
+                degrees_of_freedom: model.reported_bins(counts),
                 covariance: vec![],
                 iterations,
                 moving,
@@ -650,8 +654,9 @@ pub(crate) fn fit_poisson(
                 }
             }
         }
-        let degrees_of_freedom =
-            included.saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
+        let degrees_of_freedom = model
+            .reported_bins(counts)
+            .saturating_sub(bounds.iter().filter(|(l, h)| l < h).count());
         let mut fit = PoissonFit {
             remaining_se: None,
             termination,

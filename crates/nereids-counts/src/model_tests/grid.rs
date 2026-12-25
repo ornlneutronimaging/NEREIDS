@@ -390,6 +390,76 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
 }
 
 pub(super) fn empty_arm_density() {
+    let mut d = data(6);
+    d.open = vec![10, 10, 0, 10, 0, 10];
+    d.sample = vec![12, 7, 0, 8, 0, 9];
+    let mut cfg = config();
+    let base = fit_counts(&d, &calibration(), &cfg).unwrap();
+    for arm in 0..2 {
+        d.background[arm] = Some(vec![0.; 6].into());
+        let fit = fit_counts(&d, &calibration(), &cfg).unwrap();
+        assert_eq!(fit.degrees_of_freedom, 3);
+        assert_eq!(fit.half_deviance, base.half_deviance);
+        assert_eq!(fit.density_errors, base.density_errors);
+        d.background[arm] = Some(vec![0., 0., 1., 0., 0., 0.].into());
+        cfg.background_scales[arm] = Parameter::fixed(0.);
+        assert_eq!(d.supported_bins(&cfg), 4);
+        cfg.background_scales[arm].upper = 5.;
+        assert_eq!(d.supported_bins(&cfg), 5);
+        d.background[arm] = None;
+    }
+    d.background[0] = Some(vec![0.; 6].into());
+    let mut calibration_cfg = config();
+    calibration_cfg.groups[0].density = Parameter::fixed(0.);
+    calibration_cfg.normalization[0] = Parameter {
+        initial: 1.,
+        lower: 0.,
+        upper: 2.,
+    };
+    let reference = Reference {
+        composition: calibration_cfg.groups.clone(),
+        temperature_k: 0.,
+        t0_us: Parameter::fixed(0.),
+        flight_path_m: Parameter::fixed(10.),
+        kernel: CalibrationKernel::Fixed(calibration().resolution),
+    };
+    let (_, stats) = calibrate_counts(&d, &reference, &calibration_cfg).unwrap();
+    assert_eq!(stats.degrees_of_freedom, 3);
+
+    let mut pair = data(2);
+    pair.exposure_ratio = 1.;
+    pair.open = vec![4, 0];
+    pair.sample = vec![1, 0];
+    pair.background = [Some(vec![1., 0.].into()), Some(vec![1., 0.].into())];
+    cfg.uniform_flux = true;
+    cfg.groups[0].density = Parameter::fixed(0.);
+    cfg.background_scales = [
+        Parameter {
+            initial: 4.,
+            lower: 0.,
+            upper: 8.,
+        },
+        Parameter {
+            initial: 3.,
+            lower: 2.,
+            upper: 8.,
+        },
+    ];
+    let limited = fit_counts(&pair, &calibration(), &cfg).unwrap();
+    assert_eq!(limited.degrees_of_freedom, 0);
+    assert_eq!(limited.fitted_background, [Some(4.), Some(2.)]);
+    let open = limited.covariance.len() - 2;
+    assert_eq!(limited.covariance[open][open].unwrap().sqrt(), 2.);
+    pair.open.fill(0);
+    pair.sample.fill(0);
+    cfg.background_scales = [Parameter::fixed(0.); 2];
+    assert_eq!(
+        fit_counts(&pair, &calibration(), &cfg)
+            .unwrap()
+            .degrees_of_freedom,
+        0
+    );
+
     let mut empty = data(2);
     empty.exposure_ratio = 1.;
     empty.open = vec![0, 0];
