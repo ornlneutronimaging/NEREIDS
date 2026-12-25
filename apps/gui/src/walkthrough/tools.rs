@@ -188,11 +188,22 @@ pub(super) fn density_exports(gui: &mut Gui, dir: &tempfile::TempDir) {
         .groups;
     groups[0].subset = subset.subset_info().cloned();
     let original = tempfile::tempdir().unwrap();
+    use crate::state::ProvenanceEventKind::*;
+    state.log_provenance(ProjectLoaded, r"Loaded from C:\private folder\old.nrd.h5");
+    state.log_provenance(DataLoaded, "Loaded sample TIFF: 4 frames from /private folder/run, summed 2 DAQ chunks (1, 2), 1 negative pixels clipped to 0");
+    state.log_provenance(Exported, "Exported 2 files to /private folder");
+    state.log_provenance(ProjectSaved, "Saved to /private folder/project.h5");
     state.export_directory = Some(original.path().to_owned());
     state.export_format = crate::state::ExportFormat::Markdown;
     feedback::export(state);
     let report = std::fs::read_to_string(original.path().join("nereids_report.md")).unwrap();
     assert!(report.contains("(natural, F=0.91754"), "{report}");
+    assert!(!report.contains("private folder"));
+    assert!(
+        report.contains("old.nrd.h5")
+            && report.contains("summed 2 DAQ chunks")
+            && report.contains("pixels clipped")
+    );
     state.export_format = crate::state::ExportFormat::Tiff;
     state.export_directory = Some(dir.path().to_owned());
     state.spatial_result = Some(std::sync::Arc::new(crate::fit_display::MapDisplay {

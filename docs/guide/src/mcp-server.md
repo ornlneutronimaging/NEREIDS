@@ -247,8 +247,10 @@ Each successful `process_resonance_dataset(...)` call creates a new
 Delete old fit folders yourself when you no longer need them.
 
 Clients should use the absolute paths returned in `fit_dir`, `summary_json`
-and `results.output_npz`. In the saved JSON, `results.output_npz` is a filename
-relative to that JSON, so you can move the folder as a unit.
+and `results.output_npz`. The saved JSON keeps only filenames for the manifest,
+input data and output archive. If the run used a directory or read the sample
+and beam separately without a data file, the saved `data_path` is `null`.
+Only the archive is relative to that JSON, so you can move the result folder as a unit.
 
 For `single_spectrum`, it writes:
 

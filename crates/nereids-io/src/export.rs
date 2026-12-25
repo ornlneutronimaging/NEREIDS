@@ -6,6 +6,30 @@ use ndarray::Array2;
 
 use crate::error::IoError;
 
+fn report_event(message: &str) -> String {
+    if let Some((what, tail)) = message.split_once(" frames from ") {
+        // A TIFF stack can be a directory. Keep the acquisition notes after the path.
+        let end = tail.find(", ").or_else(|| tail.find(" — WARNING:"));
+        let notes = &tail[end.unwrap_or(tail.len())..];
+        if notes.replace("counts/sets", "").contains(['/', '\\']) {
+            return format!("{what} frames");
+        }
+        return format!("{what} frames{notes}");
+    }
+    for sep in [" to ", " from "] {
+        if let Some((action, path)) = message.split_once(sep)
+            && !action.contains(['/', '\\'])
+            && let Some((_, name)) = path.rsplit_once(['/', '\\'])
+        {
+            if action.starts_with("Exported ") || !name.contains('.') {
+                return action.into();
+            }
+            return format!("{action}{sep}{name}");
+        }
+    }
+    message.into()
+}
+
 fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace('\n', " ")
 }
@@ -254,7 +278,7 @@ pub fn export_markdown_report(
         report.push_str("|------|-------|\n");
         for (timestamp, message) in provenance {
             let ts = escape_md_cell(timestamp);
-            let msg = escape_md_cell(message);
+            let msg = escape_md_cell(&report_event(message));
             report.push_str(&format!("| {ts} | {msg} |\n"));
         }
         report.push('\n');

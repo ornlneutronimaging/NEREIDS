@@ -31,22 +31,14 @@ enum SaveModalAction {
 
 /// Open the save-mode chooser modal.
 pub(crate) fn save_project_dialog(state: &mut AppState) {
+    state.save_data_mode = state.last_save_mode;
     state.show_save_modal = true;
 }
 
 /// Save to the current project path.
 pub(crate) fn save_project_quick(state: &mut AppState) {
-    if let Some(ref path) = state.project_file_path.clone() {
-        let mode = if state.last_save_mode == SaveDataMode::Embedded && state.sample_data.is_none()
-        {
-            state
-                .notices
-                .info("Raw data no longer in memory — saving in linked mode.".into());
-            SaveDataMode::Linked
-        } else {
-            state.last_save_mode
-        };
-        execute_save(state, path, mode);
+    if let Some(path) = state.project_file_path.clone() {
+        execute_save(state, &path, state.last_save_mode);
     } else {
         save_project_dialog(state);
     }
@@ -100,7 +92,7 @@ pub(crate) fn save_modal(ctx: &egui::Context, state: &mut AppState) {
             ui.radio_value(
                 &mut state.save_data_mode,
                 SaveDataMode::Linked,
-                "Link to source files (recommended)",
+                "Link to source files",
             );
             ui.add_space(4.0);
 
@@ -238,6 +230,23 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             state.guided_step,
             Some(crate::notice::Operation::Save),
             "Save already in progress. Choose Save as again when it finishes.".into(),
+        );
+        return;
+    }
+
+    let bins = state.sample_data.as_ref().map_or(0, |a| a.shape()[0]);
+    if state.last_save_mode == SaveDataMode::Embedded
+        && (mode == SaveDataMode::Linked || bins < state.saved_bins)
+        && state.project_file_path.as_ref().is_some_and(|p| {
+            p == path || matches!((p.canonicalize(), path.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        })
+    {
+        state.close_after_save = false;
+        state.notices.error(
+            crate::notice::Operation::Save,
+            "This would remove the original data.".into(),
+            "Use Save As to choose another file.".into(),
+            Some(crate::notice::Action::SaveAs),
         );
         return;
     }
