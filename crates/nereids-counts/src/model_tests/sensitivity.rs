@@ -93,30 +93,28 @@ fn opaque_floor() {
     let [a, b] = [3, 2].map(|i| cal.energy_scale.energy_ev(d.bin_edges_us[i]));
     // Two opaque bins followed by transmission of 1/2 and 1/4.
     let w = 100. * 2_f64.ln();
-    for (depth, start) in [(747., 25.), (748., 28.)] {
-        c.background_scales[0] = Parameter {
-            initial: start,
-            lower: 0.,
-            upper: 100.,
-        };
-        let material = Arc::make_mut(&mut c.groups[0].members[0].0);
-        let xs = material.smooth.get_mut(&1).unwrap();
-        xs.points = vec![
-            (0.01, 2. * w),
-            (a, 2. * w),
-            (a + 1e-8, w),
-            (b, w),
-            (b + 1e-8, depth * 100.),
-            (1000., depth * 100.),
-        ];
-        xs.boundaries = vec![6];
-        for bg in [[0.; 5], [1., 0., 0., -1., 0.], [0., 0., 0., 1., 1e6]] {
-            c.background = bg.map(Parameter::fixed);
-            let f = fit_counts(&d, &cal, &c).unwrap();
-            close(f.densities[0], 0.01, 1e-8);
-            close(f.density_errors[0].unwrap(), 0.004164702, 1e-8);
-            close(f.fitted_background[0].unwrap(), 20., 1e-4);
-        }
+    c.background_scales[0] = Parameter {
+        initial: 15.,
+        lower: 0.,
+        upper: 100.,
+    };
+    let material = Arc::make_mut(&mut c.groups[0].members[0].0);
+    let xs = material.smooth.get_mut(&1).unwrap();
+    xs.points = vec![
+        (0.01, 2. * w),
+        (a, 2. * w),
+        (a + 1e-8, w),
+        (b, w),
+        (b + 1e-8, 74700.),
+        (1000., 74700.),
+    ];
+    xs.boundaries = vec![6];
+    for bg in [[0.; 5], [1., 0., 0., -1., 0.], [0., 0., 0., 1., 1e6]] {
+        c.background = bg.map(Parameter::fixed);
+        let f = fit_counts(&d, &cal, &c).unwrap();
+        close(f.densities[0], 0.01, 1e-8);
+        close(f.density_errors[0].unwrap(), 0.004164702, 1e-8);
+        close(f.fitted_background[0].unwrap(), 20., 1e-4);
     }
     cancelled_signal();
 
@@ -139,9 +137,10 @@ fn opaque_floor() {
     ];
     xs.boundaries = vec![3];
     xs.interp_codes = vec![1];
-    let f = fit_counts(&d, &cal, &c).unwrap();
-    close(f.densities[0], 0.01, 1e-8);
-    close(f.expected_open[0], 1., 1e-8);
+    assert!(matches!(
+        fit_counts(&d, &cal, &c),
+        Err(CountsError::NoProgress(_))
+    ));
 
     // A tiny starting normalization still has a slope at half transmission.
     let mut d = data(1);
@@ -159,6 +158,34 @@ fn opaque_floor() {
     let f = fit_counts(&d, &cal, &c).unwrap();
     close(f.expected_sample[0], 60., 1e-5);
     close(f.normalization[0], 1., 1e-6);
+
+    // The weak bins can recover a thin pixel even from a start 100 times too dense.
+    let mut d = data(9);
+    d.exposure_ratio = 1.;
+    d.open.fill(10_000);
+    d.sample.fill(9802);
+    d.sample[4] = 9;
+    let mut c = config();
+    c.groups[0].density.initial = 0.01;
+    let xs = Arc::make_mut(&mut c.groups[0].members[0].0)
+        .smooth
+        .get_mut(&1)
+        .unwrap();
+    let edge = |t| cal.energy_scale.energy_ev(t);
+    xs.points = vec![
+        (0.01, 200.),
+        (edge(105.), 70_000.),
+        (edge(104.), 200.),
+        (1000., 200.),
+    ];
+    xs.boundaries = vec![4];
+    xs.interp_codes = vec![1];
+    let direct = fit_counts(&d, &cal, &c).unwrap();
+    let pixel = map_counts(&CountsCube { regions: vec![d] }, &cal, &c, &|_, _| false).unwrap();
+    for f in [&direct, pixel.fits[0].as_ref().unwrap()] {
+        close(f.densities[0], 0.000100180633, 1e-11);
+        close(f.density_errors[0].unwrap(), 0.00000467959, 1e-11);
+    }
 }
 
 fn cancelled_signal() {

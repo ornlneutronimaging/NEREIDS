@@ -520,9 +520,7 @@ impl<'a> CountsModel<'a> {
             let tau: f64 = sigma.iter().zip(p).map(|(s, n)| s[j] * n).sum();
             let z = (energy / self.reference_energy).ln();
             let baseline = norm[0] + z * (norm[1] + z * norm[2]);
-            // Zero opaque nodes before the signal and its slopes can underflow separately.
-            let t = (-tau).exp();
-            let attenuated = self.data.exposure_ratio * if t < 1e-300 { 0. } else { t };
+            let attenuated = self.data.exposure_ratio * (-tau).exp();
             let signal = attenuated * baseline;
             let expected = if background[..4] == [0.; 4] {
                 signal
