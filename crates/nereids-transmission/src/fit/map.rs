@@ -160,7 +160,7 @@ pub fn visit_transmission_pixels<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send
         axis,
         config,
         progress,
-        region.map(|r| (r, None)),
+        region.map(|r| (r, None, false)),
         control,
         read,
         sink,
@@ -180,11 +180,13 @@ type SpectrumFit = (
 );
 
 /// Fit regional nuisance parameters from pooled counts when supplied, or from mean pixel transmissions.
+///
+/// The region flag requests equal bin weights when the input has no uncertainties.
 pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<[bool]> + Send>(
     axis: PixelAxis<'_>,
     config: &TransmissionConfig<'_>,
     progress: &Progress<'_>,
-    region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>)>,
+    region: Option<(&RegionNuisance<'_>, Option<RegionSpectrum>, bool)>,
     control: &FitControl,
     read: impl Fn(usize) -> Result<(V, V, Option<M>), TransmissionError> + Sync,
     mut sink: impl FnMut(usize, &TransmissionData<'_>, Result<TransmissionFit, TransmissionError>),
@@ -208,7 +210,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     let mut layout = config.layout.clone();
     let mut region_fit = None;
     let mut held_nuisance = Vec::new();
-    let average = |region: &RegionNuisance<'_>| {
+    let average = |region: &RegionNuisance<'_>, unweighted| {
         let mut excluded = vec![true; n];
         let mut mean = vec![0.; n];
         let mut sigma = vec![0_f64; n];
@@ -244,6 +246,8 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         for (s, count) in sigma.iter_mut().zip(contributors) {
             if count == 0 {
                 *s = f64::INFINITY;
+            } else if unweighted {
+                *s = 1.;
             }
         }
         Ok(RegionSpectrum {
@@ -252,14 +256,14 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
             excluded,
         })
     };
-    if let Some((region, pooled)) = region {
+    if let Some((region, pooled, unweighted)) = region {
         if region.pixels.len() != count || !region.pixels.contains(&true) {
             return Err(TransmissionError::InvalidInput);
         }
         let averaged = pooled.is_none() && region.pixels.iter().filter(|&&on| on).count() > 1;
         let data = match pooled {
             Some(data) => data,
-            None => average(region)?,
+            None => average(region, unweighted)?,
         };
         let mut fit = match fit_transmission_with_control(
             &TransmissionData {

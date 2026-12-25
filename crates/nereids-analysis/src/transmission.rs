@@ -573,7 +573,7 @@ pub(super) fn map(
         &nereids_transmission::fit::Progress {
             cancel: &|d, _| progress(invalid + d, coords.len(), None),
         },
-        nuisance.as_ref().map(|r| (r, pooled)),
+        nuisance.as_ref().map(|r| (r, pooled, input.unweighted())),
         &control,
         |i| {
             let (y, x) = valid[i];

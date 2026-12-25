@@ -32,7 +32,8 @@ If a file has moved, the report explains why the load stopped. Use
 
 For an already normalized stack, select **Pre-normalized transmission**.
 Supply uncertainties for each observation or explicitly choose an unweighted
-fit. Unweighted fits scale the reported errors by the residual standard deviation.
+fit. Unweighted fits give each included bin equal weight and scale the
+reported errors by the residual standard deviation.
 
 ## Set up
 
@@ -88,6 +89,9 @@ together when the bin edges increase in time. Normalize still shows their ratio.
 centres alone or edges in decreasing time order. For pairs it propagates Poisson errors from the two stacks.
 Earlier projects keep saved results. Check the temperature, window, isotopes and
 reference on Counts before refitting a project that changed panels.
+
+For the mean density of an uneven region, average the fitted pixel densities
+on a map. **Fit region** can give a lower value from the combined spectrum.
 
 If a saved input has no entry marker and holds a preset of 296 K or
 293.6 K, the notice identifies the panel and the saved value. Enter that

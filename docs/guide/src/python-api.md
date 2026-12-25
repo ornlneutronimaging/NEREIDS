@@ -242,7 +242,11 @@ Correct the file, change regions or mask pixels with Python `pixel_mask`
 or MCP `data.dead_pixels` or `data.mask_path`.
 
 Without counts, a region uses the arithmetic mean of pixel transmissions in
-each bin. With more than one selected, unmasked pixel, `region_warning` on the
+each bin. Unweighted fits give each included bin equal weight, even when
+different numbers of pixels contribute. For the mean density of an uneven
+region, average the fitted pixel densities. A regional fit can give a lower value.
+
+With more than one selected, unmasked pixel, `region_warning` on the
 spectrum, fit, calibration or map report explains that low-count bias cannot
 be checked. A transmission map and its MCP summary count missing observations
 across all selected pixels in `region_warning`, separately from `dropped_bins`.

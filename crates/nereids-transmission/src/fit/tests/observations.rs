@@ -464,23 +464,40 @@ pub(super) fn region_mean_normalization() {
             false, false, false, true, false, false, false, true, false, false, false, false,
         ]),
     };
-    let run = |cfg: &TransmissionConfig<'_>| {
-        map_transmission_with_region(
-            &cube,
+    let run = |cube: &TransmissionCube<'_>,
+               cfg: &TransmissionConfig<'_>,
+               pixels: &[bool],
+               relative_weights| {
+        map_transmission_with_control(
+            cube,
             cfg,
             &Progress {
                 cancel: &|_, _| false,
             },
             Some(&RegionNuisance {
-                pixels: &[true, true, false],
+                pixels,
                 normalization: true,
                 background: true,
                 temperature: false,
             }),
+            &FitControl {
+                relative_weights,
+                ..FitControl::new(500)
+            },
         )
         .unwrap()
     };
-    let map = run(&cfg);
+    let weighted = TransmissionCube {
+        columns: 1,
+        times_us: &cube.times_us[..3],
+        transmission: &[0.25, 0.25, 1.],
+        sigma: &[1., 1., 2.],
+        excluded: None,
+        ..cube
+    };
+    let shared = run(&weighted, &cfg, &[true], true).region_fit.unwrap();
+    assert!((shared.predicted[0] - 1. / 3.).abs() < 1e-12);
+    let map = run(&cube, &cfg, &[true, true, false], false);
     assert_eq!(
         map.held_nuisance,
         [
@@ -517,7 +534,7 @@ pub(super) fn region_mean_normalization() {
         lower: 0.1,
         upper: 0.4,
     };
-    let map = run(&cfg);
+    let map = run(&cube, &cfg, &[true, true, false], false);
     assert_eq!(
         map.held_nuisance[0],
         (Role::Normalization(0), ActiveBound::Upper, false)

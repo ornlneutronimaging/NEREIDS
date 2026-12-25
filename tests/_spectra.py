@@ -166,6 +166,11 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
     import pytest
     from nereids import analysis as a
     roi = a.Selection.region([(0, 1, 0, 2)])
+    gaps = flat[:3].copy()
+    gaps[:, 0, :2] = [[.5, .5], [.5, .5], [1., np.nan]]
+    data = a.Dataset.transmission(gaps, None, times_us=times[:3], unweighted=True, t0_us=0., flight_path_m=10.)
+    shared = a.map(data, mask, isotope, settings).region_fit
+    assert shared.estimates[2].value == pytest.approx(2 / 3)
     weights = errors.copy()
     weights[:4, 0, 1] = [0., -.1, np.nan, -np.inf]
     bad = a.Dataset.transmission(flat, weights, times_us=times, t0_us=0., flight_path_m=10.)
