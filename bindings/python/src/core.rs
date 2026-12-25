@@ -130,7 +130,9 @@ fn parse_library_name(library: Option<&str>) -> PyResult<EndfLibrary> {
 fn endf_error(error: EndfRetrievalError) -> PyErr {
     use pyo3::exceptions::{PyConnectionError, PyOSError, PyValueError};
     match error {
-        e if e.is_unavailable() => PyConnectionError::new_err(e.to_string()),
+        e if e.is_unavailable() => PyConnectionError::new_err(format!(
+            "{e} Open an ENDF file or ZIP with load_endf_file(path) in Python or set endf_file in an MCP manifest."
+        )),
         EndfRetrievalError::Io(e) => PyOSError::new_err(e.to_string()),
         e => PyValueError::new_err(e.to_string()),
     }
