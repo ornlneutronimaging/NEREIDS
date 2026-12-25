@@ -16,9 +16,8 @@ python3 scripts/branch_tests.py lean
 scripts/test_all.sh
 ```
 
-Run the first command before each commit and at milestone review. Remove a path
-from `ci/legacy.txt` when replacing that source. Keep source files at 800 lines
-or fewer.
+Run the first command before each commit and at milestone review. Keep
+source files at 800 lines or fewer.
 Use at most three comment lines per 100 code lines and two per comment. State
 only units, invariants, reasons, or publication equations. Use one summary
 sentence, one optional paragraph of up to 40 words, and standard doc sections.
@@ -100,6 +99,7 @@ All code must pass these checks before committing:
 
 ```bash
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 cargo test --workspace --exclude nereids-python
 ```
@@ -124,15 +124,19 @@ cargo test --workspace --exclude nereids-python
 
 1. Create a feature branch from `next`
 2. Make your changes with atomic, well-described commits
-3. Ensure all three pre-commit checks pass (fmt, clippy, test)
+3. Run the pre-commit checklist above, including `scripts/check.sh`
 4. Open a PR against `next`
 5. PRs go through automated CI and code review before merge
 
-Only `next` receives feature merges. The release branches `qa` and `main`
-advance by fast-forward only. For a candidate, fast-forward `qa` to `next`
-and push a lightweight RC tag. Hold `next` at that commit through acceptance,
-then fast-forward `main` to it and push the lightweight stable tag to publish.
-All three branches point to the released commit. See the [release procedure](docs/guide/src/releases.md).
+Only `next` receives feature merges. Create or fast-forward `qa` to `next`
+and push a lightweight RC tag. Hold `next` at that commit through acceptance.
+Just before the stable 0.4.0 release, the owner performs the
+[one-time transition](docs/guide/src/releases.md#one-time-transition-for-040).
+Publish the accepted commit on `main` with a lightweight stable tag.
+Thereafter `qa` and `main` only fast-forward.
+All three branches point to the released commit. The manifests already say
+0.4.0, so the bump script leaves the notes and citation unchanged. Set both
+dates in the [release preparation PR](docs/guide/src/releases.md#prepare-the-release).
 
 ### Branch Naming
 

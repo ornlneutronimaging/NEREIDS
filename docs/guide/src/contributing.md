@@ -17,10 +17,11 @@ pixi run test-python  # pytest
 
 ## Pre-Commit Checklist
 
-Run these three commands before every commit:
+Run these commands before every commit:
 
 ```bash
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 cargo test --workspace --exclude nereids-python
 ```
@@ -39,10 +40,11 @@ cargo test --workspace --exclude nereids-python
 The repository uses a single remote (`origin` = `ornlneutronimaging/NEREIDS`).
 All branches and PRs are pushed directly.
 
-The release branches `qa` and `main` only fast-forward. The release owner
-fast-forwards `qa` to `next` and pushes a lightweight candidate tag. On
-acceptance, the owner fast-forwards `main` to the same commit and pushes a
-lightweight stable tag. See [Releases](./releases.md).
+The release owner creates or fast-forwards `qa` to `next` with a lightweight
+candidate tag. After acceptance, the owner performs the
+[one-time transition](./releases.md#one-time-transition-for-040) for 0.4.0
+and publishes the same commit on `main` with a lightweight stable tag.
+Thereafter `qa` and `main` only fast-forward. See [Releases](./releases.md).
 
 ## Code Guidelines
 

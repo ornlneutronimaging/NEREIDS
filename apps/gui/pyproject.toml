@@ -8,6 +8,7 @@ version = "0.4.0"
 description = "GUI application for NEREIDS neutron resonance imaging"
 requires-python = ">= 3.10"
 license = "MIT"
+readme = "README.md"
 authors = [{ name = "ORNL Neutron Imaging", email = "neutronimaging@ornl.gov" }]
 keywords = ["neutron", "resonance", "imaging", "GUI"]
 classifiers = [

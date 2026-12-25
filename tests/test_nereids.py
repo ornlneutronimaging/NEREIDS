@@ -1,5 +1,7 @@
 import hashlib
+import re
 import sys
+from operator import attrgetter
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +70,34 @@ def test_tof_to_energy_centers():
         nr.tof_to_energy_centers(np.array([2. + 10e6 / 299_792_458, 100.]), 10., 2.)
     centers = nr.tof_to_energy_centers(np.array([100., 120., 150.]), 10., 2.)
     np.testing.assert_allclose(centers, energy_at(np.array([133., 108.]), 10.))
+    with pytest.raises(TypeError, match="delay_us"):
+        nr.tof_to_energy_centers(np.array([100., 120.]), 10.)
+
+    exports_030 = """
+        BankSpectrum CalibrationResult EnergyLaw FitResult IkedaCarpenter InputData IsotopeGroup
+        ModelJacobianResult NexusData NexusMetadata ResolutionCalibration ResonanceData RunHealth
+        RunLog SpatialResult TabulatedResolution TraceDetectabilityReport apply_resolution
+        beer_lambert calibrate_energy calibrate_resolution compute_model_jacobian
+        create_resonance_data cross_sections detect_bad_pixels detect_dead_pixels
+        detect_dead_pixels_chunked detect_hot_pixels doppler_broaden element_name element_symbol
+        energy_to_tof fit_counts_spectrum_typed fit_spectrum_typed forward_model from_counts
+        from_counts_with_nuisance from_transmission intervals_intersect intervals_where load_endf
+        load_endf_file load_nexus_bank_spectrum load_nexus_events load_nexus_histogram
+        load_resolution load_tiff_folder load_tiff_stack natural_abundance natural_isotopes
+        normalize parse_isotope_str precompute_cross_sections probe_nexus read_run_log
+        read_tof_sidecar resolution_broaden run_health spatial_map_typed tof_to_energy
+        tof_to_energy_centers trace_detectability trace_detectability_survey
+    """.split()
+    for name in exports_030:
+        try:
+            getattr(nr, name)
+        except AttributeError as error:
+            removed, _, hint = str(error).partition("Use ")
+            assert name in removed and "python-api.html" in hint
+            targets = re.findall(r"\bnereids\.([\w.]*\w)", hint)
+            assert targets and all(callable(attrgetter(target)(nr)) for target in targets)
+    with pytest.raises(AttributeError, match="has no attribute 'unrelated'"):
+        nr.unrelated
 
 
 def test_create_resonance_data(iron):

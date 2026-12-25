@@ -5,192 +5,63 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - Unreleased
 
-- Nuclear data download requests no longer include an email address.
+### Reproducing 0.3.x results
 
-- Desktop fit results show the reduced statistic and degrees of freedom
-  without a rating. The Rust type `Quality` and function `convergence_count`
-  are removed. HDF5 map exports replace `chi_squared` with
-  `reduced_chi_squared` or, for unweighted fits, `residual_variance`.
-  They include `degrees_of_freedom` and the `unweighted` flag. Counts maps
-  add `reduced_deviance` alongside `half_deviance`. Older maps without a
-  report use `reduced_statistic` and omit the weighting flag.
-- Save As asks before replacing a project at a different final filename.
-  Projects can retain undetermined calibration parameters.
-  Earlier development builds cannot open a project saved with such a value.
+- Weighted transmission fits treat supplied errors as absolute. In 0.3.0
+  reduced chi-square scaled the covariance. Errors can shrink or grow.
+  Unweighted fits give bins equal weight and scale covariance by residual variance.
+- [Normalization](docs/guide/src/defaults.md) varies over [0.5, 1.5] by default.
+  Densities can be negative unless bounded at zero. For mean density,
+  average pixel densities. A region fit uses the combined spectrum. Restore
+  old isotope fractions with `IsotopeGroup.subset(..., mode="renormalized")`.
+- Specify effective free-gas temperature (K) and response, including no
+  broadening, even for predictions and detectability. Supply flight path
+  and time origin for measured times. `tof_to_energy_centers` requires
+  `delay_us` and converts time midpoints.
+- Use centres for point samples and edges for integrated bins. Joint Poisson
+  fits require whole counts in increasing time order. Reverse both arms and
+  backgrounds stored in ascending energy. Supply both proton charges or the
+  sample-to-open exposure ratio (1 for equal exposures).
+- TIFF folders need a common prefix and numeric frame or chunk/frame indices.
+  Check the time list against numeric order. Matching chunks sum by default.
+- MCP defaults change from 1,000 to 2,000 grid points, 0 to 293.6 K for
+  transmission predictions and one million to 100,000 incident counts per
+  bin for detectability.
 
-- Excluded bins now appear as gaps in fitted spectra. Predicted counts use
-  NaN in arrays and null in JSON. Repeat the fit to replace zeros stored by
-  earlier development builds.
+### Migrating projects and scripts
 
-- The desktop selects Counts for whole sample and open-beam counts with edges in increasing time order. The API refuses transmission fits, calibrations and maps for these data because fitting ratios can bias low-count results. A map can still use transmission if a bin is excluded on a selected pixel.
+- The desktop supports only schema 2.1. Inspect or export 0.3.0 (schema 1.0)
+  and schema 2.0 projects with their original versions. TIFF and HDF5 readers
+  still open exports. Keep the measurements to rebuild projects.
+- [Python](docs/guide/src/quickstart-python.md) uses `from nereids import analysis as a`.
+  Replace `from_transmission` and `from_counts` with `a.Dataset.transmission`
+  and `a.Dataset.counts`. `settings.background_shapes` takes two shared 1D
+  templates. There is no direct replacement for the `from_counts_with_nuisance`
+  background cube. Pass `dead_pixels` as `a.Dataset(pixel_mask=...)` (True
+  excludes). In `a.map`, True selects.
+- Replace `*_typed` calls with `a.fit` or `a.map` and settings. For unknown
+  density as in `calibrate_energy`, fit transmission with free geometry and
+  read `report.estimates`. For known densities use `a.calibrate` and read
+  `report.calibration` and `report.standard_errors`. Catch `FitDidNotConverge`.
+  Check `fit.termination_code` and `map.converged` for round-off stops.
+- Python drops direct Jacobian and Fisher matrix access. Use `a.predict_bins`
+  for predictions and `nereids.doppler_broaden(energies, data, temperature_k)`
+  per isotope with resonance data. Rust replaces `nereids-fitting` and
+  `nereids-pipeline` with `nereids-analysis`, `nereids-counts` and `nereids-transmission`.
+- Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
+  `residual_variance` for transmission. Counts use `half_deviance` and
+  `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.
 
-- Removed support for opening project files with schema 1.0 or 2.0. The project reader and writer use schema 2.1.
+### New
 
-- Removed the keyword Python fitting, mapping, calibration and binned prediction API, including `fit_transmission` and `fit_counts`. Use `nereids.analysis` with a dataset, selection and settings. Read fitted parameters from `report.estimates`.
-
-- Near a resonance or table knot, an unresolved Doppler slope triggers
-  quadrature at positive temperature. The derivative has a separate error
-  check. If the slope remains unresolved at any temperature, broadening
-  returns an error without values. Cold cross sections remain available
-  separately.
-
-- Narrow energy cells retain exponential-tail moments. The inverse-wavelength
-  pulse law uses the neutron wavelength from CODATA 2018. An empty counts
-  bin that gains a small predicted population can pass the grid check when
-  that change is below the noise threshold.
-
-- A missing transmission point splits the response grid in maps just as in a
-  single fit. Pixel-specific missing data leave the default normalization
-  energy unchanged. Counts replay keeps the fitted energy when masking bins.
-
-- Point transmission fits fold normalization and background with the sample
-  response, as binned fits do. With a sloped baseline this can change fitted
-  densities.
-
-- Counts calibration can fit a moderator burst or channel width from zero.
-  A free width must retain a nonzero interval after restricting it to
-  nonnegative values and squaring. For a free moderator width, counts fits
-  reject a positive start or bound that rounds to zero when squared.
-  A width at a bound has no standard error.
-  Gaussian timing and path widths can move away from zero in point
-  transmission fits. Sampling a moderator response as a table keeps the
-  delay spacing fixed as burst and channel widths approach zero.
-
-- Replaying transmission fits with free burst or channel widths accepts
-  physical widths throughout the fitted interval.
-
-- Rust counts maps use the mean open rate per contributing pixel when
-  masks differ between pixels. This assumes equal open exposures. GUI
-  and Python analysis results were unaffected by this masking error.
-
-- Fits refine the integration grid when a predicted bin changes by more than
-  0.1 of its noise and 0.00001 in transmission. Refinement includes narrow
-  tabulated features and uses the fitted noise for unweighted spectra.
-
-- Each MCP fit creates a new `nereids_fit_N` folder. Use the returned paths
-  instead of the former fixed paths. Earlier results stay in place.
-
-- Transmission fits check each parameter separately before reporting a
-  small step. A precisely determined time offset can no longer hide an
-  unfinished background fit.
-
-- Time-of-flight fits omit bins starting at or before the arrival of light,
-  including the bin spanning that time. The report records the number
-  omitted in `provenance.light_time_note`.
-
-- MCP exports use the fit energy scale from the calibration or, without
-  one, the measurement geometry. Excluded bins have NaN energy in single
-  spectra, counts maps and transmission maps. In transmission maps, a bin
-  used by any selected pixel keeps its energy. The reported energy range
-  spans retained bins. In single-spectrum exports, excluded observations
-  also have NaN transmission and infinite uncertainty.
-
-- Python and MCP offer `sample_temperature` to convert a free-gas effective
-  temperature for a Debye solid and report weak-binding ratios per resonance.
-- Compare cached library cross sections for the isotopes and retained
-  energies of a fit with `nereids.analysis.compare_libraries(fit)`.
-
-- Fit and prediction reports list the source of each isotope evaluation and
-  identify its input text by SHA-256 when available. Reports state whether
-  the spread between libraries was assessed.
-
-- Results warn when retained energies, including instrument response, extend
-  below 5 eV where scattering from bound atoms and crystals can matter.
-
-- The GUI shows positive standard errors with two significant digits and
-  rounds each estimate to the same decimal place. Saved and exported values
-  keep their existing precision.
-
-- Paired counts require both proton charges or an explicit sample-to-open-beam exposure ratio. Enter 1 for equal exposures. Pre-normalized transmission needs neither.
-- Fits, maps and calibrations require an instrument response. The GUI starts
-  with no selection. Choose **None** or set `settings.instrument = "None"` in Python to
-  record an explicit choice of no broadening.
-- Predictions and detectability calculations require an instrument response.
-  Select None to calculate without instrument broadening.
-- Both fit paths count every free parameter against the degrees of freedom.
-  Results name parameters at bounds and flag the remaining standard errors
-  as conditional on those values. Unweighted transmission scales covariance
-  by the reported reduced chi-square. At zero degrees of freedom the scaled
-  errors are unavailable.
-- Counts and transmission fits and maps retain negative density estimates by
-  default. They can reflect noise near zero or a poor fit. To impose a zero
-  lower bound, select ≥ 0 in Expert mode or set
-  `settings.spectrum.groups[i].density = a.Param.free(start, 0., None)`
-  with `from nereids import analysis as a`.
-- Fits, maps and predictions on measured bins require a free-gas effective temperature in kelvin.
-  Enter a starting value when fitting temperature. The GUI starts with a blank field.
-- Calibration requires the reference free-gas effective temperature and a known density for each
-  isotope or group. The GUI starts these fields empty and keeps them separate
-  from sample fit settings.
-- Transmission maps estimate regional nuisance parameters from summed sample
-  and open-beam counts. When averaging multiple pixel transmissions without
-  counts, region results warn that low-count bias in the mean cannot be checked.
-
-- Counts fits, maps and calibrations estimate the incident beam independently
-  in each time bin. Response averages use measured open-beam rates by default.
-  Both fitting paths accept the same beam-proportional background terms.
-  Pass expected open-beam counts per bin as `expected_open` to `analysis.predict_bins`.
-- Counts fits and calibrations distinguish deviance round-off from score
-  convergence. Inspect the returned estimates and termination reason. Maps
-  exclude these stops from the converged count.
-
-## [0.4.0] - 2026-12-14
-
-NEREIDS 0.4.0 is a rebuild from 0.3.0. **Both the Python and Rust interfaces
-have changed.** Check call signatures, required geometry and result fields
-when adapting an application.
-
-### Analysis and desktop application
-
-- Use weighted least squares for transmission or fit sample and open-beam
-  counts together with a Poisson model. Both paths share cross sections,
-  Doppler broadening and instrument response.
-- The GUI, Python and MCP use one analysis layer for data selection, fit
-  settings, calibration and reports. Rust callers can use `nereids-analysis`.
-- Reference calibration can fit time origin, flight path and pulse shape
-  jointly. Pulse families include Gaussian, tabulated and Ikeda–Carpenter
-  moderator models.
-- Both paths fit maps in parallel. Changing the worker count preserves
-  numerical results. Map reports include `threads_used`.
-- Each nuclear data library has its own isotope and material-number table.
-- The redesigned desktop application guides users from data loading and
-  normalization to fitting and export. Select a map pixel to inspect its
-  spectrum, residuals and fit status.
-
-### Changed defaults
-
-- Temperature stays constant at 293.6 K unless varied, with a 1 K lower limit. The GUI used 296 K with a 1 K limit, Python and MCP used 293.6 K with a 0 K limit, and MCP forward prediction used 0 K.
-- Normalization amplitude starts at 1 and varies from 0.5 to 1.5. All three held it at 1 or used 0.9 to 1.1 with a baseline. The GUI also offered an amplitude-only fit from zero without an upper limit. Baseline slopes still vary within ±0.05 when enabled.
-- Transmission background terms start at zero and can vary independently. The GUI linked A, B and C to amplitude and held D and F at zero. Python and MCP already accepted separate terms.
-- Measured times, resolution and energy-scale calibration require a time origin and flight path. The GUI used zero delay and sometimes 25 m, Python and MCP assumed zero delay and obtained the path from inputs. Energy-only fits without broadening can omit both.
-- Reference calibration varies time origin by ±10 µs and flight path by ±5% by default. The GUI used these bounds. Python and MCP held scalar inputs constant. Ordinary fits still hold geometry constant.
-- Resolution stays off until selected. The GUI offered preset widths of 1 µs and 0.01 m. Python and MCP used no broadening. During reference calibration, a positive Gaussian time width varies from 0 to 20 µs and tabulated scale and exponent vary from 0.1 to 10 and −1 to 1. The GUI used these ranges while Python and MCP required explicit bounds. The width reference is 1 eV as in Python and MCP. The GUI used the normalization or table reference.
-- Fit windows use the energy of the time-bin midpoint on the active scale. The GUI used nominal geometric energy centres for transmission, Python and MCP used time midpoints, and the Python conversion helper used geometric energy centres.
-- Supply transmission uncertainties or explicitly choose an unweighted fit with residual-variance-scaled errors. The GUI assumed 1, Python required uncertainties and MCP assumed 0.01.
-- Declared and detected masks apply together. The GUI combined them, Python relied on callers and MCP ignored masks. Exposure uses an explicit ratio or the charge ratio. Only absent exposure data implies equal exposures. The GUI consulted charges and Python and MCP defaulted to 1.
-- Fitted time origin and path are absolute as in Python and MCP. The GUI reported an offset and a ratio.
-- MCP model grids use 2,000 points and detectability uses 100,000 incident counts, aligned with the shared tool defaults. MCP used 1,000 points and 1,000,000 counts.
-- `tof_to_energy_centers` requires `delay_us`. It returns the energy at each time midpoint, which differs from the geometric mean of edge energies.
-- Reference calibration holds a supplied resolution object or a kernel selected with `family="fixed"`. Supply a positive starting time width to fit Gaussian timing. Tabulated widths start at scale 1 and exponent 0. Scalar widths follow the same rule with or without a family name. Any explicit instrument triple holds companion scalars. At least one instrument parameter must vary.
-- `CountsFitError` aliases `AnalysisError`. An `except CountsFitError` clause catches analysis errors from both fitting paths.
-- `map_counts` detects and masks dead and hot pixels by default. Use `detect_pixels=False` to disable detection. Results report `detected_count` and `exposure_source`. Invalid charges raise an error when used to derive exposure.
-- Map summaries omit lazy fits. Legacy error entries are strings and unavailable diagnostic values are NaN. A replayed pixel has `covariance=None`. Fit a single spectrum for full covariance.
-- One-dimensional count background templates specify counts per bin per pixel. A region of N live pixels uses N times the template on each arm. MCP used the template once for the entire region.
-
-### Changed
-
-- Python and MCP transmission fits use detector-time bin centres in microseconds, measured transmission and either positive standard deviations or explicit unweighted fitting. `fit_transmission` estimates one spectrum and `map_transmission` estimates the live pixels of a cube. A map callback receives completed and total pixels and can request cancellation.
-- `calibrate_transmission` and `calibrate_counts` estimate instrument resolution and energy scale from a known reference. Both fitting paths accept either calibration. The GUI can calibrate on a selected reference pixel and apply the result to subsequent fits in the session.
-- Sample normalization uses three coefficients in log energy. Each fit reports the reference energy in eV. An explicit reference overrides the default geometric midpoint of the included energy window. A map fits the coefficients independently per pixel.
-- Transmission results include predicted values, chi-square, degrees of freedom, parameter roles, active bounds and covariance with the error-scaling convention. The fitting functions supersede the typed spectrum and spatial calls, cross-section precomputation and separate energy and resolution calibration functions. Counts retain the iteration-limit option. Transmission uses its bounded least-squares solver and rejects solver-selection arguments.
-
-- Doppler broadening integrates the resonance formula at each requested energy.
-  Python callers pass isotope data and an optional channel to `doppler_broaden`.
-  On the measured Hf regression spectrum, least-squares areal density changes
-  from 8.10458528518e-5 to 8.11541229787e-5 atoms/barn (+0.13%). The counts
-  fit changes from 2.95966922979e-5 to 2.96023393437e-5 atoms/barn (+0.02%).
+- Desktop, Python and MCP share calibration, selections and reports. Inspect
+  pixel residuals, gaps, bounds and nuclear data. A second error beside the
+  Poisson error for one pixel or region measures sensitivity to correlations.
+  It gives no calibrated interval. A smaller error need not mean greater precision.
+- Fixed-temperature transmission maps reuse broadened spectra across gaps
+  and integrate each run of measured bins separately.
 
 ## [0.3.1] - 2026-12-24
 
@@ -1005,8 +876,8 @@ when adapting an application.
 - Documentation site: mdBook user guide + rustdoc API reference on GitHub Pages
 - SAMMY validation suite: 43 test cases validated against SAMMY reference code
 
-[Unreleased]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...v0.4.0
+[0.4.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.1...next
+[0.3.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.0...v0.2.1

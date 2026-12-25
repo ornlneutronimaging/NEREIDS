@@ -7,27 +7,28 @@ the wrapper that gets the bumps right and verifies CI succeeded.
 
 ## Arguments
 
-- No arguments: prompts for the new version, defaults to incrementing the
-  patch component of the current version.
-- `<version>`: target version without the leading `v` (e.g. `0.1.8`).
-- `--dry-run`: do everything locally, but use the workflow's `dry_run`
-  dispatch path so PyPI / crates.io / Homebrew aren't touched.
-- `--skip-bump`: skip Step 2 (version bumps) — assumes the user already
-  bumped manually and just wants the tag-and-push automation.
+- Default to 0.4.0, already in the manifests. Supply another stable
+  version without the leading `v` only when preparing that release.
+- `--skip-bump` skips only the version edits. Always check both dates.
+- `--dry-run` builds artifacts from `next` and stops before promotion.
 
 ## Pre-flight gates (Step 1)
 
-1. Start release preparation on a clean feature branch from the current
-   `origin/next`. All feature and version-bump PRs target `next`.
-2. Choose the stable package version and an unused candidate tag. Check tag
+1. For `--dry-run`, run `gh workflow run publish.yml --ref next -f dry_run=true`,
+   check the builds and stop here. Leave branches and tags untouched.
+2. Start release preparation on a clean feature branch from `origin/next`.
+   All feature and version-bump PRs target `next`.
+3. Choose the stable package version and an unused candidate tag. Check tag
    names locally and on origin before tagging.
-3. Verify the merged preparation commit through the post-merge gate and run
-   the server tests before cutting the candidate.
 
 ## Step 2: Bump versions
 
-Run `pixi run bump-version <NEW>` to update the release files and refresh
-`Cargo.lock`. Stage them together in Step 5.
+Unless using `--skip-bump`, run `pixi run bump-version <NEW>` for a new
+version. At 0.4.0 the script exits without rolling the notes or dating the
+citation. Set both dates and the comparison links by hand during
+[release preparation](../../../docs/guide/src/releases.md#prepare-the-release).
+In every case, verify the changelog heading and `CITATION.cff` date-released
+against the intended release date before accepting a candidate.
 
 Check these files from the workspace root.
 
@@ -36,7 +37,7 @@ Check these files from the workspace root.
 - `apps/gui/pyproject.toml` sets the GUI wheel version.
 - `README.md` uses the workspace version in the Rust installation command.
 - `CITATION.cff` supplies the version and date for both packages through the GUI symlink.
-- `CHANGELOG.md` contains the dated release notes and comparison links. Curate the notes under `[Unreleased]` before the bump.
+- `CHANGELOG.md` holds the 0.4.0 notes under `[0.4.0] - Unreleased` until release preparation.
 
 Preserve fixture versions and historical references. Update the Homebrew
 template version and checksum together after verifying the stable DMG digest.
@@ -55,17 +56,15 @@ the lockfile diff changes only their versions.
 
 ```
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
 cargo test --workspace --exclude nereids-python -j 2
 cargo check --workspace --exclude nereids-python --examples -j 2
 scripts/test_all.sh  # On the full-suite server
 ```
 
-All five must pass before tagging. If any fails, the release commit
-should NOT be created.
-
-Run `scripts/check.sh` for the public API doctests, Python stub and guide
-checks. Record open comparisons separately from required test results.
+Run the local checks before each commit. All checks must pass before
+tagging. Record open comparisons separately from required test results.
 
 ## Step 4a: Docs build + extras smoke test (mandatory)
 
@@ -110,19 +109,27 @@ Push the feature branch and wait for the user to merge its reviewed PR into `nex
 
 ## Step 6: Promote and tag
 
-Follow the [release commands](../../../docs/guide/src/releases.md). Fast-forward
-`qa` to the tested `next` commit and push a lightweight RC tag. Hold `next` at
-the candidate through acceptance. Then fast-forward `main` to the same commit
-and push the lightweight stable tag to publish. Both release branches only
-fast-forward and never receive merges. Documentation goes live when `main` advances.
+Follow the [release commands](../../../docs/guide/src/releases.md). Require
+the post-merge checks, server tests and successful push CI on the exact
+`next` commit. Hold `next` there through acceptance.
+
+Create or fast-forward `qa` to `next` and push a lightweight candidate tag.
+Leave `main` unchanged. Check both dates even with `--skip-bump`. For
+corrections return to `next`, retest and cut another candidate.
+
+Once QA accepts the tag, confirm that `next` and `qa` still point to its
+commit. Just before the stable 0.4.0 release, stop for the owner to back up
+and verify the old `main` outside `v*` and start `main` at the accepted
+commit. Documentation goes live when `main` advances.
+
+Before the stable tag, fetch and require
+`git merge-base --is-ancestor origin/main "$candidate"` to succeed.
+Push the lightweight stable tag and `main` together at the accepted commit.
+Thereafter `qa` and `main` only fast-forward.
 
 Use `vX.Y.Z` for stable releases. Candidate tags append `rcN`, `alphaN` or
-`betaN`; a hyphen before the label and a dot before the number are optional.
+`betaN` with an optional hyphen before the label and dot before the number.
 The numeric version must match the Cargo workspace and both Python manifests.
-Use archive tags such as `archive/main-pre-0.4.0` outside the `v*` namespace.
-
-For `--dry-run`, leave the branches and tags in place and run
-`gh workflow run publish.yml --ref next -f dry_run=true`.
 
 ## Step 7: Monitor the pipeline
 
