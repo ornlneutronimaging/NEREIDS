@@ -56,13 +56,22 @@ fn raw_counts_and_bin_edges() {
     save_rebinned(crate::jobs::snapshot(&state)());
     state.fm_stale = false;
     state.fm_energies = state.energies.clone();
-    apply_rebin(&mut state).unwrap();
+    start(&mut state);
+    crate::jobs::wait(&mut state);
     assert!(state.fm_stale && state.energies.is_none());
     {
         use egui_kittest::{Harness, kittest::Queryable};
         let view = Harness::builder()
             .build_ui(|ui| crate::guided::forward_model::fm_spectrum_panel(ui, &mut state));
         view.get_by_label("Prepare the rebinned data in Normalize first.");
+        drop(view);
+        let mut resumed = AppState {
+            rebin_applied: true,
+            ..Default::default()
+        };
+        let view = Harness::builder()
+            .build_ui(|ui| crate::guided::forward_model::fm_spectrum_panel(ui, &mut resumed));
+        view.get_by_label("Add isotopes and fetch ENDF data to see the forward model.");
     }
     assert_eq!(state.spectrum_values().unwrap(), &[1., 8.]);
     super::super::normalize::prepare_transmission(&mut state);

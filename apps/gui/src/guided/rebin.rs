@@ -170,7 +170,6 @@ pub(crate) fn apply_rebin(state: &mut AppState) -> Result<(), nereids_analysis::
     }
 
     state.rebin_applied = true;
-    state.fm_stale = true;
     state.notices.info(format!("Rebinned by factor {factor}"));
     state.log_provenance(
         crate::state::ProvenanceEventKind::ConfigChanged,

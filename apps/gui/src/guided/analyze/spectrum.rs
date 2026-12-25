@@ -192,7 +192,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
     }
     .and_then(|fit| fit.report)
-    .filter(|r| matches_selection(r));
+    .filter(|r| matches_selection(r) && r.provenance.axis == state.axis);
     let results = state.guided_step == crate::state::GuidedStep::Results;
     let counts = |r: &nereids_analysis::FitReport| {
         r.provenance.settings.path == nereids_analysis::FitPath::Counts
@@ -310,6 +310,13 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if show_counts { 1.8 } else { 1.25 },
     );
 
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("spectrum grid"),
+            (x_values[0], n_plot, !fit_lines.is_empty()),
+        )
+    });
     let tof_marker_x = x_values
         .get(state.analyze_tof_slice_index.min(n_plot.saturating_sub(1)))
         .copied();

@@ -141,31 +141,45 @@ fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
     run(&mut masked, Selection::Map);
     crate::jobs::wait(&mut masked);
     assert!(masked.spatial_result.is_none() && masked.notices.latest.summary.contains("mask"));
+    use crate::state::{
+        GuidedStep::{Analyze, Results},
+        SpectrumAxis::{EnergyEv, TofMicroseconds},
+    };
+    let check = |s: &mut crate::state::AppState, step, axis, expected| {
+        s.guided_step = step;
+        s.analyze_spectrum_axis = axis;
+        let _view = egui_kittest::Harness::builder().build_ui(|ui| {
+            if step == Results {
+                crate::guided::results::results_step(ui, s);
+            } else {
+                crate::guided::analyze::analyze_step(ui, s);
+            }
+            let plot =
+                ui.data(|d| d.get_temp::<(f64, usize, bool)>(egui::Id::new("spectrum grid")));
+            assert_eq!(plot, Some(expected));
+        });
+    };
     let mut changed = crate::jobs::snapshot(&tx.state)();
+    let fitted = changed.energies.as_ref().unwrap()[0];
     changed.geometry.flight_path_m = Some(11.);
     crate::guided::normalize::beamline_changed(&mut changed);
-    changed.analyze_spectrum_axis = crate::state::SpectrumAxis::EnergyEv;
-    for results in [true, false] {
-        use crate::state::GuidedStep;
-        use egui_kittest::{Harness, kittest::Queryable};
-        changed.guided_step = if results {
-            GuidedStep::Results
-        } else {
-            GuidedStep::Analyze
-        };
-        let view = Harness::builder().build_ui(|ui| {
-            if results {
-                crate::guided::results::results_step(ui, &mut changed);
-            } else {
-                crate::guided::analyze::analyze_step(ui, &mut changed);
-            }
-        });
-        assert_eq!(
-            view.query_all(egui_kittest::kittest::By::new().label("Fit"))
-                .next()
-                .is_some(),
-            results
-        );
+    let current = changed.energies.as_ref().unwrap()[0];
+    assert_ne!(fitted, current);
+    check(&mut changed, Results, EnergyEv, (fitted, 16, true));
+    check(&mut changed, Analyze, EnergyEv, (current, 16, false));
+    masked.dead_pixels = None;
+    run(&mut masked, Selection::Pixel);
+    crate::jobs::wait(&mut masked);
+    check(&mut masked, Results, TofMicroseconds, (405., 16, true));
+    masked.rebin_factor = 2;
+    crate::guided::rebin::start(&mut masked);
+    crate::jobs::wait(&mut masked);
+    crate::guided::normalize::normalize_data(&mut masked);
+    let energy = masked.energies.as_ref().unwrap()[0];
+    assert!(masked.pixel_fit_result.is_some());
+    for step in [Results, Analyze] {
+        check(&mut masked, step, TofMicroseconds, (410., 8, false));
+        check(&mut masked, step, EnergyEv, (energy, 8, false));
     }
 }
 

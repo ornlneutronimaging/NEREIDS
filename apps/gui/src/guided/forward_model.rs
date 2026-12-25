@@ -182,7 +182,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Hero spectrum plot with energy/TOF axis and per-isotope contribution lines.
 pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
-    if state.rebin_applied && state.energies.is_none() {
+    if state.rebin_applied && state.sample_data.is_some() && state.energies.is_none() {
         ui.label("Prepare the rebinned data in Normalize first.");
         return;
     }
