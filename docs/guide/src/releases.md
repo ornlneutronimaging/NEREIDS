@@ -6,8 +6,18 @@ versions to the intended stable version before cutting a candidate. Both
 
 ## Prepare the release
 
-Write the release notes under `[Unreleased]` in `CHANGELOG.md`. Run
-`pixi run bump-version 0.4.0` for the 0.4.0 release. Check the workspace
+The manifests already say 0.4.0. Keep the candidate suffix on the tag only.
+For a new version, `pixi run bump-version X.Y.Z` rolls the changelog and
+updates the citation. When the version matches, it exits without doing either.
+
+For 0.4.0, keep the notes under `## [0.4.0] - Unreleased` until release
+preparation. Before cutting the final candidate, set the release date in
+that heading and in `CITATION.cff` (`date-released`). Restore an empty
+`## [Unreleased]` above it and set the comparison links to
+`v0.4.0...HEAD` and `v0.3.1...v0.4.0`, respectively. If either date changes,
+test the updated commit and cut another candidate.
+
+Run `scripts/check.sh` before committing. Check the workspace
 version, the eight internal dependency versions and the eleven workspace
 entries in `Cargo.lock`. Both Python packages and the `nereids-gui` extra
 pin must match. Verify the README, citation and changelog before merging.

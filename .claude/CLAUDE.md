@@ -2,10 +2,11 @@
 
 ## Pre-Commit Checklist (mandatory before every commit)
 
-Always run these three commands and fix all output before committing:
+Run these commands before every commit and resolve any failures:
 
 ```
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 cargo test --workspace --exclude nereids-python
 ```
@@ -138,6 +139,9 @@ when working single-threaded on one feature branch.
 - **origin**: `ornlneutronimaging/NEREIDS` — primary repo, issues, releases,
   and pull requests.
 - Branch features from `next` and target `next` with their PRs.
+- The manifests already say 0.4.0. The bump script skips the changelog
+  and citation when the version matches. Set both dates during
+  [release preparation](../docs/guide/src/releases.md#prepare-the-release).
 - Fast-forward `qa` to `next` and push a lightweight RC tag. On acceptance,
   fast-forward `main` to that same commit and push a lightweight stable tag.
   Both `qa` and `main` advance by fast-forward only and never receive merges.

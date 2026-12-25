@@ -26,8 +26,12 @@ the bumps right and verifies CI succeeded.
 
 ## Step 2: Bump versions
 
-Run `pixi run bump-version <NEW>` to update the release files and refresh
-`Cargo.lock`. Stage them together in Step 5.
+For a new version run `pixi run bump-version <NEW>` to update the release
+files and `Cargo.lock`. The manifests already say 0.4.0. At the same version
+the script exits without rolling the notes or dating the citation. For 0.4.0
+set the changelog and `CITATION.cff` dates and comparison links by hand
+during [release preparation](../../../docs/guide/src/releases.md#prepare-the-release),
+before tagging the final candidate.
 
 Check these files from the workspace root.
 
@@ -36,7 +40,7 @@ Check these files from the workspace root.
 - `apps/gui/pyproject.toml` sets the GUI wheel version.
 - `README.md` uses the workspace version in the Rust installation command.
 - `CITATION.cff` supplies the version and date for both packages through the GUI symlink.
-- `CHANGELOG.md` contains the dated release notes and comparison links. Curate the notes under `[Unreleased]` before the bump.
+- `CHANGELOG.md` holds the 0.4.0 notes under `[0.4.0] - Unreleased` until release preparation.
 
 Preserve fixture versions and historical references. Update the Homebrew
 template version and checksum together after verifying the stable DMG digest.
@@ -55,16 +59,14 @@ the lockfile diff changes only their versions.
 
 ```
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -j 2 -- -D warnings
 cargo test --workspace --exclude nereids-python -j 2
 scripts/test_all.sh  # On the full-suite server
 ```
 
-All four must pass before tagging. If any fails, the release commit
-should NOT be created.
-
-Run `scripts/check.sh` for the public API doctests, Python stub and guide
-checks. Record open comparisons separately from required test results.
+Run the local checks before each commit. All checks must pass before
+tagging. Record open comparisons separately from required test results.
 
 ## Step 5: Push the release preparation branch
 

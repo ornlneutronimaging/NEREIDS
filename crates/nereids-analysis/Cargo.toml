@@ -4,6 +4,7 @@ description = "Dataset analysis and reporting for neutron resonance imaging"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme.workspace = true
 repository.workspace = true
 
 [features]

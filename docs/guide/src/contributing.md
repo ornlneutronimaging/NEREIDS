@@ -17,10 +17,11 @@ pixi run test-python  # pytest
 
 ## Pre-Commit Checklist
 
-Run these three commands before every commit:
+Run these commands before every commit:
 
 ```bash
 cargo fmt --all
+scripts/check.sh
 cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 cargo test --workspace --exclude nereids-python
 ```
