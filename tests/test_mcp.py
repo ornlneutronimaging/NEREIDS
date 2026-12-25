@@ -202,6 +202,11 @@ def _check_publication(root, mode, failure, monkeypatch):
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
                            normalization=[[1., .1, 2.], 0., 0.]))
     manifest = root / "analysis.json"
+    if spatial:
+        manifest.write_text(json.dumps(config | {"isotopes": [dict(isotopes[0], isotope="Hf-178")]}))
+        reply = server.process_resonance_dataset(str(manifest))
+        assert not reply["success"] and "Hf-178" in reply["error"] and "Hf-177" in reply["error"], reply
+        isotopes[0]["isotope"] = "Hf-177"
     manifest.write_text(json.dumps(config))
 
     def run():

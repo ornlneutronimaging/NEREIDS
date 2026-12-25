@@ -74,6 +74,9 @@ def _load_isotopes(
             if path is None or not path.exists():
                 raise FileNotFoundError(f"ENDF file not found for {isotope}: {path}")
             data = nereids.load_endf_file(str(path))
+            if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
+                found = f"{nereids.element_symbol(data.z)}-{data.a}"
+                raise ValueError(f"Requested {isotope}, but the ENDF file contains {found}.")
         else:
             parsed = None
             if isotope:
