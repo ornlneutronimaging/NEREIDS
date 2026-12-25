@@ -87,6 +87,7 @@ jobs:
       - run: cargo check -p nereids-python -j 4
       - run: cargo check -p nereids-gui -j 4
       - run: python3 scripts/check_reachability.py
+      - run: cargo clippy --workspace --exclude nereids-python --all-targets -- -D warnings
 
   workspace-tests:
     if: github.ref_type != 'tag'
@@ -129,6 +130,8 @@ jobs:
   build:
     if: github.event_name != 'pull_request' || github.base_ref == 'next'
     runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     strategy:
       fail-fast: false
       matrix:
@@ -142,4 +145,4 @@ jobs:
         with:
           cache-targets: ${{ runner.os != 'Windows' }}
           key: ${{ matrix.os }}-${{ steps.image.outputs.version }}
-      - run: cargo build --workspace --exclude nereids-python --locked -j 2
+      - run: cargo build --workspace --exclude nereids-python --locked -j 4

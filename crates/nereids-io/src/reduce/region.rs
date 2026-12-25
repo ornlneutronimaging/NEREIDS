@@ -151,10 +151,12 @@ pub fn pool_signal_masked(
         .collect()
 }
 
+type PooledTransmission = (Vec<f64>, Vec<f64>, Vec<bool>);
+
 pub fn normalize_pooled(
     arms: &[Vec<f64>; 2],
     exposure_ratio: f64,
-) -> Result<(Vec<f64>, Vec<f64>, Vec<bool>), IoError> {
+) -> Result<PooledTransmission, IoError> {
     let cube = |v: &Vec<f64>| ndarray::Array3::from_shape_fn((v.len(), 1, 1), |(i, _, _)| v[i]);
     let result = super::normalize(
         &cube(&arms[0]),

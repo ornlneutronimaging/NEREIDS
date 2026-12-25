@@ -38,6 +38,12 @@ pub(crate) const MAP_CANCELLED: &str = "Spatial mapping cancelled.";
 pub(crate) const MEASURED_TIME_PATH_REQUIRED: &str =
     nereids_analysis::FlightPathReason::MeasuredTime.message();
 
+type CachedPixel = (
+    std::sync::Weak<nereids_analysis::MapReport>,
+    (usize, usize),
+    Arc<nereids_analysis::FitReport>,
+);
+
 /// Main application state.
 pub(crate) struct AppState {
     pub(crate) transmission_settings: nereids_analysis::FitSettings,
@@ -132,13 +138,7 @@ pub(crate) struct AppState {
     pub(crate) counts_pixel: Option<Arc<nereids_analysis::CountSpectra>>,
     pub(crate) spatial_result: Option<Arc<MapDisplay>>,
     pub(crate) map_inputs: Option<Arc<(nereids_analysis::Dataset, nereids_analysis::Isotopes)>>,
-    pub(crate) map_pixel_cache: std::cell::RefCell<
-        Option<(
-            std::sync::Weak<nereids_analysis::MapReport>,
-            (usize, usize),
-            Arc<nereids_analysis::FitReport>,
-        )>,
-    >,
+    pub(crate) map_pixel_cache: std::cell::RefCell<Option<CachedPixel>>,
     pub(crate) counts_spatial: Option<crate::counts::PixelFits>,
     /// Prominent feedback from last fit attempt (pixel or ROI).
     pub(crate) last_fit_feedback: Option<FitFeedback>,

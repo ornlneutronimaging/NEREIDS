@@ -105,7 +105,6 @@ impl Resolution {
     }
 
     /// Prepare a single flight-time layout covering the feasible pulse shapes in a difference stencil.
-    #[allow(clippy::too_many_arguments)]
     pub fn stencil_quadrature(
         &self,
         edges: &[f64],

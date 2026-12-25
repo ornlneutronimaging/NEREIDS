@@ -304,7 +304,6 @@ fn py_trace_detectability_survey(
 }
 
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 fn _detectability(
     py: Python<'_>,
     matrix: Vec<(PyResonanceData, f64)>,

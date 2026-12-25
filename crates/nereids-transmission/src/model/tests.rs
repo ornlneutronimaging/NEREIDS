@@ -378,7 +378,12 @@ fn moderator_rates_and_physical_path() {
             None,
         )
         .unwrap();
-        for row in binned.jacobian(&[0.5, intercept]).unwrap().chunks_exact(2) {
+        for row in binned
+            .jacobian(&[0.5, intercept])
+            .unwrap()
+            .as_chunks::<2>()
+            .0
+        {
             assert!(row[1].abs() < 1e-8);
         }
     }

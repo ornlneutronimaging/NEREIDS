@@ -1,3 +1,7 @@
+#[expect(
+    dead_code,
+    reason = "The shared fixture also prepares inputs used only in the desktop walkthrough"
+)]
 #[path = "../apps/gui/src/walkthrough/fixture.rs"]
 mod fixture;
 use nereids_analysis::{

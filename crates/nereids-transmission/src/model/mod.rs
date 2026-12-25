@@ -470,13 +470,9 @@ impl<'a> TransmissionModel<'a> {
         } else if let Some(edges) = &self.edges {
             Sampling::Bins(bins::BinResponse::new(
                 edges,
-                self.flux.as_deref(),
+                self,
                 v.scale,
                 &resolution,
-                &self.features,
-                &self.source_breaks,
-                self.level,
-                self.pre_origin_limit,
                 probes,
             )?)
         } else {

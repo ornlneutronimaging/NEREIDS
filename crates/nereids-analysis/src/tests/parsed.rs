@@ -96,7 +96,6 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     settings.reference = Some(ReferenceValues {
         temperature_k: Some(0.),
         densities: vec![Some(0.001)],
-        ..Default::default()
     });
     let cal = calibrate(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     project.reports.fit = Some(Arc::new(fit));
