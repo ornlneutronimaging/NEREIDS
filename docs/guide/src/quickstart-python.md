@@ -50,17 +50,24 @@ plt.show()
 
 ## Spectrum fitting and mapping
 
+Match the response and geometry to the instrument that produced the spectrum.
+
 ```python
 from nereids import analysis as a
 
-data = a.Dataset.transmission(transmission, np.full_like(transmission, .01), energies_ev=energies)
+data = a.Dataset.transmission(
+    transmission, np.full_like(transmission, .01), energies_ev=energies,
+    flight_path_m=25., t0_us=0.,
+)
 materials = [(u238, .0008)]
 settings = a.defaults.fit(data, materials)
-settings.instrument = "None"
+settings.instrument = {"Gaussian": [a.Param.fixed(5.), a.Param.fixed(.005), a.Param.fixed(0.)]}
 settings.spectrum.temperature = a.Param.fixed(300.)
 fit = a.fit(data, a.Selection.pixel(0, 0), materials, settings)
 print(fit.estimates[0].value, fit.estimates[0].standard_error)
 ```
+
+The fitted density should be 0.001 atoms/barn.
 
 For detector cubes, pass an inclusion mask to `a.map`. The [density mapping example](isotopic-density-mapping.md) shows how to calibrate a reference and map both paired counts and transmission. See the [analysis API](python-api.md#shared-analysis) for selection, uncertainty and replay.
 
