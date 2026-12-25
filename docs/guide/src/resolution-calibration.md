@@ -22,7 +22,8 @@ For fits and calibration, set `settings.instrument` on the analysis settings.
 
 ### Gaussian (analytical)
 
-Energy-dependent Gaussian from instrument timing parameters:
+For both timing (`delta_t_us`, µs) and path spread (`delta_l_m`, m), supply
+the width W in exp(−x²/W²). Multiply the standard deviation σ by √2 to get W.
 
 ```python
 import numpy as np, nereids
@@ -72,9 +73,15 @@ A moderator calibration shares its pulse parameters and delay bounds across geom
 
 ## Calibrate on a reference
 
-Supply measured detector times, a known reference composition and its free-gas effective temperature.
+For the Hf-177 evaluation `hf` above, supply detector times `times_us` (µs),
+measured transmission `ref_transmission`, its standard uncertainties
+`ref_sigma` and the foil’s `known_density` (atoms/barn). This example assumes
+a free-gas effective temperature of 300 K.
 
-When all geometry and pulse starts were scalars, calibration chose bounds automatically. Keep the geometry bounds from `a.defaults.calibration` (time origin ±10 µs, flight path ±5%). For a Gaussian, free the timing width over [0, 20] µs and hold the path width (m) and decay time (µs) fixed. A 1 µs start becomes `a.Param.free(1., 0., 20.)`. To fit only a bounded pulse parameter as before with scalar geometry, set `settings.time_zero_us = a.Param.fixed(t0_us)` and `settings.flight_path_m = a.Param.fixed(flight_path_m)`.
+The default geometry bounds are ±10 µs and ±5% of the flight path. Here the
+timing width varies from 0 to 20 µs with path width and decay time fixed.
+To fit only the timing width, fix `settings.time_zero_us` and
+`settings.flight_path_m` with `a.Param.fixed`.
 
 ```python
 from nereids import analysis as a
@@ -130,7 +137,7 @@ Early windows that passed a cutoff at time zero can fail this limit. At 25 m wit
 
 Counts calibration profiles an independent beam count in each included bin. Geometry and pulse parameters act through the response-averaged sample transmission. The response average uses measured open rates by default and includes the same five additive transmission background terms as the transmission fit. Use count templates for detector backgrounds independent of the beam. The default normalization reference energy depends on the included detector bins.
 
-At the start of each solve, nodes are ranked by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Before the first edge, translated nodes and weights stretch linearly from L/c to that edge. Only survival from below L/c can reject a step for exceeding the limit.
+For the Ikeda–Carpenter moderator response only, each solve ranks nodes by their mass across each run of included bins. The smallest are omitted while the total lost flat-flux response in every bin fits half the limit. The layout stays fixed for all trials and derivative probes, including parallel probes. Before the first edge, translated nodes and weights stretch linearly from L/c to that edge. Only survival from below L/c can reject a step for exceeding the limit.
 
 The reported fraction includes pre-origin mass, masked nodes and mass beyond the held grid at the final point. If it exceeds the limit, the fit rebuilds the layout there and repeats up to three times. A convergence error carries the last fraction and repeat count. An invalid beam flux at a retained node reports the receiving bin and incident flight time.
 
@@ -152,8 +159,8 @@ calibrant yields a contaminated, non-transferable result:
 
 - An incorrect response can bias both density and temperature even when the
   fit converges. Check the fit against a reference of known density.
-- **The resolution *width* is well-determined; the resolution *family* is not,
-  from a calibrant alone.** The moderator kernel is anchored at
+- **One calibrant may constrain neither the width nor the response family.**
+  Check whether varying the width changes the predicted spectrum. The moderator kernel is anchored at
   emission. Its pulse is zero for negative delays. The fit uses the time
   origin and flight path to place the response on the detector clock.
   A change in pulse delay can shift a resonance in much the same way as a

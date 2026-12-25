@@ -14,9 +14,9 @@ elemental composition maps.
 The analysis pipeline:
 
 1. **Load** raw TOF imaging data (TIFF stacks, NeXus/HDF5, or pre-normalized transmission)
-2. **Normalize** sample and open-beam measurements to transmission
+2. **Normalize** sample and open-beam measurements for display
 3. **Configure** isotopes of interest using ENDF nuclear data
-4. **Fit** resonance models to measured transmission spectra
+4. **Fit** paired whole counts on increasing time-bin edges directly, or fit transmission otherwise
 5. **Map** fitted parameters (areal density, free-gas effective temperature) across each pixel
 
 ## Interfaces
@@ -34,19 +34,16 @@ NEREIDS ships in several interfaces:
 
 ## Relationship to SAMMY
 
-NEREIDS implements the same physics as SAMMY
-(a Fortran code for multilevel R-matrix analysis of neutron data, ORNL/TM-9179/R8), rewritten in
-Rust with modern tooling. All physics modules reference specific SAMMY source files
-and equation numbers in their documentation.
-
-Key formalisms from SAMMY:
+NEREIDS supports these resonance formalisms also used by SAMMY
+(ORNL/TM-9179/R8).
 
 - Reich-Moore R-matrix (LRF=3)
 - Breit-Wigner, single- and multi-level (LRF=1/2)
 - R-Matrix Limited (LRF=7)
-- Free Gas Model Doppler broadening
-- Gaussian + exponential resolution broadening
-- Unresolved Resonance Region (LRU=2)
+- Unresolved resonance region (LRU=2, LRF=1/2)
+
+The [physics library](./physics.md) also models free-gas Doppler broadening
+and instrument resolution.
 
 ## Next Steps
 

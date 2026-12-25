@@ -26,7 +26,7 @@ calibrations. They also use `endf-mat`, `nereids-core`, `nereids-endf`,
 | [`endf-mat`](api/endf_mat/) | Zero-dependency lookup tables: element symbols, MAT numbers, natural abundances, ZA encoding |
 | [`nereids-core`](api/nereids_core/) | Core types (`Isotope`, `Resonance`), physical constants, element data, error types |
 | [`nereids-endf`](api/nereids_endf/) | File 2 resonance parameters and File 3 cross sections |
-| [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, RML, URR), Doppler broadening, resolution and calibration |
+| [`nereids-physics`](api/nereids_physics/) | Cross-section calculation (Reich-Moore, SLBW, MLBW, RML, URR), Doppler broadening, resolution and calibration |
 | [`nereids-io`](api/nereids_io/) | ENDF retrieval and caching, TIFF stack and NeXus/HDF5 loading, TOF-to-energy conversion, normalization, export |
 | `nereids-testref` | SAMMY reference readers and fixtures for tests only |
 | [`nereids-transmission`](api/nereids_transmission/) | Weighted transmission fits, calibration, maps and trace detectability |
@@ -64,12 +64,11 @@ GUI, Python or MCP
 
 ## Key Design Decisions
 
-### Exact SAMMY Physics
+### Resonance models
 
-All physics modules implement the exact formalisms from the SAMMY Fortran code,
-with no ad-hoc approximations. Every module references specific SAMMY source
-files and equation numbers. See the [Physics Reference](./physics.md) for
-details.
+The [physics library](./physics.md) supports single- and multi-level
+Breit–Wigner, Reich–Moore, R-Matrix Limited and unresolved resonance
+parameters.
 
 ### Workspace Architecture
 

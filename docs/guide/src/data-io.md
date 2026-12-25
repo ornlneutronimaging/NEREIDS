@@ -33,59 +33,23 @@ Use `load_tiff_folder(...)` for a directory of single-frame TIFF files:
 counts = nereids.load_tiff_folder("frames", pattern="frame_*.tif")
 ```
 
-Folders that do not follow the chunked VENUS naming convention below are
-sorted lexicographically by filename. Use zero-padded names such as
-`frame_0001.tif`, `frame_0002.tif`, and so on. The optional `pattern`
-matches filenames, not full paths, and supports `*` and `?`.
-
-Note: load-time coverage/thickness masking is deliberately not part of the
-loaders — per the #646 masking policy, coverage and sample thickness are
-model concerns handled downstream, not I/O concerns.
+For multiple TIFFs, select one series with a common prefix and distinct
+numeric frame indices. `frame_2.tif` precedes `frame_10.tif`. Different prefixes,
+unnumbered files and mixtures of plain and chunked names raise `ValueError`.
+Use `pattern` to select filenames with `*` and `?` (case-insensitive).
 
 ### Chunked VENUS folders
 
-The VENUS DAQ sometimes splits one run into several chunks, each covering
-the full TOF frame range, with files named `<prefix>_<chunk>_<frame>.tif`
-(for example `scan_2_00042.tif`). When every filename in the folder follows
-this convention with a single common prefix, `load_tiff_folder(...)` detects
-the layout automatically:
+For `<prefix>_<chunk>_<frame>.tif` (such as `scan_2_00042.tif`), the loader
+sums corresponding frames across chunks in numeric frame order. Each chunk
+must contain the same frame indices, each exactly once.
 
-- frames are ordered by numeric frame index (identical to lexicographic
-  order for zero-padded names, and correct where `_10` would sort before
-  `_2` lexicographically);
-- chunks covering identical frame ranges are summed element-wise into a
-  single `(n_frames, height, width)` stack — the physical stack is the sum,
-  not a concatenation. Pass `sum_chunks=False` for the legacy lexicographic
-  concatenation. The flag only affects folders with two or more chunks:
-  single-chunk (and non-chunk-patterned) folders load identically either
-  way — chunk-patterned names in numeric frame order, others
-  lexicographically;
-- ragged chunks (differing frame counts or frame sets) or duplicate
-  (chunk, frame) pairs raise `ValueError` on the default summing path —
-  never a silent stack or a partial sum. With `sum_chunks=False` there is
-  nothing to corrupt, so the same inconsistent folder loads as the
-  lexicographic concatenation of every file (frame count = the sum of all
-  files) and the irregularity is reported via `chunk_inconsistent` (and a
-  `UserWarning`) instead of raising — this is exactly the case you reach for
-  `sum_chunks=False` to inspect raw frames.
+To inspect individual frames, pass `sum_chunks=False`. This reads in numeric
+chunk order, then numeric frame order. Inconsistent frame sets then give a
+`UserWarning` and `info["chunk_inconsistent"]` instead of a `ValueError`.
 
-Folders with two or more distinct prefixes fall back to legacy
-lexicographic loading (summing across prefixes would merge different runs);
-use `pattern` to select one run, e.g. `pattern="scan_*"`.
-
-A *mixed* folder — at least one chunk-patterned name alongside files that
-do not match (a stray overview TIFF, a misnamed frame) — also falls back
-to lexicographic loading, and the Python loader emits a `UserWarning`
-counting the non-conforming files (naming up to three); check for stray
-TIFFs or use `pattern` to exclude them. The provenance dict reports the
-same via `n_unrecognized_files` / `unrecognized_examples`.
-
-Because summing changes the data semantics versus a per-file read, the
-Python loader emits a `UserWarning` naming the chunk count and ids (and
-the `sum_chunks=False` escape hatch) whenever chunks were summed, and a
-`UserWarning` with the clipped-pixel count when `pixel_policy="clip"`
-clamped anything. Pass `return_info=True` to get the full provenance as
-a second return value:
+The loader warns when it sums chunks or clips pixels. Request the details
+with `return_info=True`.
 
 ```python
 counts, info = nereids.load_tiff_folder("scan", return_info=True)
@@ -140,10 +104,9 @@ a bin width. `tof_to_energy_centers` evaluates energies at those midpoints. A co
 offset of this kind is absorbed by the fitted t₀ in the energy-scale
 fit.
 
-A hand-made sidecar whose first start time is exactly 0 s still parses
-(0 is a valid TOF edge), but the t = 0 edge cannot be energy-converted —
-E is undefined at t = 0. Crop the first frame from **both** the stack
-and the edges (`stack[1:]`, `edges[1:]`) before conversion.
+A sidecar can start at zero. Before energy conversion, drop leading frames
+and the same number of leading edges until the first remaining edge is
+strictly later than t₀ + L/c. At 25 m and t₀ = 0, even 0.05 µs is too early.
 
 A complete VENUS run folder loads to a stack plus energy axis in three
 calls:
@@ -280,7 +243,8 @@ non-finite entries, decreasing timestamps) raises `ValueError`.
 
 ## TOF Edges to Energy Centers
 
-NeXus counts are in ascending time order. For a plot against ascending
+These examples require measured `tof_edges_us` and a known `flight_path_m`.
+Either can be `None` in NeXus. Counts are in ascending time order. For a plot against ascending
 energy centers, reverse axis 0 of the counts.
 
 ```python
@@ -292,15 +256,21 @@ energies = nereids.tof_to_energy_centers(
 )
 ```
 
-Fit raw NeXus counts in increasing time order with their measured edges. This example assumes equal exposures and negligible instrument broadening.
+Fit raw NeXus counts on their measured edges, excluding pixels flagged in either file. This example assumes equal exposures and negligible instrument broadening.
 
 ```python
+import numpy as np
 from nereids import analysis as a
 
 nereids.require_matching_edges(sample.tof_edges_us, open_beam.tof_edges_us)
+mask = np.zeros(sample.counts.shape[1:], dtype=bool)
+for run in (sample, open_beam):
+    if run.dead_pixels is not None:
+        mask |= run.dead_pixels
 u238 = nereids.load_endf(92, 238)
 data = a.Dataset.counts(sample.counts, open_beam.counts, sample.tof_edges_us,
-                        t0_us=0., flight_path_m=flight_path_m, exposure_ratio=1.)
+                        t0_us=0., flight_path_m=flight_path_m, exposure_ratio=1.,
+                        pixel_mask=mask)
 materials = [(u238, .0005)]
 settings = a.defaults.fit(data, materials)
 settings.instrument = "None"

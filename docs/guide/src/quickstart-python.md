@@ -73,7 +73,9 @@ For detector cubes, pass an inclusion mask to `a.map`. The [density mapping exam
 
 ## TIFF and NeXus Data
 
-TIFF and NeXus loaders use the spectral axis first:
+TIFF and NeXus loaders put the spectral axis first. Energy conversion here
+requires measured `tof_edges_us` and a known `flight_path_m`. Either can be
+`None` in NeXus.
 
 ```python
 stack = nereids.load_tiff_stack("transmission_stack.tif", pixel_policy="allow")

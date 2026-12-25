@@ -172,7 +172,7 @@ These expected counts also supply the default response weights. Quadrature level
 
 Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charge, open_beam_charge)` on the dataset. Set `settings.background` for a floor proportional to the beam.
 Supply beam-independent backgrounds in counts per bin through `settings.background_shapes`. The two multipliers in `settings.background_scales` default to one.
-The fit predicts zero sample counts in some bins. Fitting the open-beam background may underestimate standard errors. Hold its scale fixed or exclude those bins.
+If the fit predicts zero sample counts in a bin with positive beam rate, fitting the open-beam background scale can underestimate standard errors. Hold that scale fixed or exclude the affected bins.
 
 ### Estimate a sample temperature
 
@@ -227,7 +227,7 @@ print(report.estimates[0].value)  # 0.001 atoms/barn
 
 `report.provenance.endf_library` records the nuclear data library used for a spectrum, a map or a replayed pixel. `load_endf` and `IsotopeGroup.load_endf` attach the library to each `ResonanceData` object. Grouping these evaluations preserves that source.
 
-For hand-built parameters or a local file, pass `endf_library="ENDF/B-VIII.1"` to `Dataset`, `Dataset.counts` or `Dataset.transmission` when you know the source. A loaded evaluation keeps its own library. Reports list distinct known libraries in sorted order, separated by commas, and use `None` when the source is unknown.
+Reports list distinct known libraries in sorted order, separated by commas. The dataset’s `endf_library` is a fallback only for hand-built or unknown sources. A local file ignores that label and, alone, reports `None`.
 
 Region spectra and regional nuisance fits sum the selected sample and open-beam
 counts in each bin before normalizing and propagating Poisson uncertainty.
@@ -307,7 +307,7 @@ The former `n_total` is `report.fitted.sum() + report.failed.sum()`. If a callba
 
 Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
 
-Set `settings.instrument = a.measured_response(table)` to hold a measured kernel fixed. Set `settings.instrument = "None"` for no broadening. A Gaussian response takes three parameters for timing (µs), flight path (m) and decay (µs). For [reference calibration](resolution-calibration.md), vary at least one geometry or pulse parameter.
+Set `settings.instrument = a.measured_response(table)` to hold a measured kernel fixed. Set `settings.instrument = "None"` for no broadening. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). The third parameter is the exponential decay time (µs). For [reference calibration](resolution-calibration.md), vary at least one geometry or pulse parameter.
 
 `Dataset.counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source`. Supply both proton charges or an explicit `exposure_ratio`, which takes precedence. Use `exposure_ratio=1.` for equal exposures. Invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 
@@ -509,6 +509,9 @@ match across chunks; the TOF axis may differ.
 
 ## TIFF and NeXus I/O
 
+The NeXus example needs measured `tof_edges_us` and a known `flight_path_m`.
+Either can be `None`.
+
 ```python
 stack = nereids.load_tiff_stack("transmission_stack.tif", pixel_policy="allow")
 folder_stack, info = nereids.load_tiff_folder(
@@ -595,8 +598,10 @@ Loads one NXevent_data bank (e.g. `"monitor1"`) as a `BankSpectrum` — a 1-D
 TOF spectrum (`tof_edges_us`, `counts`) with retention statistics
 (`pulses_total`/`pulses_kept`, `events_total`/`events_kept`, drop counters,
 `pulse_time_offset_iso`).  With `keep_intervals`, only pulses whose
-`event_time_zero` falls inside the intervals (half-open, DASlogs clock)
-are histogrammed.  `units` attributes are required on both event datasets
+`event_time_zero` falls inside the half-open intervals (seconds on the pulse
+clock) are histogrammed. This example assumes each log’s `offset_iso` matches
+the bank’s `pulse_time_offset_iso`. Otherwise shift each log’s intervals by
+its epoch minus the pulse epoch before intersecting them.  `units` attributes are required on both event datasets
 (never guess a scale); a bank with zero events loads gracefully to a zero
 spectrum — on VENUS every imaging-detector bank is empty because tpx1 is
 frame-mode, and only monitors carry events.

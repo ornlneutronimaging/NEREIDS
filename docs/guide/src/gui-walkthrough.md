@@ -45,7 +45,9 @@ Enter the **Flight path** in metres and **Time origin** in microseconds.
 The example uses 25 m and 2 µs. Choose **Add Isotope...**, select Fe and
 Fe-56, then choose **Add selected**. Open **Add isotope or element** and choose
 **Add Element...** for natural fluorine. Select F and choose **Add F Group**.
-Wait for both entries to say **Loaded**.
+Wait for both entries to say **Loaded**. The desktop loads library evaluations.
+The gallery uses synthetic Fe-56 and F-19 lines at 48 and 58 eV respectively,
+so these steps alone will give different curves.
 
 **Family** starts blank. Choose a response to continue. Select **None**
 only when you intend to fit without broadening. If a project or session has
@@ -127,8 +129,8 @@ structure the model missed and **Provenance** for the settings used.
 
 Return to **Analyze**, set the target to **Map** and choose **Fit map**.
 When both results are available, use **View** to switch between **Single fit**
-and **Map**. Select an isotope in **Map** to inspect its density. In the simulation,
-Fe-56 should average about 0.00025 atoms/barn on the left and 0.00065 on the right.
+and **Map**. Select an isotope in **Map** to inspect its density. In the gallery simulation,
+Fe-56 averages about 0.00025 atoms/barn on the left and 0.00065 on the right.
 Choose **Fit status** and select a pixel to read its status. **Summary**
 reports convergence across the detector.
 

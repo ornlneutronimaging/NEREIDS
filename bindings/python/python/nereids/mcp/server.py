@@ -124,9 +124,9 @@ def calibrate_counts(sample_counts: list[int], open_beam_counts: list[int], bin_
                      isotopes: list[dict], config: dict) -> dict:
     """Calibrate paired counts on measured bin edges in microseconds.
 
-    Supply initial_density or density in atoms/barn. Fit scalar geometry and widths. Triples hold companion
-    scalars. Gaussian timing requires positive starts. Tables start as measured. Resolution objects stay
-    constant. Vary a parameter. Moderator calibration is unavailable."""
+    Supply initial_density or density in atoms/barn. Gaussian timing (µs) and path (m) use W = √2 σ
+    in exp(−x²/W²). Scalar inputs free geometry and timing (positive start). Geometry triples hold
+    scalar widths constant. Tables stay constant. Moderator calibration is unavailable."""
     return _reference("counts", sample_counts, open_beam_counts, bin_edges_us,
                       _reference_options(isotopes, config))
 
@@ -136,9 +136,9 @@ def calibrate_transmission(times_us: list[float], transmission: list[float], sig
                            isotopes: list[dict], config: dict) -> dict:
     """Calibrate transmission on detector times in microseconds.
 
-    Supply sigma or config.unweighted=true with null sigma. Supply initial_density or density in atoms/barn.
-    Fit scalar geometry and widths. Triples hold companion scalars. Gaussian timing requires positive starts.
-    Tables start as measured. Resolution objects stay constant."""
+    Supply sigma or config.unweighted=true with null sigma. Give initial_density or density in atoms/barn.
+    Gaussian timing (µs) and path (m) use W = √2 σ in exp(−x²/W²). Scalars free geometry and timing
+    (positive start). Geometry triples fix scalar widths."""
     return _reference("transmission", transmission, sigma, times_us,
                       _reference_options(isotopes, config))
 
