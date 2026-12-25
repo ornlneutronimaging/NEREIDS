@@ -425,7 +425,7 @@ pub fn estimate_embedded_size(
 
 /// Write a project snapshot to an HDF5 file at `path`.
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
-    let embedded = (snap.data_mode == "embedded").then(|| EmbeddedData {
+    let embedded = (snap.data_mode == "embedded").then_some(EmbeddedData {
         sample: snap.sample_data.as_ref(),
         open_beam: snap.open_beam_data.as_ref(),
         spectrum: snap.spectrum_values.as_deref(),

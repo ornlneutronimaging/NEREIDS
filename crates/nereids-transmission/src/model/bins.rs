@@ -15,30 +15,27 @@ pub(super) struct BinResponse {
 impl BinResponse {
     pub(super) fn new(
         edges: &[f64],
-        flux: Option<&[(f64, f64)]>,
+        model: &super::TransmissionModel<'_>,
         scale: EnergyScale,
         resolution: &Resolution,
-        features: &[(f64, f64)],
-        source_breaks: &[f64],
-        level: usize,
-        pre_origin_limit: f64,
         probes: &[Resolution],
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|t| t - scale.t0_us).collect();
+        let flux = model.flux.as_deref();
         let mut knots: Vec<_> = flux
             .unwrap_or_default()
             .iter()
             .map(|&(t, _)| t - scale.t0_us)
             .collect();
         let nominal = EnergyScale::nominal(scale.flight_path_m);
-        knots.extend(source_breaks.iter().map(|&e| nominal.tof_us(e)));
+        knots.extend(model.source_breaks.iter().map(|&e| nominal.tof_us(e)));
         let q = resolution.stencil_quadrature(
             &flight,
             &knots,
-            features,
-            level,
+            &model.features,
+            model.level,
             4,
-            pre_origin_limit,
+            model.pre_origin_limit,
             probes,
         )?;
         Self::from_grid(q, flux, scale)

@@ -258,6 +258,7 @@ fn active_bounds(parameters: &[f64], bounds: &Bounds) -> Vec<Option<ActiveBound>
 }
 
 struct Scoring {
+    included: usize,
     means: Vec<f64>,
     fitted_deviance: f64,
     free: Vec<usize>,
@@ -363,6 +364,7 @@ impl Scoring {
             .collect();
         let score = free.iter().map(|&i| score[i]).collect();
         Ok(Self {
+            included,
             means: expected,
             fitted_deviance,
             free,
@@ -598,15 +600,8 @@ pub(crate) fn fit_poisson(
                 Some(step @ Step::Accepted { .. }) | Some(step @ Step::Stationary) => step,
                 rejected => {
                     region = trust::Region::new();
-                    let mut fallback = scoring.step(
-                        model,
-                        counts,
-                        &parameters,
-                        bounds,
-                        stationary,
-                        included,
-                        truncated,
-                    )?;
+                    let mut fallback =
+                        scoring.step(model, counts, &parameters, bounds, stationary, truncated)?;
                     if let (
                         Some(Step::NoDescent { invalid, size }),
                         Step::NoDescent {

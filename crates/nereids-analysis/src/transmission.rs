@@ -646,6 +646,8 @@ pub(super) fn map(
     Ok(RegionalFit { fit, held })
 }
 
+type TraceResults<K> = (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>);
+
 pub fn detectability<K>(
     matrix: &[(ResonanceData, f64)],
     traces: impl IntoIterator<Item = (K, ResonanceData, f64)>,
@@ -654,7 +656,7 @@ pub fn detectability<K>(
     response: &InstrumentResponse,
     i0: f64,
     snr_threshold: f64,
-) -> (Vec<(K, DetectabilityReport)>, Vec<(K, AnalysisError)>) {
+) -> TraceResults<K> {
     use nereids_transmission::detectability::{TraceConfig, TraceWindow, trace_detectability};
     let members = matrix.iter().map(|(rd, n)| (rd, *n)).collect::<Vec<_>>();
     let window = TraceWindow {

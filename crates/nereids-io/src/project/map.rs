@@ -153,7 +153,6 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         provenance: provenance.into(),
         names,
         estimates,
-        status,
         status_counts,
         parameter_names: if g.link_exists("parameter_names") {
             let data = g
@@ -167,8 +166,9 @@ pub(super) fn read(file: &hdf5::File) -> Result<Option<MapReport>, IoError> {
         uniform_fallback_bins: if g.link_exists("uniform_fallback_bins") {
             load(&g, "uniform_fallback_bins", dim)?
         } else {
-            Array2::zeros(dim.unwrap())
+            Array2::zeros(status.dim())
         },
+        status,
         solver_failures: if g.link_exists("solver_failures") {
             let data = g
                 .dataset("solver_failures")

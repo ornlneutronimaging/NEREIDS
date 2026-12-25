@@ -14,9 +14,11 @@ pub struct Moderator<P> {
     cache: Arc<PulseCache>,
 }
 
+type PulseEntry = ([f64; 6], Arc<OnceLock<Result<Resolution, ResolutionError>>>);
+
 #[derive(Default, Debug)]
 struct PulseCache {
-    entry: Mutex<Option<([f64; 6], Arc<OnceLock<Result<Resolution, ResolutionError>>>)>>,
+    entry: Mutex<Option<PulseEntry>>,
     builds: AtomicUsize,
 }
 

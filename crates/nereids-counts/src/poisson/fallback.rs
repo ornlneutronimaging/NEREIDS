@@ -7,7 +7,6 @@ impl Scoring {
         parameters: &[f64],
         bounds: &Bounds,
         stationary: bool,
-        included: usize,
         truncated: bool,
     ) -> Result<Step, PoissonError> {
         let deviance = self.fitted_deviance;
@@ -97,7 +96,7 @@ impl Scoring {
                                         mu,
                                         &jac,
                                         &active_bounds(&trial, bounds),
-                                        included,
+                                        self.included,
                                     )
                                 });
                                 match linear {

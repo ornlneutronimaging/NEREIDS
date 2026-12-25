@@ -549,7 +549,7 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
         project.reports.map = Some(Arc::new(m.clone()));
         Arc::make_mut(&mut m.provenance).settings.instrument = None;
-        let legacy = predict_pixel(&d, &isotopes, &m, 0, 0).unwrap();
+        let legacy = predict_pixel(d, &isotopes, &m, 0, 0).unwrap();
         assert_eq!(legacy.predicted, pixel.predicted);
         assert!(legacy.provenance.settings.instrument.is_none());
     }

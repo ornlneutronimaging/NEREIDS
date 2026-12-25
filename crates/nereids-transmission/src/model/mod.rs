@@ -100,6 +100,10 @@ struct Geometry {
     basis: Vec<(f64, f64)>,
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep the response inline to avoid a heap allocation per geometry probe"
+)]
 enum Sampling {
     Points(WorkingGrid, Resolution),
     Bins(bins::BinResponse),
@@ -213,6 +217,10 @@ impl<'a> TransmissionModel<'a> {
         )
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The group slice can expire before its borrowed evaluations, unlike TransmissionConfig"
+    )]
     pub(super) fn with_plans(
         times_us: &[f64],
         groups: &[Vec<(&'a ResonanceData, f64)>],
@@ -470,13 +478,9 @@ impl<'a> TransmissionModel<'a> {
         } else if let Some(edges) = &self.edges {
             Sampling::Bins(bins::BinResponse::new(
                 edges,
-                self.flux.as_deref(),
+                self,
                 v.scale,
                 &resolution,
-                &self.features,
-                &self.source_breaks,
-                self.level,
-                self.pre_origin_limit,
                 probes,
             )?)
         } else {

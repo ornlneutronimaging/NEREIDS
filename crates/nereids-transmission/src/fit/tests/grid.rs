@@ -243,7 +243,8 @@ fn doppler_detector_bins(rows: &[[f64; 7]]) {
         let decay = case[0][6];
         let resolution =
             Resolution::Gaussian(GaussianParams::new(25., case[0][0], 0., decay).unwrap());
-        let mut edges: Vec<_> = case.chunks_exact(6).map(|r| r[0][2]).collect();
+        let (bins, _) = case.as_chunks::<6>();
+        let mut edges: Vec<_> = bins.iter().map(|r| r[0][2]).collect();
         edges.push(case.last().unwrap()[3]);
         let q = resolution
             .detector_quadrature(&edges, &[], &[(6.67, 0.054)], 0, 4)
@@ -284,7 +285,7 @@ fn doppler_detector_bins(rows: &[[f64; 7]]) {
                     mass[bin] += w;
                 }
             }
-            for (i, bin) in case.chunks_exact(6).enumerate() {
+            for (i, bin) in bins.iter().enumerate() {
                 for value in [sum[i] / mass[i], sum[i] / (edges[i + 1] - edges[i])] {
                     *error = error.max((value - bin[d][4]).abs());
                 }

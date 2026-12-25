@@ -19,8 +19,8 @@ pub(super) fn error(e: CountsError) -> AnalysisError {
     let detail = e.to_string();
     let exhausted = matches!(e, CountsError::OmissionLimit { .. });
     match e {
-        CountsError::Resolution(e) => return e.into(),
-        CountsError::PreOriginLimit(e) => return crate::error::pre_origin(e, FitPath::Counts),
+        CountsError::Resolution(e) => e.into(),
+        CountsError::PreOriginLimit(e) => crate::error::pre_origin(e, FitPath::Counts),
         CountsError::IterationLimit(last)
         | CountsError::NoProgress(last)
         | CountsError::OmissionLimit { state: last, .. } => {

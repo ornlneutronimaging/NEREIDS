@@ -1,3 +1,8 @@
+#![allow(
+    clippy::result_large_err,
+    reason = "Stopped fits return the iterate and insensitive parameters together"
+)]
+
 use crate::model::ModelError;
 use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;
@@ -709,9 +714,7 @@ pub(crate) fn solve_controlled(
                     if singular {
                         return Err(LmError::SingularNormalMatrix);
                     }
-                    if let Err(error) = rejected {
-                        return Err(error);
-                    }
+                    rejected?;
                 }
                 if exhausted || damping >= 1.0 / f64::EPSILON {
                     for lambda in [0., (0.25 * damping).min(f64::EPSILON.sqrt())] {

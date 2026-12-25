@@ -1,3 +1,8 @@
+#![allow(
+    clippy::result_large_err,
+    reason = "CountsError exposes the last iterate and active bounds for recovery"
+)]
+
 mod fit;
 mod flight_time;
 mod model;
