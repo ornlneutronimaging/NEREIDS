@@ -18,20 +18,26 @@ __all__ = sorted([name for name in vars(_native) if not name.startswith("_")] + 
 
 
 _JACOBIAN = "analysis.predict_bins for predictions. The analytic Jacobian is no longer exposed"
+_COUNTS = ("analysis.Dataset.counts for paired counts in increasing time order. "
+           "For ascending energy, reverse both arms and backgrounds")
+_CALIBRATION = "analysis.CalibrationReport for known references. Read calibration and standard_errors"
 _REPLACEMENTS = {
     "InputData": "analysis.Dataset",
     "from_transmission": "analysis.Dataset.transmission",
-    "from_counts": "analysis.Dataset.counts",
-    "from_counts_with_nuisance": "analysis.Dataset.counts with open-beam counts and settings.background_shapes",
+    "from_counts": _COUNTS,
+    "from_counts_with_nuisance": _COUNTS + ". Use settings.background_shapes for two shared 1D templates. "
+                                 "There is no direct replacement for a per-pixel background cube",
     "fit_spectrum_typed": "analysis.fit",
-    "fit_counts_spectrum_typed": "analysis.fit",
+    "fit_counts_spectrum_typed": "analysis.fit with nereids." + _COUNTS,
     "FitResult": "analysis.FitReport",
-    "spatial_map_typed": "analysis.map",
+    "spatial_map_typed": "analysis.map (True selects). Pass dead_pixels as pixel_mask to "
+                         "nereids.analysis.Dataset (True excludes)",
     "SpatialResult": "analysis.MapReport",
-    "calibrate_energy": "analysis.calibrate",
-    "calibrate_resolution": "analysis.calibrate",
-    "CalibrationResult": "analysis.CalibrationReport",
-    "ResolutionCalibration": "analysis.CalibrationReport",
+    "calibrate_energy": "analysis.fit with free geometry for unknown density in transmission, "
+                        "or nereids.analysis.calibrate with known reference densities",
+    "calibrate_resolution": "analysis.calibrate with known reference densities",
+    "CalibrationResult": "analysis.FitReport for unknown density in transmission, or nereids." + _CALIBRATION,
+    "ResolutionCalibration": _CALIBRATION,
     "precompute_cross_sections": "doppler_broaden for each isotope",
     "compute_model_jacobian": _JACOBIAN,
     "ModelJacobianResult": _JACOBIAN,

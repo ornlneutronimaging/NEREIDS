@@ -396,7 +396,7 @@ pub fn markdown() -> String {
                 bound(temp_low),
                 bound(temp_high)
             ),
-            "296 K fixed in 0.3.0, 293.6 K fixed in pre-release builds",
+            "0.3.0 fixed 296 K on the desktop and 293.6 K in Python",
         ),
         (
             "Density",

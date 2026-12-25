@@ -1,5 +1,7 @@
 import hashlib
+import re
 import sys
+from operator import attrgetter
 from pathlib import Path
 
 import numpy as np
@@ -90,7 +92,10 @@ def test_tof_to_energy_centers():
         try:
             getattr(nr, name)
         except AttributeError as error:
-            assert name in str(error) and "Use " in str(error) and "python-api.html" in str(error)
+            removed, _, hint = str(error).partition("Use ")
+            assert name in removed and "python-api.html" in hint
+            targets = re.findall(r"\bnereids\.([\w.]*\w)", hint)
+            assert targets and all(callable(attrgetter(target)(nr)) for target in targets)
     with pytest.raises(AttributeError, match="has no attribute 'unrelated'"):
         nr.unrelated
 
