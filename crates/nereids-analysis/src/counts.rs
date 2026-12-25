@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 pub(super) fn warn_floor(p: &mut Arc<Provenance>, opaque: bool) {
     if opaque {
-        Arc::make_mut(p).warnings.push("Some bins let no neutrons through. With a free open-beam background the reported errors can be too small. Fix the open-beam background or leave those bins out.".into());
+        Arc::make_mut(p).warnings.push("The fit predicts zero sample counts in some bins. Fitting the open-beam background may underestimate standard errors. Hold its scale fixed or exclude those bins.".into());
     }
 }
 
