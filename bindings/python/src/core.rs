@@ -471,7 +471,6 @@ fn load_endf_file(py: Python<'_>, path: &str) -> PyResult<PyResonanceData> {
 ///     ResonanceData object.
 #[pyfunction]
 #[pyo3(signature = (z, a, awr, scattering_radius, resonances, target_spin=0.0, l_groups=None, formalism=None))]
-#[allow(clippy::too_many_arguments)]
 fn create_resonance_data(
     z: u32,
     a: u32,

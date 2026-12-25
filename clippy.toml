@@ -1,0 +1,6 @@
+# Stopped fits return the last iterate and active bounds for recovery.
+large-error-threshold = 224
+# A model can borrow the group slice and its shared evaluation plans separately.
+too-many-arguments-threshold = 8
+# Keep the detector response inline to avoid a heap allocation per geometry probe.
+enum-variant-size-threshold = 512

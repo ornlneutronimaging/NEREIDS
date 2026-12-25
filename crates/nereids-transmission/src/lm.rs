@@ -1,8 +1,3 @@
-#![allow(
-    clippy::result_large_err,
-    reason = "Stopped fits return the iterate and insensitive parameters together"
-)]
-
 use crate::model::ModelError;
 use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;

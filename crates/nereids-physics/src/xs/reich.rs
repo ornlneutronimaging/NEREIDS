@@ -110,7 +110,6 @@ pub(super) fn precompute_jgroups_3ch(
         })
     })
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reich_moore_spin_group_precomputed(
     resonances: &[PrecomputedResonanceSingle],
     energy_ev: f64,
@@ -171,7 +170,6 @@ pub(super) fn reich_moore_spin_group_precomputed(
     let sigma_capture = g_j * pi_over_k2 * absorption;
     (sigma_total, sigma_elastic, sigma_capture, 0.0)
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reich_moore_2ch_precomputed(
     resonances: &[PrecomputedResonance2ch],
     energy_ev: f64,
@@ -249,7 +247,6 @@ pub(super) fn reich_moore_2ch_precomputed(
 
     (sigma_total, sigma_elastic, sigma_capture, sigma_fission)
 }
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reich_moore_3ch_precomputed(
     resonances: &[PrecomputedResonance3ch],
     energy_ev: f64,

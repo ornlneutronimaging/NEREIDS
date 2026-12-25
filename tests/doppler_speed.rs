@@ -666,10 +666,6 @@ fn moderator_window_calibration() {
                             false
                         },
                     };
-                    #[allow(
-                        clippy::result_large_err,
-                        reason = "Time the counts solver without converting its public error"
-                    )]
                     let fit = timed(&mut overruns, &name, seconds, || {
                         counts::calibrate_counts_with_control(&data, &reference, &cfg, &control)
                     });
