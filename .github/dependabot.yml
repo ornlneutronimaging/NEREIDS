@@ -7,6 +7,7 @@ updates:
   # Rust crates — the cargo workspace (crates/*, bindings/python, apps/gui)
   - package-ecosystem: "cargo"
     directory: "/"
+    target-branch: next
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
@@ -17,11 +18,13 @@ updates:
   # Python bindings — PEP 621 dependencies in pyproject.toml
   - package-ecosystem: "pip"
     directory: "/"
+    target-branch: next
     schedule:
       interval: "weekly"
 
   # GitHub Actions referenced by the workflows
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: next
     schedule:
       interval: "weekly"
