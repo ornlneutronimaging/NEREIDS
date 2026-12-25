@@ -4,6 +4,7 @@ pub(super) fn sensitivity_check() {
     crate::sensitivity::dense_check();
     zero_beam();
     opaque_floor();
+    cancelled_signal();
     let check = |d: &CountsData, c: &CountsConfig| {
         fit_counts(d, &calibration(), c)
             .unwrap()
@@ -113,6 +114,36 @@ fn opaque_floor() {
     close(f.densities[0], 0.01, 1e-8);
     close(f.density_errors[0].unwrap(), 0.004164702, 1e-8);
     close(f.fitted_background[0].unwrap(), 20., 1e-4);
+}
+
+fn cancelled_signal() {
+    let mut d = data(24);
+    d.exposure_ratio = 1.;
+    d.sample[..12].fill(0);
+    d.sample[12..].fill(55);
+    let cal = calibration();
+    let mut c = config();
+    c.groups[0].density = Parameter::fixed(1.);
+    let material = Arc::make_mut(&mut c.groups[0].members[0].0);
+    let xs = material.smooth.get_mut(&1).unwrap();
+    let edge = cal.energy_scale.energy_ev(d.bin_edges_us[12]);
+    let depth = 2_f64.ln();
+    xs.points = vec![(0.01, 0.), (edge, depth), (1000., depth)];
+    xs.boundaries = vec![3];
+    xs.interp_codes = vec![1];
+    c.background[0] = Parameter::fixed(-(-depth).exp());
+    c.normalization[0].upper = 3.;
+    let f = fit_counts(&d, &cal, &c).unwrap();
+    assert_eq!(f.expected_sample[..12], [0.; 12]);
+    assert_eq!(f.normalization[0], 1.);
+    assert_eq!(f.active_bounds[2], Some(ActiveBound::Lower));
+
+    d.sample[12..].copy_from_slice(&[55, 45].repeat(6));
+    c.normalization[0].lower = 0.1;
+    assert!(matches!(
+        fit_counts(&d, &cal, &c),
+        Err(CountsError::NoProgress(_))
+    ));
 }
 
 fn zero_beam() {

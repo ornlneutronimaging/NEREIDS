@@ -723,13 +723,14 @@ impl<'a> CountsModel<'a> {
         offset: usize,
     ) -> Result<Vec<Vec<f64>>, CountsError> {
         let mut jac = vec![vec![0.; offset + p.len()]; 2 * ratios.len()];
+        let no_background = self.background(p)[..4] == [0.; 4];
         for (i, (pair, row)) in self.pairs(p, ratios, None)?.iter().zip(rows).enumerate() {
             if !self.data.included(i) {
                 continue;
             }
             for (j, v) in row.iter().enumerate() {
                 // Bin integration can round the attenuated mean to zero before its slopes.
-                if j < offset + self.norm_start + 3 && pair.means().1 == 0. {
+                if no_background && j < offset + self.norm_start + 3 && pair.means().1 == 0. {
                     continue;
                 }
                 let mut da = 0.;
