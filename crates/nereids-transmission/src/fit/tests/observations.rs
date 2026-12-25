@@ -52,20 +52,26 @@ pub(super) fn infinite_sigma_per_pixel() {
         transmission: &[f64::NAN, 0.8, 0.6, 0., 0., 0.],
         sigma: &[inf, 0.1, 0.1, inf, inf, inf],
     };
-    let builds = PREPARED_BUILDS.get();
-    let map = map_transmission_with_control(
-        &cube,
-        &cfg,
-        &Progress {
-            cancel: &|_, _| false,
-        },
-        None,
-        &FitControl {
-            threads: Some(1),
-            ..FitControl::new(500)
-        },
-    )
-    .unwrap();
+    let run = |data: &TransmissionCube<'_>, config: &TransmissionConfig<'_>, expected| {
+        let builds = PREPARED_BUILDS.get();
+        let map = map_transmission_with_control(
+            data,
+            config,
+            &Progress {
+                cancel: &|_, _| false,
+            },
+            None,
+            &FitControl {
+                threads: Some(1),
+                ..FitControl::new(500)
+            },
+        )
+        .unwrap();
+        assert_eq!(PREPARED_BUILDS.get() - builds, expected);
+        map
+    };
+    // Two levels for each singleton and one preparation for the empty spectrum.
+    let map = run(&cube, &cfg, 5);
     for (i, transmission) in [0.8_f64, 0.6].into_iter().enumerate() {
         let fit = map.pixels[i].as_ref().unwrap();
         assert_eq!(fit.dropped_infinite_sigma, 1);
@@ -75,10 +81,7 @@ pub(super) fn infinite_sigma_per_pixel() {
         map.pixels[2],
         Err(TransmissionError::InsufficientPoints { included: 0, .. })
     ));
-    // Two levels for each singleton and one preparation for the empty spectrum.
-    assert_eq!(PREPARED_BUILDS.get() - builds, 5);
     point_gap();
-    let builds = PREPARED_BUILDS.get();
     let ranged = TransmissionCube {
         columns: 4,
         times_us: &[390., 400., 410., 420.],
@@ -93,26 +96,29 @@ pub(super) fn infinite_sigma_per_pixel() {
         ]),
         ..cube
     };
-    let ranged = map_transmission_with_control(
-        &ranged,
-        &cfg,
-        &Progress {
-            cancel: &|_, _| false,
-        },
-        None,
-        &FitControl {
-            threads: Some(1),
-            ..FitControl::new(500)
-        },
-    )
-    .unwrap();
-    assert_eq!(PREPARED_BUILDS.get() - builds, 4);
-    for (i, p) in ranged.pixels.iter().enumerate() {
+    let fixed = run(&ranged, &cfg, 4);
+    for (i, p) in fixed.pixels.iter().enumerate() {
         let v = &p.as_ref().unwrap().predicted;
         assert!(v[0].is_nan() && v[3].is_nan());
         assert_eq!(v[1].is_nan(), i == 1 || i == 2);
         assert!((v[2] - 0.8).abs() < 1e-10);
     }
+    let line = resonance();
+    let groups = [vec![(&line, 1.)]];
+    let free = TransmissionConfig::new(&groups, thermometry());
+    let times = [9.8, 9.95, 10., 10.1].map(|e| EnergyScale::nominal(25.).tof_us(e));
+    let values = predict_sampled_transmission(&times, None, None, &free).unwrap();
+    let alternating = TransmissionCube {
+        times_us: &times,
+        bin_edges_us: None,
+        transmission: &values.repeat(4),
+        excluded: None,
+        sigma: &[0.1, 0.1, 0.1, 0.1, 0.1, inf, 0.1, 0.1].repeat(2),
+        ..ranged
+    };
+    // The common and exceptional masks each need two levels, even when interleaved.
+    let varied = run(&alternating, &free, 4);
+    assert!(varied.pixels.iter().all(Result::is_ok));
     let second = map.pixels[1].as_ref().unwrap();
     assert_eq!(second.degrees_of_freedom, 0);
     assert!(second.predicted[1].is_nan());
@@ -542,7 +548,8 @@ pub(super) fn region_mean_normalization() {
 }
 
 pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
-    let p = Prepared::new(times, config).unwrap();
+    let data = spectrum(times, &[], &[]);
+    let p = Prepared::at_level(&data, config, 0, None, None, &Default::default()).unwrap();
     assert!(matches!(
         p.error(
             LmError::NonFiniteJacobian {

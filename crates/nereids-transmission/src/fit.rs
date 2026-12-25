@@ -1,5 +1,5 @@
 use crate::lm::{LmError, LmState, solve_controlled};
-use crate::model::TransmissionModel;
+use crate::model::{SharedLevels, TransmissionModel};
 use crate::{Layout, Parameter, Role};
 pub use nereids_core::solver::FitControl;
 use nereids_core::solver::TEMPERATURE_GAIN;
@@ -108,23 +108,18 @@ use estimates::line_coverage;
 thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 impl<'a> Prepared<'a> {
-    #[cfg(test)]
-    fn new(times: &[f64], config: &TransmissionConfig<'a>) -> Result<Self, TransmissionError> {
-        Self::at_level(times, config, 0, None, None, None, None)
-    }
-
     fn at_level(
-        times: &[f64],
+        data: &TransmissionData<'_>,
         config: &TransmissionConfig<'a>,
         level: usize,
-        edges: Option<&[f64]>,
-        flux: Option<&[(f64, f64)]>,
         excluded: Option<&[bool]>,
         previous: Option<&Self>,
+        cache: &SharedLevels<'a>,
     ) -> Result<Self, TransmissionError> {
         #[cfg(test)]
         PREPARED_BUILDS.set(PREPARED_BUILDS.get() + 1);
         let layout = &config.layout;
+        let (times, edges) = (data.times_us, data.bin_edges_us);
         if edges.is_some_and(|e| e.len() != times.len() + 1)
             || excluded.is_some_and(|m| m.len() != times.len())
         {
@@ -145,16 +140,15 @@ impl<'a> Prepared<'a> {
                 &times[start..i],
                 config.groups,
                 layout.clone(),
-                level,
+                (level, &cache[level], segments.len()),
                 edges.map(|e| &e[start..=i]),
-                flux,
+                data.incident_flux,
                 config.pre_origin_limit,
                 previous
                     .and_then(|p| p.segments.first())
                     .or_else(|| segments.first())
                     .map(|(_, m)| &m.plans),
-            )
-            .map_err(TransmissionError::from)?;
+            )?;
             segments.push((start..i, model));
         }
         let free = layout.free_parameters();
@@ -470,6 +464,7 @@ fn checked_fit<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &Mutex<Vec<Arc<Prepared<'a>>>>,
+    cache: &SharedLevels<'a>,
     domain_excluded: Option<&[bool]>,
     control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
@@ -483,13 +478,12 @@ fn checked_fit<'a>(
             let mut levels = levels.lock().unwrap();
             if levels.len() == level + 1 {
                 let next = Prepared::at_level(
-                    data.times_us,
+                    data,
                     config,
                     level + 1,
-                    data.bin_edges_us,
-                    data.incident_flux,
                     domain_excluded,
                     Some(&levels[0]),
+                    cache,
                 )?;
                 levels.push(Arc::new(next));
             }
@@ -553,13 +547,15 @@ pub fn fit_transmission_with_control(
         return Err(TransmissionError::InvalidInput);
     }
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
-    fit_cached(data, config, &Mutex::default(), None, control)
+    let cache = SharedLevels::default();
+    fit_cached(data, config, &Mutex::default(), &cache, None, control)
 }
 
 fn fit_cached<'a>(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'a>,
     levels: &Mutex<Vec<Arc<Prepared<'a>>>>,
+    cache: &SharedLevels<'a>,
     shared_domain: Option<&[bool]>,
     control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
@@ -588,17 +584,16 @@ fn fit_cached<'a>(
         let mut levels = levels.lock().unwrap();
         if levels.is_empty() {
             levels.push(Arc::new(Prepared::at_level(
-                data.times_us,
+                data,
                 config,
                 0,
-                data.bin_edges_us,
-                data.incident_flux,
                 domain_excluded,
                 None,
+                cache,
             )?));
         }
     }
-    let mut fit = checked_fit(data, config, levels, domain_excluded, control)?;
+    let mut fit = checked_fit(data, config, levels, cache, domain_excluded, control)?;
     for (prediction, exclude) in fit.predicted.iter_mut().zip(mask) {
         if exclude {
             *prediction = f64::NAN;
@@ -654,13 +649,12 @@ pub fn predict_with_support(
         times_us,
         config.groups,
         config.layout.clone(),
-        level,
+        (level, &Default::default(), 0),
         bin_edges_us,
         incident_flux,
         config.pre_origin_limit,
         None,
-    )
-    .map_err(TransmissionError::from)?;
+    )?;
     let free = config.layout.free_parameters();
     let start: Vec<_> = free.iter().map(|x| x.1).collect();
     Ok((model.predict(&start)?, model.support(&start, None)?.1))

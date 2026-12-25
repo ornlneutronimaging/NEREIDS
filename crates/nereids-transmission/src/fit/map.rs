@@ -304,7 +304,12 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         groups: config.groups,
         layout,
     };
-    let shared = Mutex::default();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // A free-temperature spectrum can cost about 90 MiB per extra worker.
+    let shared: [Mutex<_>; 3] = Default::default();
+    let next = AtomicUsize::new(0);
+    let cache = SharedLevels::default();
+    let fixed = matches!(config.layout.temperature_k, Parameter::Fixed(_));
     fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
         axis: &'a PixelAxis<'_>,
         (values, errors, mask): &'a (V, V, Option<M>),
@@ -321,7 +326,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     control.visit_pixels(
         count,
         |i| (progress.cancel)(i, count),
-        |i, (previous, exceptional): &mut (Vec<bool>, Mutex<_>), local| {
+        |i, (previous, exceptional, slot): &mut (Vec<bool>, Mutex<_>, Option<usize>), local| {
             let values = pixel(i)?;
             let data = data(&axis, &values);
             let domain: Vec<_> = axis
@@ -332,8 +337,13 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
                     unused || data.excluded.is_some_and(|m| m[j]) || data.sigma[j] == f64::INFINITY
                 })
                 .collect();
-            let levels = if domain == axis.global {
-                &shared
+            // A shared last-temperature cache serializes independent temperature searches.
+            let common = domain == axis.global;
+            let levels = if common && fixed {
+                &shared[0]
+            } else if common {
+                let index = slot.get_or_insert_with(|| next.fetch_add(1, Ordering::Relaxed));
+                &shared[*index % shared.len()]
             } else {
                 if domain != *previous {
                     *exceptional = Mutex::default();
@@ -341,7 +351,13 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
                 }
                 &*exceptional
             };
-            let result = fit_cached(&data, config, levels, Some(&domain), local);
+            // Only matching masks have the same grid for each segment.
+            let cache = if common || fixed {
+                &cache
+            } else {
+                &SharedLevels::default()
+            };
+            let result = fit_cached(&data, config, levels, cache, Some(&domain), local);
             Ok((values, result))
         },
         |i, result: Result<_, TransmissionError>| match result {

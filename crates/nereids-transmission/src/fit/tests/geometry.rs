@@ -103,10 +103,11 @@ pub(super) fn refinement_budget() {
     };
     let edges = [200., 250., 320., 450.];
     let times = [225., 285., 385.];
-    let fine = Prepared::at_level(&times, &cfg, 2, Some(&edges), None, None, None).unwrap();
-    let y = fine.evaluate(&[0.05], false).unwrap();
-    let mut data = spectrum(&times, &y, &[1e-12; 3]);
+    let mut data = spectrum(&times, &[], &[1e-12; 3]);
     data.bin_edges_us = Some(&edges);
+    let fine = Prepared::at_level(&data, &cfg, 2, None, None, &Default::default()).unwrap();
+    let y = fine.evaluate(&[0.05], false).unwrap();
+    data.transmission = &y;
     let seen = std::cell::Cell::new(None);
     let budget = std::cell::Cell::new(None);
     let control = FitControl {

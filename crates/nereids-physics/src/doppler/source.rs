@@ -172,8 +172,8 @@ impl<'a> SourceSpectrum<'a> {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn sample_count(&self) -> Result<usize, CrossSectionError> {
+    /// Number of cross-section samples retained by this spectrum.
+    pub fn sample_count(&self) -> Result<usize, CrossSectionError> {
         let cache = self
             .cache
             .lock()
