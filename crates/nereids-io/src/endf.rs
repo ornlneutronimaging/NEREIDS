@@ -608,9 +608,7 @@ fn nndc_endf_url(isotope: &Isotope, library: EndfLibrary) -> Option<String> {
 }
 
 fn is_access_block_status(status: reqwest::StatusCode) -> bool {
-    status == reqwest::StatusCode::FORBIDDEN
-        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+    status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
 }
 
 fn has_cloudflare_challenge(response: &reqwest::blocking::Response) -> bool {
@@ -686,15 +684,21 @@ mod tests {
         let error = retriever.get(&fe, lib).unwrap_err();
         assert!(matches!(error, EndfRetrievalError::Io(_)));
         assert!(!error.is_unavailable());
-        for (status, cloudflare_challenge) in [(200, true), (403, false)] {
-            let refused = DownloadError::Http {
+        for (status, cloudflare_challenge, blocked) in [
+            (200, true, true),
+            (403, false, true),
+            (503, true, true),
+            (503, false, false),
+        ] {
+            let error = DownloadError::Http {
                 url: "evaluation".into(),
                 status: reqwest::StatusCode::from_u16(status).unwrap(),
                 cloudflare_challenge,
             }
             .into_retrieval_error(&fe, lib);
-            assert!(refused.is_remote_access_blocked());
-            assert!(refused.to_string().contains("cached"));
+            assert!(error.is_unavailable());
+            assert_eq!(error.is_remote_access_blocked(), blocked);
+            assert_eq!(error.to_string().contains("cached"), blocked);
         }
     }
 
