@@ -102,6 +102,7 @@ pub(crate) fn histogram_events(state: &mut AppState) {
             state.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinEdges;
 
             state.sample_loaded(super::load::recorded(&data));
+            state.record_time_note(0, &path, data.time_note);
             state.file_dead_pixels = data.dead_pixels.clone();
             state.dead_pixels = data.dead_pixels;
             state.detected_dead_pixels = None;

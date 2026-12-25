@@ -313,6 +313,7 @@ pub(super) fn reload(state: &mut AppState) {
     state.open_beam_data = next.open_beam_data;
     state.open_beam_tof_axis = next.open_beam_tof_axis;
     state.axis = next.axis;
+    state.nexus_notes = next.nexus_notes;
     state.preview_image = next.preview_image;
     state.file_dead_pixels = next.file_dead_pixels;
     state.beam_dead_pixels = next.beam_dead_pixels;

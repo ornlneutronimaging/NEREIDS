@@ -254,7 +254,7 @@ def _pixel_masks(base, meta, arrays, options, files, shape):
     options["detected_pixels"] = detected if detected is not None else mask(arrays.get("detected_dead_pixels"))
 
 
-def _inputs(base, manifest, spatial, max_pixels=None):
+def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     config = _workflow_config(manifest)
     meta = {k: v for k, v in _get_data_config(config).items() if v is not None or not k.endswith("_key")}
     path = _resolve_path(base, meta.get("path"))
@@ -286,8 +286,13 @@ def _inputs(base, manifest, spatial, max_pixels=None):
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
-            sample, beam = [nereids.load_nexus_histogram(str(_resolve_path(base, meta[k])), multi_angle_mode="error")
-                            for k in ("sample_path", "open_beam_path")]
+            def load(key, name):
+                arm = nereids.load_nexus_histogram(str(_resolve_path(base, meta[key])), multi_angle_mode="error")
+                if notes is not None and arm.time_note:
+                    notes.append(f"{name}. {arm.time_note}")
+                return arm
+            sample = load("sample_path", "Sample")
+            beam = load("open_beam_path", "Open beam")
             edges = sample.tof_edges_us
             if edges is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")
@@ -362,8 +367,8 @@ def _fit_observations(args, *, spatial=False):
     return np.asarray(energies), None if spatial else SpectrumData(**observed)
 
 
-def _process_single_spectrum(base, manifest, output_dir):
-    args, names, data_path, *_ = _inputs(base, manifest, False)
+def _process_single_spectrum(base, manifest, output_dir, notes=None):
+    args, names, data_path, *_ = _inputs(base, manifest, False, notes=notes)
     result = fit(*args)
     energies, observed = _fit_observations(args)
     if output_dir is None:
@@ -395,8 +400,8 @@ def _process_single_spectrum(base, manifest, output_dir):
     return summary
 
 
-def _process_density_map(base, manifest, output_dir, max_pixels):
-    args, names, path, input_kind, edges, fit_config, keep, crop, excluded = _inputs(base, manifest, True, max_pixels)
+def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
+    args, names, path, input_kind, edges, fit_config, keep, crop, excluded = _inputs(base, manifest, True, max_pixels, notes)
     data = args[0]
     result = fit_map(*args, excluded=excluded)
     energies, _ = _fit_observations(args, spatial=True)
@@ -585,11 +590,23 @@ def _execute(manifest, output_dir, max_pixels=None):
         if any(k in section for k in ("solver", "fit_domain")):
             raise ValueError("choose the fitting path with data.kind")
     mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
-    if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
-        return _process_single_spectrum(base, manifest, output_dir)
-    if mode in {"density_map", "spatial_map"}:
-        return _process_density_map(base, manifest, output_dir, max_pixels)
-    raise ValueError(f"unsupported analysis mode {mode!r}")
+    notes = []
+    try:
+        if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
+            result = _process_single_spectrum(base, manifest, output_dir, notes)
+        elif mode in {"density_map", "spatial_map"}:
+            result = _process_density_map(base, manifest, output_dir, max_pixels, notes)
+        else:
+            raise ValueError(f"unsupported analysis mode {mode!r}")
+    except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
+        if notes:
+            raise ValueError(" ".join([*notes, str(exc)])) from exc
+        raise
+    if notes:
+        if output_dir is None:
+            return {"warnings": notes}
+        result["provenance"]["time_notes"] = notes
+    return result
 
 
 def _output_directory(manifest, override=None):
@@ -620,7 +637,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))
         _output_directory(manifest, output_dir)
-        _execute(manifest, None, max_pixels)
+        result.update(_execute(manifest, None, max_pixels))
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
         result["errors"].append(str(exc))
     result["valid"] = not result["errors"]

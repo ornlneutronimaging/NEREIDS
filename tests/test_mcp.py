@@ -596,10 +596,67 @@ def _check_tiff_frame_order(tmp_path, monkeypatch):
 
 def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
+    import warnings
+    import h5py
     from nereids.mcp import workflow
+
+    data = dict(kind="nexus", sample_path="sample.h5", open_beam_path="beam.h5",
+                delay_us=0., pc_ratio=1., detect_pixels=False)
+    for name in ("sample", "beam"):
+        with h5py.File(tmp_path / f"{name}.h5", "w") as f:
+            hist = f.create_group("entry/histogram")
+            hist["counts"] = np.full((1, 1, 1, 22), 100 if name == "beam" else 70, dtype=np.uint64)
+            hist["time_of_flight"] = np.linspace(97000., 108000., 23)
+            f["entry"].attrs["flight_path_m"] = 10.
+    for mode in ("single_spectrum", "density_map"):
+        path = tmp_path / "analysis.json"
+        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data,
+                                        fit=dict(fix_densities=True, temperature_k=0.))))
+        with pytest.warns(UserWarning, match="Unit missing"):
+            dry = server.process_resonance_dataset(str(path), dry_run=True)
+            run = server.process_resonance_dataset(str(path))
+        notes = [f"{arm}. Unit missing. Read as nanoseconds." for arm in ("Sample", "Open beam")]
+        assert dry["validation"]["warnings"] == run["validation_warnings"] == notes
+        assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"]["time_notes"] == notes
+
+    for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
+        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
+        with pytest.warns(UserWarning, match="Unit missing") as caught:
+            refused = server.process_resonance_dataset(str(path))
+            dry = server.process_resonance_dataset(str(path), dry_run=True)
+        assert "sample.h5" in str(caught[0].message)
+        assert notes[0] in refused["error"] and notes[0] in dry["validation"]["errors"][0]
+        assert next(iter(fault.values())) in refused["error"]
+    event_file = tmp_path / "events.h5"
+    with h5py.File(event_file, "w") as f:
+        h = f.create_group("entry/neutrons")
+        h["event_time_offset"] = [np.nan, 97.]
+        h["x"] = h["y"] = [0., 0.]
+    with pytest.warns(UserWarning, match="events.h5.*No events.*add the units attribute"):
+        workflow.nereids.load_nexus_events(str(event_file), 1, 97., 108., 1, 1)
+    with h5py.File(event_file, "r+") as f:
+        f["entry/neutrons/event_time_offset"].attrs["units"] = "us"
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        labelled = workflow.nereids.load_nexus_events(str(event_file), 1, 97., 108., 1, 1)
+    assert labelled.time_note is None and labelled.event_kept == 1
+
+    data["open_beam_path"] = data["sample_path"]
+    path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data,
+                                    fit=dict(fix_densities=True, temperature_k=0.))))
+    for distance in (0., -1., np.nan, np.inf, 40.):
+        with h5py.File(tmp_path / "sample.h5", "r+") as f:
+            f["entry"].attrs["flight_path_m"] = distance
+            f["entry/histogram/time_of_flight"][:] = np.linspace(97., 108., 23)
+        with pytest.warns(UserWarning, match="add the units attribute" if distance == 40. else "Invalid flight path"):
+            refused = server.process_resonance_dataset(str(path))
+            dry = server.process_resonance_dataset(str(path), dry_run=True)
+        expected = "add the units attribute" if distance == 40. else "Invalid flight path"
+        assert expected in refused["error"] and expected in dry["validation"]["errors"][0]
+
     def load(path, **kwargs):
         sample = Path(path).name == "sample.h5"
-        return SimpleNamespace(counts=np.full((4, 1, 4), 10), tof_edges_us=np.arange(97., 102.),
+        return SimpleNamespace(time_note=None, counts=np.full((4, 1, 4), 10), tof_edges_us=np.arange(97., 102.),
                                dead_pixels=np.array([[sample, not sample, False, False]]), flight_path_m=None)
     monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {

@@ -6,12 +6,78 @@ fn open_beam_grid_in_either_load_order() {
     let dir = tempfile::tempdir().unwrap();
     reference_measurement(dir.path());
     pair::estimator(dir.path());
+    let mut events = AppState::default();
+    recognize(
+        &mut events,
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/events.h5"),
+    );
+    events.event_height = 1;
+    events.event_width = 2;
+    events.event_n_bins = 2;
+    events.event_tof_min_us = 97.;
+    events.event_tof_max_us = 108.;
+    super::super::bin::histogram_events(&mut events);
+    let note = events.nexus_notes[0].as_deref().unwrap();
+    assert!(
+        note.contains("Unit missing. Read as nanoseconds.")
+            && note.contains("add the units attribute")
+    );
+    assert!(
+        events
+            .provenance_log
+            .iter()
+            .any(|e| e.message.contains("Sample events.h5. Unit missing."))
+    );
+    use egui_kittest::{Harness, kittest::Queryable};
+    let text = note.to_owned();
+    let view = Harness::builder().build_ui(|ui| show_loaded_info(ui, &mut events));
+    view.get_by_label(&text);
     let path = dir.path().join("angles.h5");
     std::fs::copy(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/io/angles.h5"),
         &path,
     )
     .unwrap();
+    for unit_missing in [false, true] {
+        let beam = dir.path().join("mismatch.h5");
+        std::fs::copy(&path, &beam).unwrap();
+        let times = [1., 3., 9.];
+        {
+            let h = hdf5::File::open_rw(&beam)
+                .unwrap()
+                .group("entry/histogram")
+                .unwrap();
+            if unit_missing {
+                h.unlink("time_of_flight").unwrap();
+                h.new_dataset_builder()
+                    .with_data(&times)
+                    .create("time_of_flight")
+                    .unwrap();
+            } else {
+                h.dataset("time_of_flight")
+                    .unwrap()
+                    .write_raw(&times)
+                    .unwrap();
+            }
+        }
+        let mut state = AppState::default();
+        recognize(&mut state, path.clone());
+        state.file_dialogs.test_picks = Some([beam].into());
+        hdf5_ob_picker(&mut state);
+        crate::file_dialog::dispatch_results(&mut state);
+        crate::jobs::wait(&mut state);
+        assert!(state.sample_data.is_some() && state.open_beam_data.is_none());
+        let notice = &state.notices.latest;
+        assert_eq!(notice.operation, Some(crate::notice::Operation::Beam));
+        let reason = "The sample and open beam use different bin edges. Choose matching time bins.";
+        let note = if unit_missing {
+            " Open beam. Unit missing. Read as nanoseconds. No bins start after light arrival \
+             at the nominal geometry. Check the flight path and add the units attribute to the file."
+        } else {
+            ""
+        };
+        assert_eq!(notice.summary, format!("{reason}{note}"));
+    }
     let other = dir.path().join("other.h5");
     std::fs::copy(&path, &other).unwrap();
     hdf5::File::open_rw(&path)
