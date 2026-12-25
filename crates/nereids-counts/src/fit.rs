@@ -1,5 +1,6 @@
 use crate::model::{CountsModel, Prepared};
 use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
+use crate::sensitivity::{self, Output};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
 use nereids_core::solver::{FitControl, TEMPERATURE_GAIN, temperature_restart};
 use std::sync::Arc;
@@ -158,7 +159,14 @@ pub fn fit_counts_with_control(
 ) -> Result<CountsFit, CountsError> {
     data.validate()?;
     let config = config.with_rates(data)?;
-    solve(data, calibration, &config, &mut Vec::new(), true, control)
+    solve(
+        data,
+        calibration,
+        &config,
+        &mut Vec::new(),
+        Output::Spectrum,
+        control,
+    )
 }
 
 pub(crate) fn grid_shift(
@@ -252,7 +260,7 @@ fn solve<'a>(
     calibration: &Calibration,
     config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
-    keep: bool,
+    keep: Output,
     control: &FitControl,
 ) -> Result<CountsFit, CountsError> {
     let positive = |counts: &[u64]| {
@@ -325,7 +333,7 @@ fn solve_once<'a>(
     calibration: &Calibration,
     config: &'a CountsConfig,
     levels: &mut Vec<Arc<Prepared<'a>>>,
-    keep_spectra: bool,
+    output: Output,
     control: &FitControl,
     retry: Option<(&CountsFit, f64)>,
 ) -> Result<CountsFit, CountsError> {
@@ -340,7 +348,7 @@ fn solve_once<'a>(
             flight_path_m: crate::Parameter::fixed(scale.flight_path_m),
             kernel: crate::CalibrationKernel::Moderator(m.clone()),
         };
-        let keep = Some(keep_spectra);
+        let keep = Some(output);
         let (_, _, result) =
             crate::calibrate::fit_reference(data, &reference, config, keep, control, retry)?;
         return Ok(result.unwrap());
@@ -412,15 +420,19 @@ fn solve_once<'a>(
         level += 1;
         start = fit.parameters;
     };
-    summarize(
+    let sensitivity =
+        matches!(output, Output::Spectrum).then(|| sensitivity::estimate(data, &model, &fit));
+    let mut result = summarize(
         &model,
         data,
         config,
         fit,
         level,
         max_grid_shift,
-        keep_spectra,
-    )
+        output.spectra(),
+    )?;
+    result.sensitivity = sensitivity;
+    Ok(result)
 }
 
 pub(crate) fn summarize(
@@ -449,6 +461,7 @@ pub(crate) fn summarize(
         Default::default()
     };
     Ok(CountsFit {
+        sensitivity: None,
         remaining_se: fit.remaining_se,
         termination: fit.termination.expect("successful Poisson fit"),
         fitted_calibration: None,
@@ -640,7 +653,7 @@ pub fn visit_counts_pixels<
                     calibration,
                     config,
                     &mut cache.levels,
-                    config.keep_map_spectra,
+                    Output::Pixel(config.keep_map_spectra),
                     local,
                 )
             });

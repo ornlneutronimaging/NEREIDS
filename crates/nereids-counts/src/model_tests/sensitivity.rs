@@ -1,0 +1,129 @@
+use super::*;
+
+pub(super) fn sensitivity_check() {
+    crate::sensitivity::dense_check();
+    zero_beam();
+    let check = |d: &CountsData, c: &CountsConfig| {
+        fit_counts(d, &calibration(), c)
+            .unwrap()
+            .sensitivity
+            .unwrap()
+    };
+    let mut c = config();
+    let mut d = data(4);
+    d.sample = vec![70, 80, 90, 80];
+    let s = check(&d, &c);
+    assert!(
+        s.targets[0].robust_se.is_none()
+            && s.targets[0]
+                .reason
+                .as_ref()
+                .unwrap()
+                .contains("Fewer than 10")
+    );
+    assert!(s.targets[1].reason.is_some());
+    assert!(check(&data(20), &c).targets[0].robust_se.is_none());
+
+    d = data(10);
+    d.open = [110, 90].repeat(5);
+    d.sample = [70, 90].repeat(5);
+    let s = check(&d, &c);
+    close(s.targets[0].effective_bins.unwrap(), 10., 1e-12);
+    // Alternating scores ±(110/1000 − 70/800)/2 become ±1/80 after HC3.
+    close(
+        s.targets[0].robust_se.unwrap(),
+        (10_f64 / 3.).sqrt() / 80.,
+        1e-9,
+    );
+    d.open[0] += 1;
+    let s = check(&d, &c);
+    close(s.targets[0].effective_bins.unwrap(), 9.999972253, 1e-8);
+    assert!(s.targets[0].robust_se.is_none());
+
+    // Five repeats clear the cutoff. Leverage is each pair’s share of all counts.
+    d = data(20);
+    d.sample = [70, 80, 90, 80].repeat(5);
+    let s = check(&d, &c);
+    close(
+        s.targets[0].effective_bins.unwrap(),
+        19.96918335901387,
+        1e-9,
+    );
+    close(s.targets[0].robust_se.unwrap(), 0.00657911611178102, 1e-9);
+    d.excluded = Some([false, true, false, false].repeat(5).into());
+    let s = check(&d, &c);
+    assert_eq!((s.bins, s.pairs), (15, [9, 9]));
+    close(s.targets[0].robust_se.unwrap(), 0.008928993226488022, 1e-9);
+    d.excluded = None;
+    d.open = [100, 0, 100, 100].repeat(5);
+    d.sample = [70, 80, 0, 80].repeat(5);
+    close(
+        check(&d, &c).targets[0].robust_se.unwrap(),
+        0.06373291130164276,
+        1e-9,
+    );
+
+    d.sample[1] = 0;
+    let mut shape = vec![0.; 20];
+    shape[1] = 1.;
+    d.background[0] = Some(shape.into());
+    let s = check(&d, &c);
+    assert_eq!((s.bins, s.pairs), (20, [19, 18]));
+    c.background_scales[0] = Parameter {
+        initial: 0.,
+        lower: 0.,
+        upper: 5.,
+    };
+    let s = check(&d, &c);
+    assert_eq!((s.bins, s.pairs), (19, [17, 17]));
+}
+
+fn zero_beam() {
+    let mut d = data(41);
+    d.exposure_ratio = 1.;
+    for (bins, open, sample) in [
+        (0..10, 110, 72),
+        (10..20, 45, 77),
+        (20..30, 65, 67),
+        (30..36, 64, 68),
+        (36..40, 65, 69),
+        (40..41, 0, 0),
+    ] {
+        d.open[bins.clone()].fill(open);
+        d.sample[bins].fill(sample);
+    }
+    d.background = [0..10, 10..20].map(|range| {
+        let mut shape = vec![0.; 41];
+        shape[range].fill(1.);
+        shape[40] = 1.;
+        Some(shape.into())
+    });
+    let mut c = config();
+    c.groups[0].density = Parameter::fixed(0.);
+    c.normalization[0] = Parameter {
+        initial: 1.,
+        lower: 0.01,
+        upper: 10.,
+    };
+    c.background_scales = [Parameter {
+        initial: 1.,
+        lower: 0.,
+        upper: 100.,
+    }; 2];
+    let fit = |d: &CountsData, c: &CountsConfig| fit_counts(d, &calibration(), c).unwrap();
+    let f = fit(&d, &c);
+    close(f.covariance[2][2].unwrap().sqrt(), 0.03317619018, 1e-8);
+    let s = f.sensitivity.unwrap();
+    for i in [2, 10, 11] {
+        let t = &s.targets[i];
+        assert!(t.robust_se.is_none() && t.reason.as_ref().unwrap().contains("zero fitted beam"));
+    }
+    let norm = |d: &CountsData, c: &CountsConfig| {
+        fit(d, c).sensitivity.unwrap().targets[2].robust_se.unwrap()
+    };
+    d.excluded = Some((0..41).map(|i| i == 40).collect());
+    close(norm(&d, &c), 0.005946824, 1e-7);
+    d.excluded = None;
+    c.background_scales[0] = Parameter::fixed(20.);
+    close(norm(&d, &c), 0.065887677, 1e-7);
+}

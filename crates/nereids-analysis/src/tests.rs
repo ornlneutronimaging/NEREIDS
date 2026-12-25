@@ -467,10 +467,8 @@ fn embedded_project_matches_library_calls() {
     .unwrap();
     let direct_c_pixel = direct_counts_map.fits.into_iter().next().unwrap().unwrap();
     let direct = fit_counts(&cd, &cal, &cfg).unwrap();
-    assert_eq!(
-        cf.estimates[0].value.to_bits(),
-        direct.densities[0].to_bits()
-    );
+    let density = cf.estimates[0].value;
+    assert_eq!(density.to_bits(), direct.densities[0].to_bits());
     assert_eq!(cf.estimates[0].standard_error, direct.density_errors[0]);
     assert_eq!(cf.covariance, direct.covariance);
     assert_eq!(cf.degrees_of_freedom, direct.degrees_of_freedom);
@@ -631,6 +629,7 @@ fn embedded_project_matches_library_calls() {
             (0..=9).map(|i| (i, 9)).collect::<Vec<_>>()
         );
     }
+    pooled::saved_errors(dir.path(), &copy, d.clone(), &isotopes, c);
     let mut corrupt = tiled.clone();
     let Measurement::Counts { sample, .. } = &mut corrupt.measurement else {
         unreachable!()

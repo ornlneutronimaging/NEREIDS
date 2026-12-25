@@ -199,7 +199,73 @@ pub struct FitReport {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SensitivityError {
+    pub effective_bins: Option<f64>,
+    pub robust_se: Option<f64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CountSensitivity {
+    pub note: String,
+    pub bins: usize,
+    pub pairs: [usize; 2],
+    /// In the same order as the estimates.
+    pub targets: Vec<SensitivityError>,
+}
+
+impl CountSpectra {
+    pub fn valid_errors(&self, estimates: &[Estimate]) -> bool {
+        let Some(s) = self.sensitivity.as_ref() else {
+            return true;
+        };
+        let n = self.open.len();
+        let free = estimates.iter().filter(|e| e.bound == Bound::Free).count();
+        s.bins <= n
+            && s.pairs
+                .iter()
+                .enumerate()
+                .all(|(k, &pairs)| pairs <= s.bins.saturating_sub(1).min(n.saturating_sub(k + 1)))
+            && s.targets.len() == estimates.len()
+            && s.targets.iter().zip(estimates).all(|(t, e)| {
+                t.effective_bins
+                    .is_none_or(|v| v >= 1. && v <= s.bins as f64)
+                    && match (&t.robust_se, &t.reason) {
+                        (Some(v), None) => {
+                            *v > 0.
+                                && v.is_finite()
+                                && e.bound == Bound::Free
+                                && t.effective_bins.is_some_and(|v| s.support(free, v).is_ok())
+                        }
+                        (None, Some(reason)) => !reason.trim().is_empty(),
+                        _ => false,
+                    }
+            })
+    }
+}
+
+impl CountSensitivity {
+    pub fn enough_bins(effective: f64) -> bool {
+        effective >= 10. - 1e-12
+    }
+
+    pub fn support(&self, free: usize, effective: f64) -> Result<(), String> {
+        if self.bins <= free || self.pairs.contains(&0) {
+            return Err(
+                "Need residual degrees of freedom and pairs one and two bins apart.".into(),
+            );
+        }
+        if !Self::enough_bins(effective) {
+            return Err("Fewer than 10 effective bins determine this value.".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountSpectra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitivity: Option<CountSensitivity>,
     pub expected_open: Vec<f64>,
     pub expected_sample: Vec<f64>,
     pub open: Vec<u64>,

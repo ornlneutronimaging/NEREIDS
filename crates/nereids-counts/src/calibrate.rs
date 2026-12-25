@@ -1,5 +1,6 @@
 use crate::model::{CountsModel, GroupPlan, Prepared, Sources};
 use crate::poisson::{PoissonError, PoissonModel, fit_poisson};
+use crate::sensitivity::{self, Output};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsGroup, Parameter};
 use crate::{CalibrationBound, CalibrationRole, CountsFit};
 use nereids_core::solver::FitControl;
@@ -469,7 +470,7 @@ pub(crate) fn fit_reference(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
-    keep_spectra: Option<bool>,
+    output: Option<Output>,
     control: &FitControl,
     retry: Option<(&CountsFit, f64)>,
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
@@ -638,6 +639,8 @@ pub(crate) fn fit_reference(
         start = fit.parameters;
         model = fine;
     };
+    let mut sensitivity =
+        matches!(output, Some(Output::Spectrum)).then(|| sensitivity::estimate(data, &model, &fit));
     let mut result = reference.calibration(&fit.parameters)?;
     let indices: Vec<_> = (0..model.geometry.len())
         .filter(|&i| model.geometry[i].free())
@@ -648,6 +651,9 @@ pub(crate) fn fit_reference(
             fit.parameters[i] = fit.parameters[i].sqrt();
             if fit.active_bounds[i].is_none() {
                 let scale = 2. * fit.parameters[i];
+                if let Some(s) = &mut sensitivity {
+                    sensitivity::rescale_width(&mut s.targets[i], scale);
+                }
                 for column in &mut fit.covariance[i] {
                     *column = column.map(|x| x / scale);
                 }
@@ -691,7 +697,7 @@ pub(crate) fn fit_reference(
         max_pre_origin_fraction: fraction,
         minimum_energy_ev: fitted.minimum_energy_ev(),
     };
-    let counts = if let Some(keep) = keep_spectra {
+    let counts = if let Some(keep) = output {
         let mut fit = fit;
         let n = model.geometry.len();
         let order: Vec<_> = (n..fit.parameters.len())
@@ -703,15 +709,14 @@ pub(crate) fn fit_reference(
             .map(|&i| order.iter().map(|&j| fit.covariance[i][j]).collect())
             .collect();
         fit.active_bounds = order.iter().map(|&i| fit.active_bounds[i]).collect();
-        let mut counts = crate::fit::summarize(
-            &fitted,
-            data,
-            config,
-            fit,
-            model.level,
-            max_grid_shift,
-            keep,
-        )?;
+        use crate::fit::summarize;
+        let spectra = keep.spectra();
+        let level = model.level;
+        let mut counts = summarize(&fitted, data, config, fit, level, max_grid_shift, spectra)?;
+        counts.sensitivity = sensitivity.map(|mut s| {
+            s.targets = order.iter().map(|&i| s.targets[i].clone()).collect();
+            s
+        });
         counts.max_pre_origin_fraction = fraction;
         counts
             .parameter_names

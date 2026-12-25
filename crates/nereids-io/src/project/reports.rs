@@ -45,16 +45,19 @@ fn valid_fit(f: &FitReport) -> bool {
     expected_bins == Some(bins)
         && f.residuals.values.len() == bins
         && match (&f.counts, f.provenance.settings.path) {
-            (Some(c), crate::settings::FitPath::Counts) => [
-                c.open.len(),
-                c.sample.len(),
-                c.expected_open.len(),
-                c.expected_sample.len(),
-                c.scaled_open.len(),
-                c.observed_transmission.len(),
-            ]
-            .into_iter()
-            .all(|len| len == bins),
+            (Some(c), crate::settings::FitPath::Counts) => {
+                [
+                    c.open.len(),
+                    c.sample.len(),
+                    c.expected_open.len(),
+                    c.expected_sample.len(),
+                    c.scaled_open.len(),
+                    c.observed_transmission.len(),
+                ]
+                .into_iter()
+                .all(|len| len == bins)
+                    && c.valid_errors(&f.estimates)
+            }
             (None, crate::settings::FitPath::Transmission) => true,
             _ => false,
         }
@@ -64,7 +67,7 @@ fn validate_fit(fit: Option<&FitReport>) -> Result<(), IoError> {
     if fit.is_some_and(|f| !valid_fit(f)) {
         return Err(hdf5_err(
             "results/fit_report",
-            "inconsistent spectrum dimensions or fit path",
+            "inconsistent spectrum dimensions, count errors or fit path",
         ));
     }
     Ok(())

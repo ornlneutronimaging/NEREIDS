@@ -297,6 +297,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     assert result.pixel(0, 0).covariance is None
     observed = direct.pixel(0, 0, data)
     replay = direct.pixel(0, 0)
+    assert observed.count_errors is None and replay.count_errors is None
     np.testing.assert_equal(observed.counts.sample, [80])
     np.testing.assert_equal(observed.predicted, replay.predicted)
     assert not replay.counts.expected_sample.size and not replay.counts.expected_open.size
@@ -461,6 +462,7 @@ def _temperature_retry_limits():
 
 @pytest.mark.server(tier="slow", reason="Cold and hot thermometry fits across three exposure levels")
 def test_temperature_retry_keeps_better_statistic():
+    _width_error()
     _temperature_retry_limits()
     isotope = nereids.create_resonance_data(26, 56, 55., .5,
         [(20., .5, .02, .1), (35., .5, .04, .1), (60., .5, .08, .1)], formalism="slbw")
@@ -597,7 +599,58 @@ def test_measured_histogram_requires_recorded_edges():
             assert 1e-5 < result.estimates[0].value < 1e-4
 
 
+def _coupled_errors():
+    fe = nereids.create_resonance_data(26, 56, 55., .5, [(50., .5, .15, .8)], formalism="slbw")
+    sample = np.repeat([790, 786, 780, 770, 760, 750, 725, 680, 655, 610, 520,
+                        518, 620, 640, 655, 715, 740, 765, 770, 775, 785, 788], 6)
+    items = [(fe, .00012)]
+    d = engine.Dataset.counts(sample, np.full(132, 800), np.linspace(97, 108, 133),
+                              exposure_ratio=1., flight_path_m=10., t0_us=0.)
+    c = engine.defaults.fit(d, items)
+    c.instrument = "None"
+    c.uniform_flux = True
+    c.spectrum.excluded = np.isin(np.arange(22), [0, 3, 12, 13]).repeat(6)
+    c.spectrum.temperature = engine.Param.fixed(0.)
+    r = engine.fit(d, engine.Selection.pixel(0, 0), items, c)
+    # Finite differences of log(sample/open), dense Bartlett matrix in original bins.
+    assert r.counts.sensitivity.pairs == [105, 102]
+    for i, se, bins in [(0, 6.05363410e-6, 16.09497006), (2, .00807325706, 92.61988841)]:
+        assert r.count_errors[i]["robust_se"] == pytest.approx(se, rel=2e-5)
+        assert r.count_errors[i]["effective_bins"] == pytest.approx(bins, rel=2e-5)
+
+
+def _width_error():
+    fe = nereids.create_resonance_data(26, 56, 55., .5, [(50., .5, .15, .8)], formalism="slbw")
+    items = [(fe, .00015)]
+    edges = np.arange(99., 106.01, .1)
+    beam = np.full(len(edges)-1, 1000000)
+    fixed = engine.Param.fixed
+
+    def setup(sample, width):
+        d = engine.Dataset.counts(sample, beam, edges, exposure_ratio=1., flight_path_m=10., t0_us=0.)
+        c = engine.defaults.fit(d, items)
+        c.spectrum.groups[0].density = fixed(.00015)
+        c.spectrum.temperature = fixed(0.)
+        c.spectrum.normalization[0] = fixed(1.)
+        c.instrument = dict(Moderator=dict(energy_bounds=[5., 300.], grid_shape=[2, 32],
+                            shape=[fixed(.48), fixed(.27), fixed(.2), fixed(0.), width, fixed(0.)]))
+        c.uniform_flux = True
+        return d, items, c
+
+    mean = engine.predict_bins(*setup(beam, fixed(.4)), expected_open=beam, level=2)[1]
+    d, _, c = setup(np.random.default_rng(678).poisson(mean), engine.Param.free(.3, .01, 1.))
+    report = engine.fit(d, engine.Selection.pixel(0, 0), items, c)
+    est = report.count_errors[-1]
+    assert (est["name"], est["unit"]) == ("burst width", "µs")
+    assert est["value"] == report.estimates[-1].value
+    assert est["poisson_se"] == report.estimates[-1].standard_error
+    # Finite difference in width, while the solver fits squared width.
+    assert est["robust_se"] == pytest.approx(.00066037315, rel=1e-4)
+    assert est["effective_bins"] == pytest.approx(12.50077, rel=1e-4)
+
+
 def test_grouped_fixed_density_has_held_covariance():
+    _coupled_errors()
     group = nereids.IsotopeGroup.from_data("mixture", [(_isotope(), 0.25), (_isotope(), 0.75)])
     result = engine.fit(*cases.counts("fit", [100], [100], [100, 101], family="none", groups=[group],
                                 initial_densities=[0.0], fix_densities=True,
@@ -615,6 +668,17 @@ def test_grouped_fixed_density_has_held_covariance():
     assert np.isnan(result.covariance[0]).all()
     assert result.statistic == pytest.approx(2 * result.counts.half_deviance)
     assert result.counts.expected_sample == pytest.approx([100])
+    assert result.count_errors[0]["robust_se"] is None and result.count_errors[0]["reason"] == "Fixed parameter."
+    args = cases.counts("fit", [72, 91, 87, 70], [100]*4, np.arange(100., 105.),
+                        [(_isotope(), .00015)], family="none", c=1., t0_us=0., flight_path_m=10.,
+                        temperature_k=0., fix_densities=True, normalization=[(1., .1, 2.), 0., 0.])
+    single = engine.fit(*args)
+    assert "smaller second error" in single.as_dict()["counts"]["sensitivity"]["note"]
+    assert single.counts.sensitivity.pairs == [3, 2]
+    assert single.count_errors[2]["poisson_se"] == single.estimates[2].standard_error
+    assert single.count_errors[2]["robust_se"] is None
+    assert single.count_errors[2]["effective_bins"] <= 4
+    assert "Fewer than 10" in single.count_errors[2]["reason"]
     assert result.provenance.flux_weighting == "open"
     assert result.grid.uniform_fallback_bins == 0
 

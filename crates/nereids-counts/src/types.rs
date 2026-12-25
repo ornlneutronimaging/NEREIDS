@@ -113,6 +113,7 @@ pub struct CountsData {
 
 #[derive(Clone, Debug)]
 pub struct CountsFit {
+    pub sensitivity: Option<nereids_core::records::CountSensitivity>,
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,
     pub termination: CountsTermination,

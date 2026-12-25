@@ -10,6 +10,15 @@ use nereids_physics::resolution::{
     GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
 };
 
+pub const MODERATOR_UNITS: [(&str, &str); 6] = [
+    ("slowing-down rate slope", "µs⁻¹ eV⁻¹ᐟ²"),
+    ("slowing-down rate intercept", "µs⁻¹"),
+    ("storage decay rate", "µs⁻¹"),
+    ("storage fraction", "1"),
+    ("burst width", "µs"),
+    ("channel width", "µs"),
+];
+
 fn save_law(law: &EnergyLaw) -> SavedLaw {
     match *law {
         EnergyLaw::Const(c) => SavedLaw::Constant(c),

@@ -360,6 +360,31 @@ starting before `cutoff_us`. On both fit and calibration reports, read
 
 ## Spatial Mapping
 
+For a counts fit of one pixel or a summed region, `report.count_errors` gives
+each fitted value and unit, the Poisson SE and a robust SE in the same units.
+The robust SE measures sensitivity to dependence within the summed region
+and up to two bins apart. It misses longer correlations. A smaller second
+error does not mean a more precise value. Neither error gives calibrated
+intervals under dependence or weak identification. Maps and replayed map
+pixels omit this sensitivity.
+
+`effective_bins` estimates how many bins determine each value. If their
+expected squared influences are v, this is (Σv)² / Σ(v²). Below 10, the
+report gives a reason instead of a second error. It also withholds the
+second error if a bin with zero fitted beam depends on both free background
+scales. Even above the cutoff the estimate can run small. In a synthetic
+example with a 15-bin line and independent counts, roughly 92% of estimates
+fell within two robust errors of the truth, compared with 95% for two
+Poisson errors.
+
+`report.counts.sensitivity` counts supported bins and pairs one and two
+bins apart. A selected bin needs an observed count or a positive fitted
+mean in at least one arm. Gaps keep their original positions. The two
+arms contribute one score per bin. An [HC3-style leverage adjustment](https://doi.org/10.1016/0304-4076(85)90158-7)
+divides that score by one minus the pair leverage before applying
+[Newey and West (1987)](https://doi.org/10.2307/1913610) weights of
+1, 2/3 and 1/3 at lags zero, one and two.
+
 Counts and transmission fits and maps leave density unbounded by default.
 A negative estimate can be consistent with zero or indicate a poor fit.
 Set `settings.spectrum.groups[i].density = a.Param.free(start, 0., None)` to impose a zero lower bound on component `i`.

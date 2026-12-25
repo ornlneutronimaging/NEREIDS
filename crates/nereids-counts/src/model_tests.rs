@@ -45,12 +45,15 @@ fn config() -> CountsConfig {
         ..CountsConfig::new(Parameter::fixed(0.0))
     }
 }
+mod sensitivity;
+use sensitivity::sensitivity_check;
 fn close(a: f64, b: f64, tol: f64) {
     assert!((a - b).abs() < tol, "{a} vs {b}");
 }
 
 #[test]
 fn density_gain_and_log_transmission_variance() {
+    sensitivity_check();
     let f = fit_counts(&data(1), &calibration(), &config()).unwrap();
     close(f.densities[0], -(0.4_f64).ln() / 2.0, 1e-8);
     close(

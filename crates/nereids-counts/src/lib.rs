@@ -3,6 +3,7 @@ mod flight_time;
 mod model;
 mod poisson;
 mod profile;
+mod sensitivity;
 mod types;
 
 pub use fit::{

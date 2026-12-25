@@ -240,7 +240,7 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
 }
 
 pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
-    use nereids_analysis::{Bound, EstimateRole};
+    use nereids_analysis::{Bound, CountSensitivity, EstimateRole};
     let report = result.report.as_deref();
     ui.horizontal_wrapped(|ui| {
         let (label, color) = crate::guided::result_widgets::fit_status(ui, result);
@@ -264,18 +264,33 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
         }
     });
     ui.add_space(6.);
+    let sensitivity = report.and_then(|r| r.counts.as_ref()?.sensitivity.as_ref());
+    let heading = if let Some(s) = sensitivity {
+        ui.label(&s.note);
+        "Value ± Poisson SE and Robust SE"
+    } else {
+        "Value ± error"
+    };
     egui::Grid::new("fit_parameters")
         .num_columns(5)
         .striped(true)
         .spacing([20., 6.])
         .show(ui, |ui| {
-            for header in ["Quantity", "Value ± error", "Unit", "Setting", "At bound"] {
+            for header in ["Quantity", heading, "Unit", "Setting", "At bound"] {
                 ui.strong(header);
             }
             ui.end_row();
             if let Some(report) = report {
                 let groups = &report.provenance.settings.spectrum.groups;
-                for e in &report.estimates {
+                let show_free = state.expert
+                    || (sensitivity.is_some()
+                        && report
+                            .estimates
+                            .iter()
+                            .filter(|e| e.bound != Bound::Fixed)
+                            .count()
+                            == 1);
+                for (i, e) in report.estimates.iter().enumerate() {
                     let group = groups
                         .iter()
                         .find(|g| EstimateRole::Density(g).name() == e.name);
@@ -292,7 +307,13 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                             continue;
                         }
                         (q::PATH.name, q::PATH.unit)
-                    } else if state.expert && e.bound != Bound::Fixed {
+                    } else if e.bound != Bound::Fixed
+                        && let Some(&pair) = nereids_analysis::calibration::MODERATOR_UNITS
+                            .iter()
+                            .find(|(name, _)| e.name == *name)
+                    {
+                        pair
+                    } else if show_free && e.bound != Bound::Fixed {
                         (e.name.as_str(), "")
                     } else {
                         continue;
@@ -305,7 +326,30 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                         quantity.estimate(e.value, e.standard_error)
                     };
                     ui.label(name);
-                    ui.monospace(value);
+                    if let Some(t) = sensitivity
+                        .and_then(|s| s.targets.get(i))
+                        .filter(|_| !fixed)
+                    {
+                        ui.vertical(|ui| {
+                            if let Some(se) = t.robust_se {
+                                ui.monospace(format!("{value}   {}", quantity.value(se)));
+                            } else {
+                                ui.monospace(value);
+                                if let Some(reason) = &t.reason {
+                                    ui.label(reason);
+                                }
+                            }
+                            if let Some(n) = t.effective_bins {
+                                if n >= 9.95 && !CountSensitivity::enough_bins(n) {
+                                    ui.label("Effective bins <10");
+                                } else {
+                                    ui.label(format!("Effective bins {n:.1}"));
+                                }
+                            }
+                        });
+                    } else {
+                        ui.monospace(value);
+                    }
                     ui.label(unit);
                     ui.label(if report.undetermined.contains(&e.name) {
                         "Undetermined"
