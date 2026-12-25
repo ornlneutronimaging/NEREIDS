@@ -430,6 +430,10 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
                     if let Some(pixel) = pixel {
                         state.paused.remove(&crate::notice::Operation::Inspect);
                         state.map_cursor = Some(pixel);
+                        if state.pixel_fit_result.is_none() {
+                            state.selected_pixel = Some(pixel);
+                            state.selected_roi = None;
+                        }
                     }
                     rect.height()
                 },

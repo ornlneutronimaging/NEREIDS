@@ -659,7 +659,12 @@ fn both_panels_fit_and_restore_a_pixel() {
     press(&mut gui, &label);
     assert_eq!(gui.state().state.display_pixel(), Some((0, 1)));
     gui.get_by_label("Pixel (0, 1) · Fitted");
-    assert!(crate::guided::analyze::map_pixel(&gui.state().state, 0, 1).is_some());
+    step(&mut gui, GuidedStep::Analyze);
+    let state = &gui.state().state;
+    assert_eq!(state.display_pixel(), Some((0, 1)));
+    assert!(state.selected_roi.is_none());
+    assert!(crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, 0, 1).is_some());
+    step(&mut gui, GuidedStep::Results);
     tools::density_exports(&mut gui, &dir);
 }
 
