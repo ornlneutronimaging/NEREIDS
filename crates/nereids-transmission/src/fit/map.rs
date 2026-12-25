@@ -307,7 +307,6 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     use std::sync::atomic::{AtomicUsize, Ordering};
     // A free-temperature spectrum can cost about 90 MiB per extra worker.
     let shared: [Mutex<_>; 3] = Default::default();
-    let pool = control.pixel_workers(count) > shared.len();
     let next = AtomicUsize::new(0);
     let cache = SharedLevels::default();
     let fixed = matches!(config.layout.temperature_k, Parameter::Fixed(_));
@@ -342,7 +341,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
             let common = domain == axis.global;
             let levels = if common && fixed {
                 &shared[0]
-            } else if common && pool {
+            } else if common {
                 let index = slot.get_or_insert_with(|| next.fetch_add(1, Ordering::Relaxed));
                 &shared[*index % shared.len()]
             } else {
