@@ -542,7 +542,8 @@ pub(super) fn region_mean_normalization() {
 }
 
 pub(super) fn solver_error_roles(config: &TransmissionConfig, times: &[f64]) {
-    let p = Prepared::new(times, config).unwrap();
+    let data = spectrum(times, &[], &[]);
+    let p = Prepared::at_level(&data, config, 0, None, None, &Default::default()).unwrap();
     assert!(matches!(
         p.error(
             LmError::NonFiniteJacobian {

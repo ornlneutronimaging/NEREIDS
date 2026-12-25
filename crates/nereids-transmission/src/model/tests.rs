@@ -332,6 +332,9 @@ fn time_origin_stencil_at_bounds() {
 
 #[test]
 fn moderator_rates_and_physical_path() {
+    use crate::fit::{
+        FitControl, Progress, TransmissionConfig, TransmissionCube, map_transmission_with_control,
+    };
     use nereids_physics::resolution::ikeda_carpenter::SynthesisGrid;
     moderator::storage_column();
     let shape = [0.5, 1.0, 0.25, 0.4, 0., 0.];
@@ -358,6 +361,38 @@ fn moderator_rates_and_physical_path() {
         TransmissionModel::new(&times(&[4., 5., 6.]), &[vec![(&m, 1.0)]], l.clone()).unwrap();
     for y in model.predict(&[0.5]).unwrap() {
         assert!((y - (-1.0_f64).exp()).abs() < 1e-12);
+    }
+    let sigma = [0.1, f64::INFINITY, 0.1, 0.1, 0.1, 0.1, f64::INFINITY, 0.1];
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 2,
+        times_us: &[800., 802., 804., 806.],
+        bin_edges_us: Some(&[799., 801., 803., 805., 807.]),
+        incident_flux: None,
+        excluded: None,
+        transmission: &[0.8; 8],
+        sigma: &sigma,
+    };
+    let builds = SPECTRUM_BUILDS.get();
+    let map = map_transmission_with_control(
+        &cube,
+        &TransmissionConfig::new(&[vec![(&m, 1.)]], l.clone()),
+        &Progress {
+            cancel: &|_, _| false,
+        },
+        None,
+        &FitControl {
+            threads: Some(1),
+            ..FitControl::new(50)
+        },
+    )
+    .unwrap();
+    assert_eq!(SPECTRUM_BUILDS.get() - builds, 2);
+    for (fit, errors) in map.pixels.iter().zip(sigma.chunks(4)) {
+        for (&value, &error) in fit.as_ref().unwrap().predicted.iter().zip(errors) {
+            assert_eq!(value.is_nan(), error.is_infinite());
+            assert!(value.is_nan() || (value - 0.8).abs() < 1e-10);
+        }
     }
     let intercept = -0.5 + 1e-6;
     for upper in [1., intercept] {

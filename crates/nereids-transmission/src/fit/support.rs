@@ -34,13 +34,12 @@ pub fn replay_with_support(
     }
     let prepare = |level, previous| {
         Prepared::at_level(
-            data.times_us,
+            data,
             config,
             level,
-            data.bin_edges_us,
-            data.incident_flux,
             Some(domain_excluded),
             previous,
+            &Default::default(),
         )
     };
     let first = prepare(0, None)?;

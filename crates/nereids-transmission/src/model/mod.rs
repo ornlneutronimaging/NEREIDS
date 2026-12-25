@@ -13,6 +13,14 @@ use std::sync::{Arc, Mutex};
 
 pub(super) type Plans<'a> = Vec<Vec<(Arc<CrossSectionPlan<'a>>, f64)>>;
 type Sources<'a> = Vec<Vec<doppler::SourceSpectrum<'a>>>;
+type SourceCache<'a> = Mutex<Option<(f64, Sources<'a>)>>;
+// Levels zero through five and one finer grid for the convergence check.
+pub(super) type SharedLevels<'a> = [LevelCache<'a>; 7];
+#[derive(Default)]
+pub(super) struct LevelCache<'a> {
+    sources: SourceCache<'a>,
+    grids: Mutex<Vec<Arc<Geometry>>>,
+}
 #[cfg(test)]
 thread_local! { static SPECTRUM_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -144,13 +152,13 @@ pub(crate) struct TransmissionModel<'a> {
     reversed: bool,
     layout: Layout,
     pub(super) plans: Plans<'a>,
-    sources: Mutex<Option<(f64, Sources<'a>)>>,
+    sources: SourceCache<'a>,
     cached_xs: Mutex<Option<(f64, Arc<Vec<GroupXs>>)>>,
     start: Vec<f64>,
     columns: Vec<Column>,
     fixed_resolution: Option<Resolution>,
     pre_origin_limit: f64,
-    fixed_geometry: Option<Geometry>,
+    fixed_geometry: Option<Arc<Geometry>>,
     fixed_xs: Option<Vec<GroupXs>>,
     fixed_baseline: Option<Vec<(f64, f64)>>,
 }
@@ -205,7 +213,7 @@ impl<'a> TransmissionModel<'a> {
             times_us,
             groups,
             layout,
-            level,
+            (level, &Default::default(), 0),
             edges,
             flux,
             nereids_physics::resolution::DEFAULT_PRE_ORIGIN_LIMIT,
@@ -217,7 +225,7 @@ impl<'a> TransmissionModel<'a> {
         times_us: &[f64],
         groups: &[Vec<(&'a ResonanceData, f64)>],
         layout: Layout,
-        level: usize,
+        (level, cache, segment): (usize, &LevelCache<'a>, usize),
         edges: Option<&[f64]>,
         flux: Option<&[(f64, f64)]>,
         pre_origin_limit: f64,
@@ -370,22 +378,32 @@ impl<'a> TransmissionModel<'a> {
                     .build(v.widths, v.scale.flight_path_m)?,
             );
         }
-        let geometry = result.geometry(&v, None, &[])?;
-        if v.temperature < 0.0 {
-            return Err(ModelError::OutsideBounds(Role::Temperature.to_string()));
-        }
-        if fixed_shape
+        let fixed_geometry = fixed_shape
             && !result
                 .columns
                 .iter()
-                .any(|c| matches!(c.role, Role::TimeZero | Role::FlightPath))
-        {
-            if matches!(result.fixed_resolution, Some(Resolution::IkedaCarpenter(_))) {
+                .any(|c| matches!(c.role, Role::TimeZero | Role::FlightPath));
+        let fixed_temperature = matches!(result.layout.temperature_k, Parameter::Fixed(_));
+        let geometry = if fixed_geometry && !fixed_temperature {
+            let mut grids = cache.grids.lock().unwrap();
+            if grids.len() == segment {
+                grids.push(Arc::new(result.geometry(&v, None, &[])?));
+            }
+            grids[segment].clone()
+        } else {
+            Arc::new(result.geometry(&v, None, &[])?)
+        };
+        if v.temperature < 0.0 {
+            return Err(ModelError::OutsideBounds(Role::Temperature.to_string()));
+        }
+        if fixed_geometry {
+            let moderator = matches!(result.fixed_resolution, Some(Resolution::IkedaCarpenter(_)));
+            if fixed_temperature {
+                let sources = moderator.then_some(&cache.sources);
+                result.fixed_xs = Some(result.cross_sections(&geometry, &v, sources)?);
+            } else if moderator {
                 *result.sources.lock().unwrap() =
                     Some((v.temperature, result.prepare_sources(v.temperature)?));
-            }
-            if matches!(result.layout.temperature_k, Parameter::Fixed(_)) {
-                result.fixed_xs = Some(result.cross_sections(&geometry, &v)?);
             }
             if !result
                 .columns
@@ -520,13 +538,34 @@ impl<'a> TransmissionModel<'a> {
             .collect()
     }
 
-    fn cross_sections(&self, g: &Geometry, v: &Values<'_>) -> Result<Vec<GroupXs>, ModelError> {
+    fn cross_sections(
+        &self,
+        g: &Geometry,
+        v: &Values<'_>,
+        fixed: Option<&SourceCache<'a>>,
+    ) -> Result<Vec<GroupXs>, ModelError> {
         let energies = match &g.sampling {
             Sampling::Bins(b) => &b.source_energies,
             other => other.energies(),
         };
-        let mut sources = self.sources.lock().unwrap();
-        if sources.as_ref().is_some_and(|(t, _)| *t != v.temperature) {
+        let mut sources = fixed.unwrap_or(&self.sources).lock().unwrap();
+        // Each energy can add one panel. Leave the per-spectrum panel limit to a single segment.
+        if fixed.is_some()
+            && let Some((_, s)) = &*sources
+        {
+            let samples = s
+                .iter()
+                .flatten()
+                .map(|x| x.sample_count())
+                .sum::<Result<usize, _>>()?;
+            if samples.saturating_add(energies.len()) > 250_000 {
+                *sources = None;
+            }
+        }
+        if sources
+            .as_ref()
+            .map_or(fixed.is_some(), |(t, _)| *t != v.temperature)
+        {
             *sources = Some((v.temperature, self.prepare_sources(v.temperature)?));
         }
         let mut groups = Vec::new();
@@ -594,7 +633,7 @@ impl<'a> TransmissionModel<'a> {
         let full = self.expand(p)?;
         let v = Values::new(&full, self.plans.len());
         let owned_geometry;
-        let g = match &self.fixed_geometry {
+        let g = match self.fixed_geometry.as_deref() {
             Some(g) => g,
             None => {
                 owned_geometry = self.geometry(&v, base, &[])?;
@@ -608,12 +647,12 @@ impl<'a> TransmissionModel<'a> {
         } else if self.fixed_geometry.is_some() {
             let mut cache = self.cached_xs.lock().unwrap();
             if cache.as_ref().is_none_or(|(t, _)| *t != v.temperature) {
-                *cache = Some((v.temperature, Arc::new(self.cross_sections(g, &v)?)));
+                *cache = Some((v.temperature, Arc::new(self.cross_sections(g, &v, None)?)));
             }
             cached = cache.as_ref().unwrap().1.clone();
             &cached
         } else {
-            owned = self.cross_sections(g, &v)?;
+            owned = self.cross_sections(g, &v, None)?;
             &owned
         };
         let baseline = match &self.fixed_baseline {
