@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Update `hdf5-metno` to 0.15.5 to fix a stack buffer overflow when reading HDF5 enum types ([RUSTSEC-2026-0719](https://rustsec.org/advisories/RUSTSEC-2026-0719.html)).
+
 ### Added
 
 - `nereids_pipeline::thermometry::region` finds the pixels behind a foil alone from a
