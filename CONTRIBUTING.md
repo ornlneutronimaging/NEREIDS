@@ -128,11 +128,12 @@ cargo test --workspace --exclude nereids-python
 4. Open a PR against `next`
 5. PRs go through automated CI and code review before merge
 
-Only `next` receives feature merges. After the owner's
-[one-time transition](docs/guide/src/releases.md#one-time-transition-for-040),
-`qa` and `main` only fast-forward. For a candidate, fast-forward `qa` to `next`
-and push a lightweight RC tag. Hold `next` at that commit through acceptance,
-then fast-forward `main` to it and push the lightweight stable tag to publish.
+Only `next` receives feature merges. Create or fast-forward `qa` to `next`
+and push a lightweight RC tag. Hold `next` at that commit through acceptance.
+Just before the stable 0.4.0 release, the owner performs the
+[one-time transition](docs/guide/src/releases.md#one-time-transition-for-040).
+Publish the accepted commit on `main` with a lightweight stable tag.
+Thereafter `qa` and `main` only fast-forward.
 All three branches point to the released commit. The manifests already say
 0.4.0, so the bump script leaves the notes and citation unchanged. Set both
 dates in the [release preparation PR](docs/guide/src/releases.md#prepare-the-release).

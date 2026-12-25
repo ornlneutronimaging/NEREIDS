@@ -113,18 +113,19 @@ Follow the [release commands](../../../docs/guide/src/releases.md). Require
 the post-merge checks, server tests and successful push CI on the exact
 `next` commit. Hold `next` there through acceptance.
 
-For the one-time 0.4.0 transition, stop for the owner. The owner backs up
-and verifies the old `main` outside `v*`, creates `qa` at the tested commit
-and starts `main` there only after that untagged candidate is accepted.
-Thereafter both branches advance only by fast-forward.
+Create or fast-forward `qa` to `next` and push a lightweight candidate tag.
+Leave `main` unchanged. Check both dates even with `--skip-bump`. For
+corrections return to `next`, retest and cut another candidate.
 
-Before **each** candidate or stable tag, fetch and require
+Once QA accepts the tag, confirm that `next` and `qa` still point to its
+commit. Just before the stable 0.4.0 release, stop for the owner to back up
+and verify the old `main` outside `v*` and start `main` at the accepted
+commit. Documentation goes live when `main` advances.
+
+Before the stable tag, fetch and require
 `git merge-base --is-ancestor origin/main "$candidate"` to succeed.
-Promote to `qa` with a lightweight candidate tag. Check both dates on
-that commit even with `--skip-bump`. For corrections return to `next`,
-retest and cut another candidate. Publish only the actual accepted tag's
-commit, still at both `next` and `qa`, by advancing `main` with a lightweight
-stable tag. Documentation goes live when `main` advances.
+Push the lightweight stable tag and `main` together at the accepted commit.
+Thereafter `qa` and `main` only fast-forward.
 
 Use `vX.Y.Z` for stable releases. Candidate tags append `rcN`, `alphaN` or
 `betaN` with an optional hyphen before the label and dot before the number.
