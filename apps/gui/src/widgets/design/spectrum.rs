@@ -118,6 +118,9 @@ pub(crate) fn build_fit_lines(
     fitted: &[f64],
     width: f32,
 ) -> Vec<Line<'static>> {
+    if fitted.len() != x_values.len() {
+        return Vec::new();
+    }
     let mut lines = Vec::new();
     let mut points = Vec::new();
     let samples = x_values

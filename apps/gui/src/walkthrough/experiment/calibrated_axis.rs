@@ -211,3 +211,32 @@ pub(super) fn compare() {
         assert!((a - b).abs() < a * 1e-6, "{a} {b}");
     }
 }
+
+pub(super) fn restored_centres(gui: &mut Gui) {
+    use crate::guided::analyze::{Selection, run};
+    let state = &mut gui.state_mut().state;
+    state.analyze_spectrum_axis = crate::state::SpectrumAxis::EnergyEv;
+    state.selected_pixel = Some((0, 0));
+    run(state, Selection::Pixel);
+    crate::jobs::wait(state);
+    assert!(
+        state.pixel_fit_result.is_some(),
+        "{}",
+        state.notices.latest.detail
+    );
+    let ctx = state.egui_ctx.clone().unwrap();
+    for visible in [true, false] {
+        let x = &mut gui.state_mut().state.energies.as_mut().unwrap()[0];
+        if !visible {
+            *x += 0.1;
+        }
+        let x = *x;
+        for step in [GuidedStep::Results, GuidedStep::Analyze] {
+            gui.state_mut().state.guided_step = step;
+            gui.run_steps(1);
+            let grid = ctx
+                .data_mut(|d| d.remove_temp::<(f64, usize, bool)>(egui::Id::new("spectrum grid")));
+            assert_eq!(grid, Some((x, 4, visible)), "{step:?}");
+        }
+    }
+}

@@ -761,6 +761,9 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
                 .query_by_label_contains("microseconds for a plain list")
                 .is_none()
         );
+        if !has_axis {
+            calibrated_axis::restored_centres(&mut restored);
+        }
         snapshot.spectrum_values = None;
     }
     step(gui, GuidedStep::Analyze);

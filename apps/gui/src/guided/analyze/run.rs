@@ -106,7 +106,7 @@ pub(crate) fn inspect(
     Ok(())
 }
 
-fn measured_axis(
+pub(super) fn measured_axis(
     state: &AppState,
 ) -> Result<nereids_analysis::Axis, nereids_analysis::AnalysisError> {
     Ok(if state.spectrum_values().is_some() {
@@ -252,6 +252,11 @@ pub(crate) fn execute(
                 &selected_region(state),
                 state.dead_pixels.as_ref(),
             )?;
+            if !mask.iter().any(|&included| included) {
+                return Err(nereids_analysis::AnalysisError::Input(
+                    "No pixels to fit. Check the mask and selected regions.".into(),
+                ));
+            }
             let progress = state.progress.clone();
             let report = nereids_analysis::map(
                 &panel.dataset,

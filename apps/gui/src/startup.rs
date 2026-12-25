@@ -136,10 +136,58 @@ fn restores_legacy_map_and_reference_calibration() {
     state.normalization_reference_ev = None;
 }
 
+fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
+    masked.dead_pixels = Some(ndarray::Array2::from_elem((1, 1), true));
+    run(&mut masked, Selection::Map);
+    crate::jobs::wait(&mut masked);
+    assert!(masked.spatial_result.is_none() && masked.notices.latest.summary.contains("mask"));
+    use crate::state::{
+        GuidedStep::{Analyze, Results},
+        SpectrumAxis::{EnergyEv, TofMicroseconds},
+    };
+    let check = |s: &mut crate::state::AppState, step, axis, expected| {
+        s.guided_step = step;
+        s.analyze_spectrum_axis = axis;
+        let _view = egui_kittest::Harness::builder().build_ui(|ui| {
+            if step == Results {
+                crate::guided::results::results_step(ui, s);
+            } else {
+                crate::guided::analyze::analyze_step(ui, s);
+            }
+            let plot =
+                ui.data(|d| d.get_temp::<(f64, usize, bool)>(egui::Id::new("spectrum grid")));
+            assert_eq!(plot, Some(expected));
+        });
+    };
+    let mut changed = crate::jobs::snapshot(&tx.state)();
+    let fitted = changed.energies.as_ref().unwrap()[0];
+    changed.geometry.flight_path_m = Some(11.);
+    crate::guided::normalize::beamline_changed(&mut changed);
+    let current = changed.energies.as_ref().unwrap()[0];
+    assert_ne!(fitted, current);
+    check(&mut changed, Results, EnergyEv, (fitted, 16, true));
+    check(&mut changed, Analyze, EnergyEv, (current, 16, false));
+    masked.dead_pixels = None;
+    run(&mut masked, Selection::Pixel);
+    crate::jobs::wait(&mut masked);
+    check(&mut masked, Results, TofMicroseconds, (405., 16, true));
+    masked.rebin_factor = 2;
+    crate::guided::rebin::start(&mut masked);
+    crate::jobs::wait(&mut masked);
+    crate::guided::normalize::normalize_data(&mut masked);
+    let energy = masked.energies.as_ref().unwrap()[0];
+    assert!(masked.pixel_fit_result.is_some());
+    for step in [Results, Analyze] {
+        check(&mut masked, step, TofMicroseconds, (410., 8, false));
+        check(&mut masked, step, EnergyEv, (energy, 8, false));
+    }
+}
+
 #[test]
 fn fits_embedded_project_in_both_panels() {
     let temp = tempfile::tempdir().unwrap();
     let (mut app, tx) = embedded_panels(temp.path());
+    check_plot_grid(crate::jobs::snapshot(&app.state)(), &tx);
     let state = &tx.state;
     confirm_free_temperature(state.project_file_path.as_deref().unwrap());
     let result = state
