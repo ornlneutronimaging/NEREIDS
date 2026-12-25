@@ -1415,6 +1415,10 @@ fixture = "crates/nereids-counts/src/model_tests/detector_counts.csv"
 generator = "crates/nereids-counts/src/model_tests/generate.py"
 version = "SciPy 1.18.1 adaptive Gauss-Kronrod quadrature of a single Breit-Wigner line and exponentially modified Gaussian delay"
 
+["tests/test_correlations.py::test_correlations_across_a_peak"]
+kind = "other-implementation"
+source = "Dense gain-scaled residual products and margin covariances in full and three-bin windows, with an alternating six-pixel control."
+
 ["tests/test_counts.py::test_measured_edges_and_reference_only_geometry"]
 kind = "closed-form"
 source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."

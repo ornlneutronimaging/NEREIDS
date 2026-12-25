@@ -414,6 +414,28 @@ In `nereids.analysis`, set `settings.max_iterations` on the fit settings and pas
 - `pixel_mask`, when supplied, uses shape `(height, width)` with `True`
   marking pixels to skip.
 
+## Count correlations
+
+Use `a.count_correlations(dataset, selection, excluded=None)` on a uniform
+patch, or **Analyze → Region → Count correlations** with all drawn rectangles
+and the panel’s bins and mask. Within each arm, gains must stay constant
+over time and all pixels must share one spectral shape. Violating these
+assumptions can mimic correlation even for independent counts.
+
+Each pixel’s gain is its share of all counts in the included bins of that
+arm. Its residual is `(count − gain × bin total) / sqrt(gain)`. For pairs
+of residuals x and y, `correlation` is 2Σxy / Σ(x² + y²). Neighbours pair
+once at lag 0 and in both directions at lags 1 and 2. Same-pixel pairs use
+lags 1 and 2. Gaps stay in place. Read `reason` for missing values. Two
+pixels or bins force opposite residuals.
+
+`expected` divides the expected numerator by the expected denominator
+under independence, given the pixel and bin totals. For equal totals this
+reference is −1/(pixels−1) across neighbours, −1/(bins−1) in time and their
+product across both. With few pairs the mean coefficient can differ even
+at high counts. In one test with three pixels and three bins, the coefficient
+for the same pixel two bins apart averaged −0.35 against a reference of −0.50.
+
 ## Pixel Masks
 
 Pixel masks exist **only to exclude pipeline-corrupting pixels** (dead or

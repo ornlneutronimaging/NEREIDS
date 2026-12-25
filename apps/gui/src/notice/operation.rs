@@ -25,6 +25,7 @@ pub(crate) enum Operation {
     Save,
     Crash,
     Inspect,
+    Correlate,
 }
 
 impl Operation {
@@ -70,6 +71,7 @@ impl Operation {
             }
             Self::Save => "The project could not be saved. Check free space and write access.",
             Self::Crash => "The application stopped unexpectedly. Reopen your last saved project.",
+            Self::Correlate => "Could not measure correlations. Check the patch and bin selection.",
             Self::Inspect => {
                 "The fitted curve is unavailable. Check the source data and isotope selection."
             }

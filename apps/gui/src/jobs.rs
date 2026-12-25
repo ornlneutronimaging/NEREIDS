@@ -325,6 +325,7 @@ fn commit(
     } else {
         match op {
             Pixel | Region => apply!(w, pixel_fit_result, counts_pixel, last_fit_feedback),
+            Correlate => Box::new(|_| {}),
             Inspect => apply!(w, map_pixel_cache),
             Map => apply!(
                 w,
@@ -499,6 +500,9 @@ fn commit(
         }
         if notices.active.is_empty() {
             s.notices.route(notices.latest);
+            if op == Correlate {
+                s.notices.details = Some(s.notices.latest.clone());
+            }
         } else {
             for n in notices.active {
                 s.notices.route(n);
