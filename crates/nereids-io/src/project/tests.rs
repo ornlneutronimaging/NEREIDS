@@ -87,6 +87,14 @@ fn test_save_with_results() {
     snap.n_failed = Some(0);
     snap.result_isotope_labels = Some(vec!["W-182".into()]);
     save_project(&path, &snap).unwrap();
+    snap.uncertainty_maps = None;
+    for label in ["W/182", "/W-182"] {
+        snap.result_isotope_labels = Some(vec![label.into()]);
+        let error = save_project(&path, &snap).unwrap_err();
+        assert!(error.to_string().contains(label) && error.summary().contains("slash"));
+    }
+    let restored = read_project(&path, |_| unreachable!()).unwrap();
+    assert_eq!(restored.density_maps, snap.density_maps);
 
     let file = hdf5::File::open(&path).unwrap();
     let results = file.group("results").unwrap();
