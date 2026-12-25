@@ -452,7 +452,9 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
                 .file_dialogs
                 .pick_file(DialogIntent::ResolutionFile(target), Default::default());
         }
-        SaveAs if ui.button("Save as").clicked() => crate::project::save_project_dialog(state),
+        SaveAs if crate::guided::can_save(state) && ui.button("Save as").clicked() => {
+            crate::project::save_project_dialog(state)
+        }
         Sample if ui.button("Choose another sample").clicked() => {
             crate::guided::load::choose_sample(state)
         }

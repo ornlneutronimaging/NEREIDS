@@ -76,7 +76,14 @@ pub(super) fn missing_flight_path(gui: &mut Gui) {
         pick(gui, "Choose sample", &file);
         press(gui, "Replace");
         if mode == InputMode::Hdf5Event {
+            use crate::notice::{Operation, operation::FileError};
+            gui.state_mut().state.notices.io(
+                Operation::Save,
+                FileError::Destination(std::io::ErrorKind::PermissionDenied.into()),
+            );
             replace_kind(gui, "Event file");
+            gui.get_by_label_contains("Choose a writable folder.");
+            assert!(gui.query_by_label("Save as").is_none());
         }
         pick(gui, "Choose open beam", &file);
         if mode == InputMode::Hdf5Event {
