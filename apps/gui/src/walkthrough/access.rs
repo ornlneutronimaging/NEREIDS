@@ -133,7 +133,9 @@ pub(super) fn contracts() {
         idle(&mut gui);
         dialog(&mut gui);
         gui.get_by_label(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
-        gui.get_by_label(concat!("Build ", env!("NEREIDS_BUILD")));
+        let build = env!("NEREIDS_BUILD");
+        assert!(build == "local build" || build.starts_with("Build "));
+        gui.get_by_label(build);
         gui.get_by_label(concat!(env!("CARGO_PKG_LICENSE"), " License"));
         if env!("NEREIDS_CITATION").is_empty() {
             gui.get_by_label(env!("CARGO_PKG_DESCRIPTION"));

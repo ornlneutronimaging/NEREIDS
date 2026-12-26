@@ -17,6 +17,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  DESKTOP_BUILD: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
 
 jobs:
   release-tag:
@@ -195,6 +196,9 @@ jobs:
             3.12
             3.13
 
+      - name: Pass the build identifier through the mounted checkout
+        run: echo "$DESKTOP_BUILD" > apps/gui/build-id
+
       - name: Build GUI wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
         with:
@@ -212,6 +216,12 @@ jobs:
       - name: Enforce wheel policy (ORNL manylinux_2_28 ceiling)
         if: runner.os == 'Linux'
         run: ./scripts/check_wheel_policy.sh apps/gui/dist/*.whl
+
+      - name: Verify the build label in each desktop wheel
+        run: |
+          for wheel in apps/gui/dist/*.whl; do
+            unzip -p "$wheel" '*.data/scripts/nereids-gui' | LC_ALL=C grep -aF "Build $DESKTOP_BUILD" >/dev/null
+          done
 
       # maturin working-directory puts output in apps/gui/dist
       - name: Upload GUI wheel
@@ -264,6 +274,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg"
           trap 'hdiutil detach -force "$mnt" >/dev/null || true' EXIT
           codesign --verify --deep --strict --verbose=2 "$mnt/NEREIDS.app"
+          LC_ALL=C grep -aFq "Build $DESKTOP_BUILD" "$mnt/NEREIDS.app/Contents/MacOS/"*
           hdiutil detach "$mnt" || { sleep 5; hdiutil detach "$mnt"; }
           trap - EXIT
           rmdir "$mnt"

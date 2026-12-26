@@ -251,7 +251,7 @@ pub(crate) fn about(ctx: &egui::Context, state: &mut AppState) {
     let response = egui::Modal::new(egui::Id::new("about")).show(ctx, |ui| {
         ui.set_max_width(440.);
         ui.heading(concat!("NEREIDS ", env!("CARGO_PKG_VERSION")));
-        ui.label(concat!("Build ", env!("NEREIDS_BUILD")));
+        ui.label(env!("NEREIDS_BUILD"));
         if citation.is_empty() {
             ui.label(env!("CARGO_PKG_DESCRIPTION"));
             ui.label("Citation unavailable in this build.");

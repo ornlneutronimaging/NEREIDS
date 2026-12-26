@@ -16,19 +16,15 @@ fn asset(name: &str) -> String {
 }
 
 fn main() {
-    let build = option_env!("GITHUB_REF")
-        .and_then(|r| r.strip_prefix("refs/tags/"))
+    // The wheel container sees the checkout but may lack the runner's environment.
+    println!("cargo:rerun-if-changed=build-id");
+    let file = std::fs::read_to_string("build-id").ok();
+    let build = file
+        .as_deref()
+        .map(str::trim)
+        .or_else(|| option_env!("GITHUB_REF").and_then(|r| r.strip_prefix("refs/tags/")))
         .or(option_env!("GITHUB_SHA"))
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            format!(
-                "local {}",
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs()
-            )
-        });
+        .map_or_else(|| "local build".to_owned(), |id| format!("Build {id}"));
     println!("cargo:rustc-env=NEREIDS_BUILD={build}");
     let path = asset("CITATION.cff");
     let citation = match std::fs::read_to_string(&path) {
