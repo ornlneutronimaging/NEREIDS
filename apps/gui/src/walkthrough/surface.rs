@@ -323,6 +323,7 @@ pub(super) fn loading(gui: &mut Gui) {
 pub(super) fn off_page_refit(gui: &mut Gui) {
     use crate::guided::analyze::{Selection, run};
     let s = &mut gui.state_mut().state;
+    s.notices = Default::default();
     s.rois.push(crate::state::RoiSelection {
         y_start: 0,
         y_end: 1,
@@ -332,6 +333,16 @@ pub(super) fn off_page_refit(gui: &mut Gui) {
     gui.run_steps(2);
     let warning = "Analyze · Regions changed since this fit.";
     gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Configure);
+    let s = &gui.state().state;
+    assert!(s.calibration.is_none() && s.pixel_fit_result.is_none());
+    let path = s.geometry.flight_path_m.unwrap();
+    number(gui, "Flight path", path + 1.);
+    assert_eq!(crate::edits::stale(&gui.state().state), Some("Flight path"));
+    gui.get_by_label_contains("Analyze · Flight path changed since this fit.");
+    number(gui, "Flight path", path);
+    gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Analyze);
     let s = &mut gui.state_mut().state;
     run(s, Selection::Map);
     assert!(s.is_fitting);
