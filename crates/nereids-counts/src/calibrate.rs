@@ -89,6 +89,7 @@ impl Reference {
 struct CalibrationModel<'a> {
     level: usize,
     workers: usize,
+    stop: &'a (dyn Fn() -> bool + Sync),
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
@@ -114,6 +115,7 @@ impl CalibrationModel<'_> {
                 Some(&self.plans),
                 Some(&self.sources),
                 self.layout.get().map(Arc::as_ref),
+                self.stop,
             )?;
             let prepared = Arc::new(prepared);
             if matches!(c.resolution, Resolution::IkedaCarpenter(_)) {
@@ -238,8 +240,11 @@ impl CalibrationModel<'_> {
             loop {
                 let prediction = if is_shape {
                     self.reference.calibration(v).and_then(|c| {
-                        self.prepare(p)?
-                            .predict_shape(&p[self.geometry.len()..], &c.resolution)
+                        self.prepare(p)?.predict_shape(
+                            &p[self.geometry.len()..],
+                            &c.resolution,
+                            self.stop,
+                        )
                     })
                 } else {
                     self.predict(v)
@@ -435,12 +440,8 @@ pub fn calibrate_counts(
     reference: &Reference,
     config: &CountsConfig,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
-    calibrate_counts_with_control(
-        data,
-        reference,
-        config,
-        &FitControl::new(config.max_iterations),
-    )
+    let control = FitControl::new(config.max_iterations);
+    calibrate_counts_with_control(data, reference, config, &control)
 }
 
 pub fn calibrate_counts_with_control(
@@ -506,6 +507,7 @@ pub(crate) fn fit_reference(
     let sources = sources_at(level)?;
     let mut model = CalibrationModel {
         level,
+        stop: control.stop,
         workers: calibration_workers(
             control.threads,
             data.open.len(),
@@ -747,6 +749,7 @@ pub(crate) fn moderator_columns(
     let model = CalibrationModel {
         level,
         workers: 3,
+        stop: &|| false,
         data,
         config,
         reference,
@@ -785,6 +788,7 @@ pub(crate) fn moderator_columns(
                 Some(&model.plans),
                 Some(&model.sources),
                 Some(&base.prepared),
+                &|| false,
             )
             .unwrap();
             let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();

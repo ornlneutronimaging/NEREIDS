@@ -244,12 +244,14 @@ fn imperfect_foil_solver_recovery() {
     };
     let control = FitControl {
         relative_weights: false,
+        stop: &|| false,
         threads: None,
         max_iterations: 30,
         progress: &progress,
     };
     let calibration_control = FitControl {
         relative_weights: false,
+        stop: &|| false,
         threads: None,
         max_iterations: 100,
         progress: &progress,
@@ -301,6 +303,7 @@ fn imperfect_foil_solver_recovery() {
                 };
                 let replay = FitControl {
                     relative_weights: false,
+                    stop: &|| false,
                     threads: None,
                     max_iterations: calibration_control.max_iterations,
                     progress: &cancel,

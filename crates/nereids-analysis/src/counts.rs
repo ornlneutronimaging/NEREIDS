@@ -507,7 +507,7 @@ pub(super) fn calibrate(
 pub(super) fn map(
     input: &Inputs<'_>,
     coords: &[(usize, usize)],
-    progress: &Progress<'_>,
+    progress: RunControl<'_>,
     out: &mut MapReport,
 ) -> Result<(), AnalysisError> {
     let calibration = input.counts_calibration()?;
@@ -562,7 +562,9 @@ pub(super) fn map(
     }
     let mut opaque = false;
     let mut done = 0;
-    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    control.stop = progress.stop;
+    let progress = progress.progress;
     visit_counts_pixels(
         total,
         &calibration,

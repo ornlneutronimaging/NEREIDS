@@ -535,6 +535,13 @@ pub fn fit_transmission(
     fit_transmission_with_control(data, config, &FitControl::new(500))
 }
 
+fn controlled_levels(stop: &(dyn Fn() -> bool + Sync)) -> SharedLevels<'_> {
+    let mut cache = SharedLevels::default();
+    for level in &mut cache {
+        level.stop = Some(stop);
+    }
+    cache
+}
 pub fn fit_transmission_with_control(
     data: &TransmissionData<'_>,
     config: &TransmissionConfig<'_>,
@@ -547,7 +554,7 @@ pub fn fit_transmission_with_control(
         return Err(TransmissionError::InvalidInput);
     }
     crate::model::validate_axis(data.times_us, data.bin_edges_us)?;
-    let cache = SharedLevels::default();
+    let cache = controlled_levels(control.stop);
     fit_cached(data, config, &Mutex::default(), &cache, None, control)
 }
 

@@ -220,6 +220,7 @@ impl From<nereids_physics::resolution::ResolutionError> for AnalysisError {
         use nereids_physics::resolution::ResolutionError::*;
         let mut context = ModelContext::default();
         let summary = match error {
+            Cancelled => return Self::Cancelled,
             PreOrigin {
                 low,
                 high,

@@ -308,7 +308,8 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     // A free-temperature spectrum can cost about 90 MiB per extra worker.
     let shared: [Mutex<_>; 3] = Default::default();
     let next = AtomicUsize::new(0);
-    let cache = SharedLevels::default();
+    let requested = control.stop;
+    let cache = controlled_levels(requested);
     let fixed = matches!(config.layout.temperature_k, Parameter::Fixed(_));
     fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
         axis: &'a PixelAxis<'_>,
@@ -355,7 +356,7 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
             let cache = if common || fixed {
                 &cache
             } else {
-                &SharedLevels::default()
+                &controlled_levels(requested)
             };
             let result = fit_cached(&data, config, levels, cache, Some(&domain), local);
             Ok((values, result))

@@ -47,11 +47,12 @@ impl BinResponse {
         flux: Option<&[(f64, f64)]>,
         scale: EnergyScale,
         resolution: &Resolution,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, ModelError> {
         let flight: Vec<_> = edges.iter().map(|&t| t - scale.t0_us).collect();
-        let q = self
-            .grid
-            .translated_response(resolution, &flight, self.origin - scale.t0_us)?;
+        let q =
+            self.grid
+                .translated_response(resolution, &flight, self.origin - scale.t0_us, stop)?;
         Self::from_grid(q, flux, scale)
     }
 

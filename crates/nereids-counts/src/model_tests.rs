@@ -287,9 +287,10 @@ fn map_and_invalid_acquisitions() {
             &visitor,
             &FitControl {
                 threads: Some(threads),
+                stop: &|| stop == 0,
                 ..FitControl::new(cfg.max_iterations)
             },
-            &|done, _| done == stop,
+            &|done, _| stop != 0 && done == stop,
             |i| Ok::<_, CountsError>(&pixels[selected[i]]),
             |i, result| {
                 results.push((
@@ -309,6 +310,7 @@ fn map_and_invalid_acquisitions() {
         .unwrap();
         results
     };
+    assert!(run(3, 0).is_empty());
     for stop in [selected.len(), 5] {
         let serial = run(1, stop);
         assert_eq!(serial, run(3, stop));

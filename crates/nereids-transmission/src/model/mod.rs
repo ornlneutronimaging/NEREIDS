@@ -18,6 +18,7 @@ type SourceCache<'a> = Mutex<Option<(f64, Sources<'a>)>>;
 pub(super) type SharedLevels<'a> = [LevelCache<'a>; 7];
 #[derive(Default)]
 pub(super) struct LevelCache<'a> {
+    pub(super) stop: Option<&'a (dyn Fn() -> bool + Sync)>,
     sources: SourceCache<'a>,
     grids: Mutex<Vec<Arc<Geometry>>>,
 }
@@ -143,6 +144,7 @@ struct Column {
 }
 
 pub(crate) struct TransmissionModel<'a> {
+    stop: &'a (dyn Fn() -> bool + Sync),
     times_us: Vec<f64>,
     edges: Option<Vec<f64>>,
     flux: Option<Vec<(f64, f64)>>,
@@ -343,6 +345,7 @@ impl<'a> TransmissionModel<'a> {
             start.push(p.value());
         }
         let mut result = Self {
+            stop: cache.stop.unwrap_or(&|| false),
             times_us,
             source_breaks,
             features,
@@ -483,6 +486,7 @@ impl<'a> TransmissionModel<'a> {
                     self.flux.as_deref(),
                     v.scale,
                     &resolution,
+                    self.stop,
                 )?),
             }
         } else if let Some(edges) = &self.edges {
@@ -577,6 +581,9 @@ impl<'a> TransmissionModel<'a> {
                     let measured =
                         matches!(&g.sampling, Sampling::Points(grid, _) if grid.is_identity());
                     for (j, &energy) in energies.iter().enumerate() {
+                        if j % 128 == 0 && (self.stop)() {
+                            return Err(ResolutionError::Cancelled.into());
+                        }
                         let [value, slope] = if measured {
                             s[k][i].at_time(g.scale, self.times_us[j])?
                         } else {

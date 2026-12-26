@@ -112,6 +112,7 @@ pub(super) fn refinement_budget() {
     let budget = std::cell::Cell::new(None);
     let control = FitControl {
         relative_weights: false,
+        stop: &|| false,
         threads: None,
         max_iterations: 60,
         progress: &|i, _, _| {

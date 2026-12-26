@@ -223,6 +223,7 @@ impl FitSettings {
             max_iterations: self.max_iterations,
             threads: self.threads,
             progress,
+            stop: &|| false,
         }
     }
 

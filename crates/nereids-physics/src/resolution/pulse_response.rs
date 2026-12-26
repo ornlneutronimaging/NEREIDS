@@ -76,6 +76,7 @@ impl PulseResponse {
         pulse: &IkedaCarpenter,
         edges: &[f64],
         grid: &FlightTimeGrid,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Option<Self>, ResolutionError> {
         let scale = EnergyScale::nominal(pulse.flight_path_m());
         let params = pulse.params();
@@ -175,6 +176,9 @@ impl PulseResponse {
         }
         let mut first_bins = Vec::with_capacity(rates.len());
         for (node, &time) in grid.nodes().iter().enumerate() {
+            if node % 128 == 0 && stop() {
+                return Err(ResolutionError::Cancelled);
+            }
             let first = edges.partition_point(|&t| t <= time - margin);
             let folded = super::folded_pulse::FoldedPulse {
                 pulse: super::ikeda_carpenter::Pulse {

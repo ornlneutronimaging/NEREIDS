@@ -15,16 +15,24 @@ pub(super) fn parallel_maps(
         let mut settings = settings.clone();
         settings.threads = Some(threads);
         let last = std::cell::Cell::new(0);
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        let cancelled = AtomicBool::new(false);
         let (report, _) = map_with_region(
             d,
             &selected,
             isotopes,
             &settings,
             None,
-            &|done, total, _| {
-                assert_eq!(total, 8);
-                assert!(last.replace(done) <= done);
-                done == stop
+            RunControl {
+                progress: &|done, total, _| {
+                    assert_eq!(total, 8);
+                    assert!(last.replace(done) <= done);
+                    if done == stop {
+                        cancelled.store(true, Relaxed);
+                    }
+                    false
+                },
+                stop: &|| cancelled.load(Relaxed),
             },
             excluded,
         )

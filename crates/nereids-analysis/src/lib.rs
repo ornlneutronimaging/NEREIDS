@@ -101,3 +101,42 @@ impl InstrumentResponse {
 
 #[cfg(test)]
 mod tests;
+
+/// A normal progress callback plus an optional silent poll for long inner loops.
+pub struct RunControl<'a> {
+    pub progress: &'a Progress<'a>,
+    /// A silent worker poll that must keep returning true after the first true result.
+    ///
+    /// A stopped map returns its results with `complete` false if any selected pixels remain unvisited.
+    pub stop: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl RunControl<'_> {
+    fn checked<T>(
+        self,
+        run: impl FnOnce(Self) -> Result<T, AnalysisError>,
+    ) -> Result<T, AnalysisError> {
+        let stop = self.stop;
+        let result = run(self);
+        if stop() {
+            Err(AnalysisError::Cancelled)
+        } else {
+            result
+        }
+    }
+}
+
+impl<'a> From<&'a Progress<'a>> for RunControl<'a> {
+    fn from(progress: &'a Progress<'a>) -> Self {
+        Self {
+            progress,
+            stop: &|| false,
+        }
+    }
+}
+
+impl<'a, F: Fn(usize, usize, Option<f64>) -> bool> From<&'a F> for RunControl<'a> {
+    fn from(progress: &'a F) -> Self {
+        Self::from(progress as &Progress)
+    }
+}

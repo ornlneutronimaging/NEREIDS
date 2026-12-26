@@ -80,13 +80,13 @@ impl<'a> Prepared<'a> {
 
     pub(crate) fn with_plans(
         data: &CountsData,
-        calibration: &Calibration,
+        cal: &Calibration,
         config: &'a CountsConfig,
         level: usize,
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
     ) -> Result<Self, CountsError> {
-        Self::with_stencil(data, calibration, config, level, shared, sources, None)
+        Self::with_stencil(data, cal, config, level, shared, sources, None, &|| false)
     }
 
     pub(crate) fn with_stencil(
@@ -97,6 +97,7 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
         layout: Option<&Self>,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -232,6 +233,7 @@ impl<'a> Prepared<'a> {
                     &calibration.resolution,
                     &edges[start..=end],
                     edges[start] - base.edges[start],
+                    stop,
                 )?
             } else {
                 calibration.resolution.stencil_response(
@@ -441,7 +443,6 @@ impl<'a> CountsModel<'a> {
     pub(crate) fn fit_start(&self) -> Vec<f64> {
         self.parameters.iter().map(|p| p.initial).collect()
     }
-
     fn runs(&self) -> impl Iterator<Item = (&DetectorQuadrature, &[f64])> {
         let p = &self.prepared;
         p.quadratures.iter().zip(&p.run_starts).map(|(q, &i)| {
@@ -460,10 +461,11 @@ impl<'a> CountsModel<'a> {
         &self,
         p: &[f64],
         pulse: &Resolution,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f64>, CountsError> {
         let probes = self
             .runs()
-            .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0., stop))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.evaluate_on(p, false, &probes)?.0)
     }
