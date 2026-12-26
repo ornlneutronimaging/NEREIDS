@@ -748,8 +748,10 @@ fn undo_and_stale_results() {
             ));
         }
     }
-    s.map_cursor = Some((0, 0));
+    s.map_cursor = None;
+    s.results_tab = 4;
     s.rois = vec![region];
+    assert_eq!(edits::stale(s), Some("Regions"));
     s.geometry.flight_path_m = Some(flight + 2.);
     edits::banner(s);
     assert!(
@@ -764,7 +766,12 @@ fn undo_and_stale_results() {
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);
+    assert!(gui.state().state.target == Selection::Map);
     calibration_edit(gui);
+    redo(gui);
+    gui.get_by_label_contains("Calibrated: flight path 20.2 m");
+    undo(gui);
+    configuration::pulse_edit(gui, &directory.path().join("pulse.nrd.h5"));
 }
 
 pub(super) fn focused_escape(gui: &mut Gui) {
