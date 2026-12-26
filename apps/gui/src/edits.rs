@@ -443,13 +443,18 @@ fn fitted_inputs(s: &AppState, t: Selection) -> (Option<&Inputs>, &Result<bool, 
 }
 
 pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
-    if !s.has_results() {
+    stale_for(s, target(s), &Inputs::read(s))
+}
+
+fn stale_for(s: &AppState, t: Selection, current: &Inputs) -> Option<&'static str> {
+    if (t == Selection::Map && s.spatial_result.is_none())
+        || (t != Selection::Map && s.pixel_fit_result.is_none())
+    {
         return None;
     }
-    let t = target(s);
     let (old, fallback) = fitted_inputs(s, t);
     if let Some(old) = old {
-        old.difference(&Inputs::read(s), Some(t))
+        old.difference(current, Some(t))
     } else {
         matches!(fallback, Ok(true)).then_some("Settings")
     }
@@ -459,22 +464,40 @@ pub(crate) fn banner(s: &mut AppState) {
     let step = s.guided_step;
     let text = match step {
         GuidedStep::Analyze | GuidedStep::Results => {
+            let current = s.has_results().then(|| Inputs::read(s));
+            let warning = |t| {
+                let current = current.as_ref()?;
+                let (fitted, comparison) = fitted_inputs(s, t);
+                if comparison.is_err() {
+                    Some("Could not check this result against the current settings. Review the fit inputs.".into())
+                } else {
+                    stale_for(s, t, current).map(|reason| {
+                        let mut text = format!("{reason} changed since this fit.");
+                        if t != Selection::Pixel
+                            && reason != "Regions"
+                            && fitted.is_some_and(|old| old.rois != s.rois)
+                        {
+                            text.push_str(" Regions changed since this fit.");
+                        }
+                        text
+                    })
+                }
+            };
             let t = target(s);
-            let (fitted, comparison) = fitted_inputs(s, t);
-            if comparison.is_err() {
-                Some("Could not check this result against the current settings. Review the fit inputs.".into())
+            let text = warning(t);
+            let other = if t == Selection::Map {
+                s.computed.single.as_ref().map_or(Selection::Pixel, |v| v.1)
             } else {
-                stale(s).map(|reason| {
-                    let mut text = format!("{reason} changed since this fit.");
-                    if t != Selection::Pixel
-                        && reason != "Regions"
-                        && fitted.is_some_and(|old| old.rois != s.rois)
-                    {
-                        text.push_str(" Regions changed since this fit.");
-                    }
-                    text
-                })
-            }
+                Selection::Map
+            };
+            let alternate = warning(other);
+            s.notices.clear_where(|n| {
+                n.action == Some(Action::Fit)
+                    && matches!(n.step, GuidedStep::Analyze | GuidedStep::Results)
+                    && Some(&n.summary) != text.as_ref()
+                    && (n.step == step || Some(&n.summary) != alternate.as_ref())
+            });
+            text
         }
         GuidedStep::ForwardModel => (s.fm_stale && s.fm_spectrum.is_some())
             .then(|| "Inputs changed since this prediction.".to_owned()),
@@ -482,22 +505,15 @@ pub(crate) fn banner(s: &mut AppState) {
             .then(|| "Inputs changed since this analysis.".to_owned()),
         _ => return,
     };
-    if let Some(n) = s
-        .notices
+    let here = |n: &crate::notice::Notice| n.step == step && n.action == Some(Action::Fit);
+    if s.notices
         .active
         .iter()
-        .find(|v| v.step == step && v.action == Some(Action::Fit))
+        .any(|n| here(n) && Some(&n.summary) == text.as_ref())
     {
-        if Some(&n.summary) == text.as_ref() {
-            return;
-        }
-        if s.notices.latest.summary == n.summary {
-            s.notices.latest = crate::notice::Notices::default().latest;
-        }
-        s.notices
-            .active
-            .retain(|v| v.step != step || v.action != Some(Action::Fit));
+        return;
     }
+    s.notices.clear_where(here);
     if let Some(text) = text
         && s.history.dismissed.as_ref() != Some(&(step, text.clone()))
     {

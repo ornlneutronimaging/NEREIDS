@@ -266,35 +266,85 @@ pub(crate) fn window(mut s: crate::state::AppState) {
 }
 
 pub(super) fn loading(gui: &mut Gui) {
+    use crate::notice::Operation::Inspect;
     let s = &mut gui.state_mut().state;
-    s.notices.source = GuidedStep::Analyze;
-    s.notices.warn(
-        "Regions changed since this fit.",
-        String::new(),
-        crate::notice::Action::Fit,
-    );
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
     s.map_cursor = Some((0, 1));
-    let view = Harness::builder().build_ui(|ui| crate::guided::results::results_step(ui, s));
-    let pending = view.query_by_label("Loading spectrum…").is_some();
-    let missing = view
-        .query_by_label("No fit report for this pixel.")
-        .is_some();
-    drop(view);
+    s.paused.insert(Inspect);
+    for tab in [1, 0, 0] {
+        s.results_tab = tab;
+        let retry = s.paused.contains(&Inspect);
+        let view = Harness::builder().build_ui(|ui| {
+            crate::guided::results::results_step(ui, s);
+            if tab == 0 {
+                assert!(!curve(ui) && samples(ui).0[0].is_finite());
+            }
+        });
+        view.get_by_label_contains("Pixel (0, 1)");
+        view.get_by_label(if retry {
+            "Select the pixel again to retry inspection."
+        } else {
+            "Loading spectrum…"
+        });
+        if tab == 0 {
+            view.get_by_label("Current data only.");
+        } else {
+            assert!(view.query_by_label("Current data only.").is_none());
+        }
+        assert!(
+            view.query_by_label("No fit report for this pixel.")
+                .is_none()
+        );
+        drop(view);
+        if tab == 0 {
+            s.paused.remove(&Inspect);
+        }
+    }
     feedback::settle(gui);
-    gui.run_steps(2);
-    let reason = gui
-        .query_by_label_contains("Analyze · Regions changed since this fit.")
-        .is_some();
-    assert!(
-        pending && !missing && reason,
-        "loading {pending}, missing {missing}, reason {reason}"
-    );
+    gui.run_steps(3);
+    gui.get_by_label_contains("· Regions changed since this fit.");
     let s = &mut gui.state_mut().state;
-    s.notices
-        .clear_where(|n| n.action == Some(crate::notice::Action::Fit));
+    let view = Harness::builder().build_ui(|ui| {
+        crate::guided::results::results_step(ui, s);
+        assert!(curve(ui));
+    });
+    drop(view);
+    s.rois.pop();
     s.map_cursor = Some((0, 0));
     gui.run_steps(2);
     feedback::settle(gui);
+}
+
+pub(super) fn refit_warning(gui: &mut Gui) {
+    use crate::{edits, guided::analyze::Selection};
+    let s = &mut gui.state_mut().state;
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
+    s.guided_step = GuidedStep::Analyze;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    press(gui, "Fit again");
+    gui.run_steps(3);
+    assert!(gui.query_by_label_contains("Analyze · Free-gas").is_none());
+    let s = &mut gui.state_mut().state;
+    assert!(s.target == Selection::Map);
+    s.guided_step = GuidedStep::Analyze;
+    s.target = Selection::Pixel;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    gui.get_by_label_contains("Analyze · Free-gas");
+    gui.state_mut().state.target = Selection::Map;
 }
 pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     use crate::state::{GuidedStep::*, SaveDataMode};
