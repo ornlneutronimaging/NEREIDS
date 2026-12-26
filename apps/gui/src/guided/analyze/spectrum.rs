@@ -250,12 +250,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             && matches!(r.selection, Target::Region(_))
             && r.provenance.exposure.is_some()
     });
-    if pooled.is_none()
-        && let Some(warning) = &data.region_warning
-    {
-        crate::guided::warning_label(ui, warning);
+    if !results && pooled.is_some() {
+        report = None;
     }
-    let (measured, counts_scale) = if let (Some(f), Some(r)) = (observed, report) {
+    let (measured, counts_scale) = if results && let (Some(f), Some(r)) = (observed, report) {
         let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
         let mut beam = f.scaled_open.clone();
         // Masked bins in a report hold placeholders, including both arms of a pair.
@@ -285,7 +283,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else if show_counts {
         ui.label(q::RELOAD_COUNTS);
         return;
-    } else if let Some(r) = pooled {
+    } else if results && let Some(r) = pooled {
         // A mean of pixel ratios cannot stand in for a ratio of pooled counts.
         let values: Vec<_> = r
             .predicted
@@ -299,6 +297,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
         (values, vec![])
     } else {
+        if let Some(warning) = &data.region_warning {
+            crate::guided::warning_label(ui, warning);
+        }
         (data.plot_values(), vec![])
     };
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
