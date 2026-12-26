@@ -737,8 +737,20 @@ fn calibration_edit(gui: &mut Gui) {
         ),
         None,
     );
-    number(gui, "Flight path", 22.);
-    assert!(gui.state().state.calibration.is_none());
+    gui.run_steps(2);
+    gui.get(By::new().role(Role::SpinButton).label("Flight path"))
+        .click();
+    gui.run_steps(2);
+    for (key, digit, expected) in [(egui::Key::Num2, "2", 2.), (egui::Key::Num6, "6", 26.)] {
+        gui.key_press(key);
+        gui.event(egui::Event::Text(digit.into()));
+        gui.run_steps(2);
+        assert_eq!(gui.state().state.geometry.flight_path_m, Some(expected));
+        assert!(gui.state().state.calibration.is_none());
+        gui.get_by_label_contains(&format!("Now: flight path {expected} m, time origin 0 µs"));
+    }
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(3);
     let notice = gui.state().state.notices.latest.clone();
     shortcut(
         gui,
@@ -750,13 +762,16 @@ fn calibration_edit(gui: &mut Gui) {
     assert_eq!(s.geometry.flight_path_m, Some(20.2));
     assert_eq!(s.geometry.time_zero_us, Some(-1.5));
     assert_eq!(notice.summary, "Reference calibration cleared.");
-    assert!(notice.detail.contains("20.2 m → 22 m"));
-    assert!(notice.detail.contains("-1.5 µs → 0 µs"));
+    assert!(
+        notice
+            .detail
+            .contains("flight path 20.2 m, time origin -1.5 µs")
+    );
     number(gui, "Time origin", 2.);
     step(gui, GuidedStep::Analyze);
     step(gui, GuidedStep::Results);
     gui.get_by_label("Reference calibration cleared.");
-    gui.get_by_label_contains("-1.5 µs → 2 µs");
+    gui.get_by_label_contains("time origin 2 µs");
     press(gui, "Dismiss message");
     let s = &mut gui.state_mut().state;
     let text = s
