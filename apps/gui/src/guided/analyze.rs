@@ -6,7 +6,7 @@ mod spectrum;
 mod ticks;
 
 use crate::fit_display::SpectrumDisplay;
-use crate::state::{AppState, EndfStatus, FitInput, InputMode, RoiSelection, SpectrumAxis};
+use crate::state::{AppState, EndfStatus, FitInput, InputMode, SpectrumAxis};
 use crate::widgets::design;
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor,

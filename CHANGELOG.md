@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop results keep the fitted pixel or region with its curve and estimates
+  after selection edits and project reloads.
+
 ## [0.4.0] - Unreleased
 
 ### Reproducing a fit
