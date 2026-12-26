@@ -22,7 +22,7 @@ impl Severity {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Action {
-    Fit,
+    Fit(Option<crate::guided::analyze::Selection>),
     Repeat,
     Calibration,
     Cleared,
@@ -612,15 +612,8 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                 };
                                 &export_label
                             }
-                            Some(Action::Fit)
-                                if matches!(
-                                    step,
-                                    GuidedStep::ForwardModel | GuidedStep::Detectability
-                                ) =>
-                            {
-                                "Recalculate"
-                            }
-                            Some(Action::Fit) => crate::edits::refit_label(state),
+                            Some(Action::Fit(None)) => "Recalculate",
+                            Some(Action::Fit(Some(_))) => crate::edits::refit_label(state),
                             Some(Action::LocalData) => "Load local data",
                             Some(Action::Review | Action::ReviewFit) => "Review settings",
                             _ => "Show log",
@@ -641,7 +634,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                 Some(Action::LocalData) => {
                                     crate::guided::configure::install_local_endf_dialog(state)
                                 }
-                                Some(Action::Fit) => crate::edits::refit(state),
+                                Some(Action::Fit(_)) => crate::edits::refit(state),
                                 Some(Action::Review | Action::ReviewFit) => {
                                     state.guided_step = GuidedStep::Configure
                                 }
@@ -656,7 +649,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             });
         if dismiss {
-            if n.action == Some(Action::Fit) {
+            if matches!(n.action, Some(Action::Fit(_))) {
                 crate::edits::dismiss(state, n.summary.clone());
             }
             state

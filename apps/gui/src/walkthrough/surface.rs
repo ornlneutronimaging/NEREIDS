@@ -263,6 +263,32 @@ pub(crate) fn window(mut s: crate::state::AppState) {
             );
         }
     }
+    s.guided_step = Analyze;
+    s.analyze_spectrum_axis = TofMicroseconds;
+    s.fit_energy_range = None;
+    let mut view = Harness::builder()
+        .with_step_dt(0.02)
+        .build_ui_state(crate::guided::analyze::analyze_step, s);
+    view.get_by_label("Measured spectrum").click();
+    view.get_by_label("Measured spectrum").click();
+    view.step();
+    view.get_by_label("Limit fit window").click_accesskit();
+    view.step();
+    assert!(view.state().fit_energy_range.is_some());
+    view.state_mut().fit_energy_range = Some(window);
+    view.run_steps(2);
+    let bounds = view
+        .ctx
+        .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+        .unwrap();
+    assert!(bounds.width() < 100. && bounds.height() < 1e9, "{bounds:?}");
+    view.get_by_label("Full range").click_accesskit();
+    view.step();
+    for _ in 0..2 {
+        view.get_by_label("Limit fit window").click_accesskit();
+        view.run_steps(2);
+    }
+    view.get_by_label("Fit window");
 }
 
 pub(super) fn loading(gui: &mut Gui) {
@@ -323,6 +349,7 @@ pub(super) fn loading(gui: &mut Gui) {
 pub(super) fn off_page_refit(gui: &mut Gui) {
     use crate::guided::analyze::{Selection, run};
     let s = &mut gui.state_mut().state;
+    s.notices = Default::default();
     s.rois.push(crate::state::RoiSelection {
         y_start: 0,
         y_end: 1,
@@ -332,6 +359,16 @@ pub(super) fn off_page_refit(gui: &mut Gui) {
     gui.run_steps(2);
     let warning = "Analyze · Regions changed since this fit.";
     gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Configure);
+    let s = &gui.state().state;
+    assert!(s.calibration.is_none() && s.pixel_fit_result.is_none());
+    let path = s.geometry.flight_path_m.unwrap();
+    number(gui, "Flight path", path + 1.);
+    assert_eq!(crate::edits::stale(&gui.state().state), Some("Flight path"));
+    gui.get_by_label_contains("Analyze · Flight path changed since this fit.");
+    number(gui, "Flight path", path);
+    gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Analyze);
     let s = &mut gui.state_mut().state;
     run(s, Selection::Map);
     assert!(s.is_fitting);
