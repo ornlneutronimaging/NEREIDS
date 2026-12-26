@@ -233,7 +233,7 @@ jobs:
 
       - name: Build macOS app bundle
         working-directory: apps/gui
-        run: cargo bundle --release
+        run: cargo bundle --release --format osx
 
       - name: Create DMG
         run: |
@@ -244,10 +244,19 @@ jobs:
           # "/" (e.g. "fix/release-0.2.1") — that would put a slash in the DMG
           # path and break `hdiutil create`. Sanitize so dry-runs succeed too.
           VERSION=${VERSION//\//-}
-          hdiutil create -volname "NEREIDS ${VERSION}" \
-            -srcfolder target/release/bundle/osx/NEREIDS.app \
-            -ov -format UDZO \
-            nereids-${VERSION}-macos-arm64.dmg
+          app=target/release/bundle/osx/NEREIDS.app
+          dmg="nereids-${VERSION}-macos-arm64.dmg"
+          cp LICENSE apps/gui/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+          codesign --force --sign - "$app"
+          hdiutil create -volname "NEREIDS ${VERSION}" -srcfolder "$app" -ov -format UDZO "$dmg"
+
+          mnt=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg"
+          trap 'hdiutil detach -force "$mnt" >/dev/null || true' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mnt/NEREIDS.app"
+          hdiutil detach "$mnt" || { sleep 5; hdiutil detach "$mnt"; }
+          trap - EXIT
+          rmdir "$mnt"
 
       - name: Upload DMG
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

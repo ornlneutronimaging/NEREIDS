@@ -67,7 +67,8 @@ def test_exact_two_group_densities():
     np.testing.assert_equal(direct.as_dict(), fit.as_dict())
     with pytest.raises(a.AnalysisError) as cancelled:
         a.fit(data, a.Selection.pixel(0, 0), groups, settings, progress=lambda done, total, stat: done == 0)
-    assert cancelled.value.kind == "Cancelled" and cancelled.value.message == str(cancelled.value)
+    assert cancelled.value.kind == "Cancelled" and cancelled.value.message == cancelled.value.summary
+    assert str(cancelled.value) == f"{cancelled.value.summary} {cancelled.value.detail}"
     with pytest.raises(a.AnalysisError) as bad:
         a.fit(a.Dataset.transmission(observed, np.zeros_like(times), times_us=times, t0_us=0., flight_path_m=10.),
               a.Selection.pixel(0, 0), groups, settings)
@@ -519,7 +520,7 @@ def test_storage_fraction_iteration_limit(storage_fraction_data):
     for budget, repeats in [(2, 0), (5, 1)]:
         with pytest.raises(nereids.CountsDidNotConverge, match="The fit stopped after") as stop:
             engine.fit(*cases.counts("fit", sample, opened, edges, isotope, **options, max_iter=budget))
-        assert str(stop.value) == stop.value.summary
+        assert str(stop.value) == f"{stop.value.summary} {stop.value.detail}"
         assert "iteration limit" in stop.value.detail and "flat-flux fraction" in stop.value.detail
         assert stop.value.omission_repeats == repeats
         assert stop.value.pre_origin_limit == 1e-6
@@ -779,7 +780,7 @@ def _pre_origin_calibration():
             else:
                 with pytest.raises(error, match="pressing against the pre-origin limit") as stop:
                     call()
-                assert str(stop.value) == stop.value.summary
+                assert str(stop.value) == f"{stop.value.summary} {stop.value.detail}"
                 assert "127.800000" in stop.value.detail and "pre_origin_limit" in stop.value.detail
                 assert stop.value.pre_origin_limit == limit
                 assert stop.value.fraction > limit
