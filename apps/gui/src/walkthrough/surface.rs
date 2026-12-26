@@ -463,14 +463,17 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     s.open_beam_data = None;
     s.analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
     s.analyze_tof_slice_index = 7;
-    let mut page = egui_kittest::Harness::builder().build_ui(|ui| {
+    let mut page = Harness::builder().with_step_dt(0.02).build_ui(|ui| {
         crate::guided::results::results_step(ui, &mut s);
         let (a, b) = samples(ui);
         assert!(a[0].is_nan() && b[0].is_nan());
         assert_eq!(a[6], 0.);
     });
-    page.get_by_label("Full range").click_accesskit();
+    page.get_by_label("Full range");
+    page.get_by_label("Measured spectrum").click();
+    page.get_by_label("Measured spectrum").click();
     page.run_steps(3);
+    page.get_by_label("Fit window");
     let full = page
         .ctx
         .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))

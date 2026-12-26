@@ -106,6 +106,7 @@ mod tests;
 pub struct RunControl<'a> {
     pub progress: &'a Progress<'a>,
     /// A silent worker poll that must keep returning true after the first true result.
+    /// A stopped map returns its results with `complete` false if any selected pixels remain unvisited.
     pub stop: &'a (dyn Fn() -> bool + Sync),
 }
 

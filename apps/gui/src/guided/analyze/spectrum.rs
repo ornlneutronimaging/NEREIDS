@@ -569,6 +569,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 }
             })
     });
+    full |= plot_response.response.double_clicked();
     ui.data_mut(|d| d.insert_temp(view_id, View { data, limits, full }));
     #[cfg(test)]
     ui.data_mut(|d| {
