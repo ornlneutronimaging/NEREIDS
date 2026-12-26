@@ -173,3 +173,68 @@ pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
     crate::jobs::wait(&mut fresh);
     check(&fresh);
 }
+
+pub(super) fn moderator_refit(
+    mut page: Harness<crate::state::AppState>,
+    fit: impl Fn(&mut Harness<crate::state::AppState>),
+) {
+    use nereids_analysis::{Param, TransmissionInstrument::Moderator};
+    let first = page.state().calibration_report.as_ref().unwrap();
+    let entered = first.calibration.resolution.clone();
+    let path = page.state().fit_geometry().flight_path_m.unwrap();
+    let toggle = |page: &mut Harness<crate::state::AppState>, label: &str| {
+        page.get_by_label(label).click_accesskit();
+        page.run_steps(2);
+    };
+    let shape_box = "Also fit the pulse shape";
+    toggle(&mut page, "Calibrate flight path");
+    toggle(&mut page, shape_box);
+    fit(&mut page);
+    let r = page.state().calibration_report.as_ref().unwrap();
+    let settings = &r.provenance.as_ref().unwrap().settings;
+    assert_eq!(settings.flight_path_m, Some(Param::Fixed(path)));
+    assert_eq!(r.calibration.flight_path_m, path);
+    assert!(matches!(settings.time_zero_us, Some(Param::Free { .. })));
+    assert!(
+        matches!(&settings.instrument, Some(Moderator { shape, .. }) if shape.iter().all(|p| matches!(p, Param::Free { .. })))
+    );
+
+    // The flat fixture cannot move the pulse. Give the previous calibration
+    // a distinct storage rate so reusing its kernel would fail the test.
+    let s = page.state_mut();
+    let prior = &mut s.calibration_report.as_mut().unwrap().calibration;
+    let nereids_analysis::SavedResolution::Moderator { beta, .. } = &mut prior.resolution else {
+        panic!()
+    };
+    *beta = 0.2;
+    let i = prior.roles.iter().position(|role| role == "Beta").unwrap();
+    prior.values[i] = *beta;
+    s.calibration = Some(crate::project_calibration::load(prior.clone()).unwrap());
+    toggle(&mut page, shape_box);
+    let shown = [
+        "Prompt slope",
+        "Prompt intercept",
+        "Storage rate",
+        "Storage fraction",
+        "Burst σ",
+        "Channel FWHM",
+    ]
+    .map(|label| {
+        page.get(By::new().role(Role::SpinButton).label(label))
+            .accesskit_node()
+            .numeric_value()
+            .unwrap()
+    });
+    assert_eq!(shown, [0.48, 0.27, 0.1, 0.13, 0., 0.]);
+    fit(&mut page);
+    let r = page.state().calibration_report.as_ref().unwrap();
+    assert_eq!(r.calibration.resolution, entered);
+    assert_eq!(r.calibration.roles, ["TimeZero"]);
+
+    toggle(&mut page, shape_box);
+    page.state_mut().dead_pixels = Some(ndarray::array![[true, true, true]]);
+    page.run_steps(2);
+    fit(&mut page);
+    let msg = &page.state().notices.latest.summary;
+    assert!(msg.contains("more counts"), "{msg}");
+}

@@ -197,8 +197,8 @@ pub(crate) fn calibrate_reference(
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
     if moderator(state) {
-        // Explicit geometry holds the entered shape. With no slots the
-        // reference defaults free the shape along with the geometry.
+        // Start each calibration from the displayed shape. Explicit geometry
+        // holds it. With either choice, defaults::reference fixes unchecked axes.
         p.calibration = None;
         p.settings.instrument = Some(state.resolution_mode.instrument().ok_or_else(|| {
             AnalysisError::Input(crate::notice::operation::MISSING_MODERATOR.into())

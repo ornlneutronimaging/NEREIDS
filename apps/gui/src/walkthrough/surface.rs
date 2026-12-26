@@ -727,8 +727,7 @@ pub(crate) fn map_exposure(input: &crate::state::AppState) {
 }
 
 pub(crate) fn reference_selection(mut s: crate::state::AppState) {
-    use crate::guided::analyze::{calibrate_reference, reference};
-    use nereids_analysis::{Param, TransmissionInstrument::Moderator};
+    use crate::guided::analyze::calibrate_reference;
     use std::sync::Arc;
     s.resolution_mode = crate::state::ResolutionMode::Moderator {
         shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
@@ -762,12 +761,19 @@ pub(crate) fn reference_selection(mut s: crate::state::AppState) {
         };
         2
     ];
-    let mut page = Harness::builder().build_ui_state(reference, s);
+    s.transmission_settings.spectrum.calibrate_flight_path = true;
+    let mut page = Harness::builder()
+        .with_size([1440., 1800.])
+        .build_ui_state(crate::guided::configure::configure_step, s);
+    page.get_by_label("Calibrate from a reference sample")
+        .click_accesskit();
+    page.run_steps(12);
     page.get_by_label("Use · Region (2 pixels)");
     let fit = |page: &mut Harness<crate::state::AppState>| {
         page.get_by_label("Calibrate reference").click_accesskit();
         page.run_steps(2);
         crate::jobs::wait(page.state_mut());
+        page.run_steps(2);
     };
     fit(&mut page);
     let s = page.state_mut();
@@ -782,18 +788,5 @@ pub(crate) fn reference_selection(mut s: crate::state::AppState) {
     page.run_steps(2);
     page.get_by_label("Use · Pixel (0, 1)");
     page.get_by_label("Calibrated · Region (2 pixels)");
-    page.get_by_label("Also fit the pulse shape")
-        .click_accesskit();
-    page.run_steps(2);
-    fit(&mut page);
-    let r = page.state().calibration_report.as_ref().unwrap();
-    let instrument = &r.provenance.as_ref().unwrap().settings.instrument;
-    assert!(
-        matches!(instrument, Some(Moderator { shape, .. }) if shape.iter().all(|p| matches!(p, Param::Free { .. })))
-    );
-    page.state_mut().dead_pixels = Some(ndarray::array![[true, true, true]]);
-    page.run_steps(2);
-    fit(&mut page);
-    let msg = &page.state().notices.latest.summary;
-    assert!(msg.contains("more counts"), "{msg}");
+    super::configuration::moderator_refit(page, fit);
 }
