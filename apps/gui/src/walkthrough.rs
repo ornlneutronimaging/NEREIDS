@@ -721,3 +721,58 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
     press(&mut gui, "Fit pixel");
     (gui, dir)
 }
+
+fn calibration_edit(gui: &mut Gui) {
+    use nereids_physics::resolution::{GaussianParams, Resolution};
+    step(gui, GuidedStep::Configure);
+    let s = &mut gui.state_mut().state;
+    s.geometry.time_zero_us = Some(0.);
+    s.apply_calibration(
+        nereids_physics::calibration::Calibration::new(
+            nereids_core::units::EnergyScale {
+                flight_path_m: 20.2,
+                t0_us: -1.5,
+            },
+            Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
+        ),
+        None,
+    );
+    number(gui, "Flight path", 22.);
+    assert!(gui.state().state.calibration.is_none());
+    let notice = gui.state().state.notices.latest.clone();
+    shortcut(
+        gui,
+        egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD,
+        egui::Key::Z,
+    );
+    let s = &gui.state().state;
+    assert!(s.calibration.is_some());
+    assert_eq!(s.geometry.flight_path_m, Some(20.2));
+    assert_eq!(s.geometry.time_zero_us, Some(-1.5));
+    assert_eq!(notice.summary, "Reference calibration cleared.");
+    assert!(notice.detail.contains("20.2 m → 22 m"));
+    assert!(notice.detail.contains("-1.5 µs → 0 µs"));
+    number(gui, "Time origin", 2.);
+    step(gui, GuidedStep::Analyze);
+    step(gui, GuidedStep::Results);
+    gui.get_by_label("Reference calibration cleared.");
+    gui.get_by_label_contains("-1.5 µs → 2 µs");
+    press(gui, "Dismiss message");
+    let s = &mut gui.state_mut().state;
+    let text = s
+        .notices
+        .active
+        .iter()
+        .find(|n| n.action == Some(crate::notice::Action::Fit))
+        .unwrap()
+        .summary
+        .clone();
+    crate::edits::dismiss(s, text.clone());
+    assert!(!s.notices.active.iter().any(|n| n.summary == text));
+    shortcut(
+        gui,
+        egui::Modifiers::COMMAND | egui::Modifiers::CTRL,
+        egui::Key::Z,
+    );
+    assert!(gui.state().state.calibration.is_some());
+}

@@ -211,11 +211,20 @@ impl AppState {
 
     pub(crate) fn discard_calibration(&mut self) {
         if self.calibration.is_some() {
+            let old = self.geometry;
             self.clear_calibration();
+            let value =
+                |v: Option<f64>, unit| v.map_or_else(|| "unset".into(), |x| format!("{x} {unit}"));
             self.notices.warn(
                 "Reference calibration cleared.",
-                "Calibrate again to use a reference with these inputs.".into(),
-                crate::notice::Action::Review,
+                format!(
+                    "Flight path {} → {}, time origin {} → {}. Calibrate again to use a reference.",
+                    value(old.flight_path_m, "m"),
+                    value(self.geometry.flight_path_m, "m"),
+                    value(old.time_zero_us, "µs"),
+                    value(self.geometry.time_zero_us, "µs")
+                ),
+                crate::notice::Action::Cleared,
             );
         }
     }

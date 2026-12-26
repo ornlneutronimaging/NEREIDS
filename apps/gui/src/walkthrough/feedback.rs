@@ -749,10 +749,22 @@ fn undo_and_stale_results() {
         }
     }
     s.map_cursor = Some((0, 0));
+    s.rois = vec![region];
+    s.geometry.flight_path_m = Some(flight + 2.);
+    edits::banner(s);
+    assert!(
+        s.notices.latest.summary.contains("Flight path")
+            && s.notices.latest.summary.contains("Regions"),
+        "{}",
+        s.notices.latest.summary
+    );
+    s.rois.clear();
+    s.geometry.flight_path_m = Some(flight + 1.);
     *s.temperature_k.as_mut().unwrap() += 1.;
     gui.run_steps(3);
     press(gui, "Fit again");
     assert_eq!(edits::stale(&gui.state().state), None);
+    calibration_edit(gui);
 }
 
 pub(super) fn focused_escape(gui: &mut Gui) {

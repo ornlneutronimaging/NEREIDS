@@ -25,6 +25,7 @@ pub(crate) enum Action {
     Fit,
     Repeat,
     Calibration,
+    Cleared,
     Folder,
     Project,
     SaveAs,
@@ -485,8 +486,14 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
 
 pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
     let step = state.guided_step;
-    for action in [Action::Repeat, Action::Calibration] {
-        let matches = |n: &Notice| n.step == step && n.action == Some(action);
+    if state.calibration.is_some() {
+        state
+            .notices
+            .clear_where(|n| n.action == Some(Action::Cleared));
+    }
+    for action in [Action::Repeat, Action::Calibration, Action::Cleared] {
+        let matches =
+            |n: &Notice| (n.step == step || action == Action::Cleared) && n.action == Some(action);
         let Some(n) = state.notices.active.iter().find(|n| matches(n)) else {
             continue;
         };
@@ -494,6 +501,9 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
             .horizontal_wrapped(|ui| {
                 ui.strong(n.severity.label()).on_hover_text(&n.summary);
                 ui.label(&n.summary);
+                if action == Action::Cleared {
+                    ui.label(&n.detail);
+                }
                 ui.small_button("Dismiss message").clicked()
             })
             .inner;
@@ -509,7 +519,11 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
         .find(|v| v.step == step && v.severity == Severity::Error)
         .or_else(|| {
             state.notices.active.iter().rev().find(|v| {
-                v.step == step && !matches!(v.action, Some(Action::Repeat | Action::Calibration))
+                v.step == step
+                    && !matches!(
+                        v.action,
+                        Some(Action::Repeat | Action::Calibration | Action::Cleared)
+                    )
             })
         })
         .cloned();

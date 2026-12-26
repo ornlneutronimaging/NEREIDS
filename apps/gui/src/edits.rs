@@ -426,16 +426,20 @@ pub(crate) fn map_uncertainty_changed(s: &AppState) -> bool {
         .is_some_and(|i| i.uncertainty != s.uncertainty_revision)
 }
 
+fn fitted_inputs(s: &AppState, t: Selection) -> (Option<&Inputs>, &Result<bool, String>) {
+    if t == Selection::Map {
+        (s.computed.map.as_ref(), &s.map_changed)
+    } else {
+        (s.computed.single.as_ref().map(|v| &v.0), &s.pixel_changed)
+    }
+}
+
 pub(crate) fn stale(s: &AppState) -> Option<&'static str> {
     if !s.has_results() {
         return None;
     }
     let t = target(s);
-    let (old, fallback) = if t == Selection::Map {
-        (s.computed.map.as_ref(), &s.map_changed)
-    } else {
-        (s.computed.single.as_ref().map(|v| &v.0), &s.pixel_changed)
-    };
+    let (old, fallback) = fitted_inputs(s, t);
     if let Some(old) = old {
         old.difference(&Inputs::read(s), Some(t))
     } else {
@@ -447,15 +451,21 @@ pub(crate) fn banner(s: &mut AppState) {
     let step = s.guided_step;
     let text = match step {
         GuidedStep::Analyze | GuidedStep::Results => {
-            let comparison = if target(s) == Selection::Map {
-                &s.map_changed
-            } else {
-                &s.pixel_changed
-            };
+            let t = target(s);
+            let (fitted, comparison) = fitted_inputs(s, t);
             if comparison.is_err() {
                 Some("Could not check this result against the current settings. Review the fit inputs.".into())
             } else {
-                stale(s).map(|reason| format!("{reason} changed since this fit."))
+                stale(s).map(|reason| {
+                    let mut text = format!("{reason} changed since this fit.");
+                    if t != Selection::Pixel
+                        && reason != "Regions"
+                        && fitted.is_some_and(|old| old.rois != s.rois)
+                    {
+                        text.push_str(" Regions changed since this fit.");
+                    }
+                    text
+                })
             }
         }
         GuidedStep::ForwardModel => (s.fm_stale && s.fm_spectrum.is_some())
@@ -493,6 +503,9 @@ pub(crate) fn banner(s: &mut AppState) {
 }
 
 pub(crate) fn dismiss(s: &mut AppState, text: String) {
+    // The same warning may also have been shown on the other fit page.
+    s.notices
+        .clear_where(|n| n.action == Some(Action::Fit) && n.summary == text);
     s.history.dismissed = Some((s.guided_step, text));
 }
 

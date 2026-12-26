@@ -142,7 +142,10 @@ reports convergence across the detector.
 
 If you change an input, the previous result stays visible. Here the flight
 path changed. Choose **Fit again** to use the new settings, or undo the
-edit with Cmd/Ctrl + Z. Exporting a stale fit retains its original settings.
+edit with Cmd/Ctrl + Z outside a text field. Changing a calibrated path or
+time origin clears the calibration. Check both values in the notice, since
+the other value returns to its pre-calibration setting.
+Exporting a stale fit retains its original settings.
 
 ![Results with a changed flight path and the Fit again action](images/counts-stale-fit-light-1440.png)
 
