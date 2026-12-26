@@ -192,7 +192,7 @@ impl eframe::App for NereidsApp {
         crate::edits::after(
             &mut self.state,
             before,
-            ctx.input(|i| i.pointer.primary_down()),
+            ctx.input(|i| i.pointer.primary_down()) || ctx.text_edit_focused(),
         );
         crate::edits::prompts(&ctx, &mut self.state);
         crate::notice::log_view(&ctx, &mut self.state);
