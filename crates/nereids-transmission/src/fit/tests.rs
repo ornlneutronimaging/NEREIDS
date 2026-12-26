@@ -142,6 +142,7 @@ fn mapped_spectra_and_cancellation() {
     assert_eq!(partial.pixels.len(), 2);
     let control = FitControl {
         relative_weights: false,
+        stop: &|| false,
         threads: Some(3),
         max_iterations: 500,
         progress: &|_, _, _| panic!("unexpected pixel iteration"),
@@ -667,6 +668,16 @@ fn prompt_moderator_reference() {
     assert!(stats.iterations > 0);
     assert_eq!(fixed.synthesis_count(), 1);
     config.layout.instrument = free;
+    let stopped = FitControl {
+        stop: &|| true,
+        ..FitControl::new(20)
+    };
+    assert!(matches!(
+        calibrate_transmission_with_control(&observed, &reference, &config, &stopped),
+        Err(TransmissionError::Model(ModelError::Resolution(
+            nereids_physics::resolution::ResolutionError::Cancelled
+        )))
+    ));
     let (cal, _) = calibrate_transmission(&observed, &reference, &config).unwrap();
     let i = cal
         .covariance_roles

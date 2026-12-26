@@ -484,6 +484,15 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
     }
 }
 
+pub(crate) fn geometry(g: nereids_analysis::Geometry) -> String {
+    let value = |v: Option<f64>, unit| v.map_or_else(|| "unset".into(), |x| format!("{x} {unit}"));
+    format!(
+        "flight path {}, time origin {}",
+        value(g.flight_path_m, "m"),
+        value(g.time_zero_us, "µs")
+    )
+}
+
 pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
     let step = state.guided_step;
     if state.calibration.is_some() {
@@ -502,7 +511,11 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                 ui.strong(n.severity.label()).on_hover_text(&n.summary);
                 ui.label(&n.summary);
                 if action == Action::Cleared {
-                    ui.label(&n.detail);
+                    ui.label(format!(
+                        "{} Now: {}. Calibrate again to use a reference.",
+                        n.detail,
+                        geometry(state.geometry)
+                    ));
                 }
                 ui.small_button("Dismiss message").clicked()
             })

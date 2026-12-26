@@ -35,9 +35,9 @@ mod run;
 mod transmission;
 pub use report::*;
 pub use run::{
-    FlightPathReason, Isotopes, Progress, calibrate, calibrate_with_cancel, fit,
-    flight_path_reason, has_broadening, map, map_with_region, predict_bins, predict_pixel,
-    predict_pixel_with_exclusions, requires_flight_path,
+    FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
+    map_with_region, predict_bins, predict_pixel, predict_pixel_with_exclusions,
+    requires_flight_path,
 };
 pub use transmission::{detectability, predict};
 
@@ -101,3 +101,24 @@ impl InstrumentResponse {
 
 #[cfg(test)]
 mod tests;
+
+/// A normal progress callback plus an optional silent poll for long inner loops.
+pub struct RunControl<'a> {
+    pub progress: &'a Progress<'a>,
+    pub stop: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl<'a> From<&'a Progress<'a>> for RunControl<'a> {
+    fn from(progress: &'a Progress<'a>) -> Self {
+        Self {
+            progress,
+            stop: &|| false,
+        }
+    }
+}
+
+impl<'a, F: Fn(usize, usize, Option<f64>) -> bool> From<&'a F> for RunControl<'a> {
+    fn from(progress: &'a F) -> Self {
+        Self::from(progress as &Progress)
+    }
+}

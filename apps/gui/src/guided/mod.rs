@@ -221,7 +221,7 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         crate::jobs::cancel(state);
     }
     crate::edits::banner(state);
-    crate::notice::present(ui, state);
+    ui.scope(|ui| crate::notice::present(ui, state));
     if state.job.as_ref().is_some_and(|j| {
         !matches!(
             j.op,

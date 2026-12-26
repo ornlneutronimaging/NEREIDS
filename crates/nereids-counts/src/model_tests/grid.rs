@@ -190,7 +190,9 @@ pub(super) fn moderator_zero_weight_nodes() {
     let slower = Moderator::new(grid.clone(), slow)
         .resolution(&slow, 25.)
         .unwrap();
-    let held = initial.translated_response(&slower, &edges, 0.).unwrap();
+    let held = initial
+        .translated_response(&slower, &edges, 0., &|| false)
+        .unwrap();
     let kept: Vec<_> = (0..held.grid.nodes().len())
         .map(|i| f64::from(held.first_receiving_bin(i).is_some()))
         .collect();
@@ -289,7 +291,9 @@ pub(super) fn translated_moderator_stencil() {
         let nominal = build(&high, config().pre_origin_limit);
         let limit = 2. * nominal.max_pre_origin_fraction * (1. - 1e-6);
         let base = build(&high, limit);
-        let probe = base.translated_response(&low, &edges, 0.).unwrap();
+        let probe = base
+            .translated_response(&low, &edges, 0., &|| false)
+            .unwrap();
         let fresh = build(&low, limit);
         let mut crossed = false;
         let mut missing = Vec::new();
@@ -322,7 +326,9 @@ pub(super) fn translated_moderator_stencil() {
         assert!(probe.final_omission(&low, &edges).unwrap() < base.max_pre_origin_fraction);
         let shift = -0.25;
         let shifted: Vec<_> = edges.iter().map(|e| e + shift).collect();
-        let moved = base.translated_response(&high, &shifted, shift).unwrap();
+        let moved = base
+            .translated_response(&high, &shifted, shift, &|| false)
+            .unwrap();
         let light = 25e6 / 299_792_458.;
         let ratio = (shifted[0] - light) / (edges[0] - light);
         assert!(base.grid.nodes()[0] > light && moved.grid.nodes()[0] > light);
@@ -360,7 +366,8 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
         p.lower = 0.;
         p.upper = 1.;
     }
-    let kernel = CalibrationKernel::Moderator(Moderator::new(moderator_grid(), params));
+    let moderator = Moderator::new(moderator_grid(), params);
+    let kernel = CalibrationKernel::Moderator(moderator.clone());
     let mut d = data(bins);
     d.bin_edges_us = (0..=bins).map(|j| start + width * j as f64).collect();
     let peak = scale.energy_ev(start + width * bins as f64 / 2.);
@@ -373,6 +380,29 @@ pub(super) fn moderator_columns(start: f64, width: f64, bins: usize) {
         flight_path_m: Parameter::fixed(25.),
         kernel,
     };
+    let cal = Calibration::new(scale, moderator.resolution(&shape, 25.).unwrap());
+    let mut free = cfg.clone();
+    free.moderator = Some(moderator);
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let stop = AtomicBool::new(false);
+    let control = FitControl {
+        progress: &|_, _, _| {
+            stop.store(true, Relaxed);
+            false
+        },
+        stop: &|| stop.load(Relaxed),
+        ..FitControl::new(3)
+    };
+    let cancelled = fit_counts_with_control(&d, &cal, &free, &control);
+    assert!(
+        matches!(
+            cancelled,
+            Err(CountsError::Resolution(
+                nereids_physics::resolution::ResolutionError::Cancelled
+            ))
+        ),
+        "{cancelled:?}"
+    );
     let observed = d.observed();
     let level = 1;
     let (columns, coarse) = crate::calibrate::moderator_columns(&d, &cfg, &reference, level, true);

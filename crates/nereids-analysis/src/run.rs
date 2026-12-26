@@ -388,18 +388,20 @@ fn check_estimator(data: &Dataset, settings: &FitSettings, map: bool) -> Result<
     Ok(())
 }
 
-pub fn fit(
+pub fn fit<'a>(
     dataset: &Dataset,
     selection: &Selection,
     isotopes: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &Progress<'_>,
+    progress: impl Into<RunControl<'a>>,
 ) -> Result<FitReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
     let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+    let RunControl { progress, stop } = progress.into();
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = settings.control(&notify);
+    control.stop = stop;
     control.relative_weights = inputs.unweighted();
     match settings.path {
         FitPath::Transmission => transmission::fit(
@@ -432,28 +434,13 @@ pub(super) fn parallel_control<'a>(
 
 /// Start from the dataset's time origin and flight path, holding any supplied calibration's
 /// pulse kernel constant and using its energy scale for bin selection.
-pub fn calibrate(
-    data: &Dataset,
-    target: &Selection,
-    reference: &Isotopes,
-    settings: &FitSettings,
-    prior: Option<&Calibration>,
-    progress: &Progress<'_>,
-) -> Result<CalibrationReport, AnalysisError> {
-    calibrate_with_cancel(data, target, reference, settings, prior, progress, &|| {
-        false
-    })
-}
-
-/// Also poll for cancellation while building trial detector responses for counts.
-pub fn calibrate_with_cancel(
+pub fn calibrate<'a>(
     dataset: &Dataset,
     selection: &Selection,
     reference: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &Progress<'_>,
-    stop: &(dyn Fn() -> bool + Sync),
+    progress: impl Into<RunControl<'a>>,
 ) -> Result<CalibrationReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
@@ -498,6 +485,7 @@ pub fn calibrate_with_cancel(
         calibration,
         Operation::Calibration,
     )?;
+    let RunControl { progress, stop } = progress.into();
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = if settings.path == FitPath::Counts
         && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
@@ -506,6 +494,7 @@ pub fn calibrate_with_cancel(
     } else {
         settings.control(&notify)
     };
+    control.stop = stop;
     control.relative_weights = inputs.unweighted();
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
@@ -518,7 +507,7 @@ pub fn calibrate_with_cancel(
             region_warning = data.region_warning;
             fit
         }
-        FitPath::Counts => counts::calibrate(&inputs, selection, &control, stop)?,
+        FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
     };
     counts::warn_floor(&mut inputs.provenance, stats.opaque_floor);
     let unweighted = inputs.unweighted();
@@ -539,13 +528,13 @@ pub fn calibrate_with_cancel(
     ))
 }
 
-pub fn map(
+pub fn map<'a>(
     dataset: &Dataset,
     mask: &ndarray::Array2<bool>,
     isotopes: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &Progress<'_>,
+    progress: impl Into<RunControl<'a>>,
 ) -> Result<MapReport, AnalysisError> {
     map_with_region(
         dataset,
@@ -559,15 +548,16 @@ pub fn map(
     .map(|(map, _)| map)
 }
 
-pub fn map_with_region(
+pub fn map_with_region<'a>(
     dataset: &Dataset,
     mask: &ndarray::Array2<bool>,
     isotopes: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: &Progress<'_>,
+    progress: impl Into<RunControl<'a>>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
+    let progress = progress.into();
     if excluded
         .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
     {
