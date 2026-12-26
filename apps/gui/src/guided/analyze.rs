@@ -397,7 +397,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
 
 const SHAPE_ADVICE: &str = "Turn off “Also fit the pulse shape” or use a region with more counts.";
 
-pub(crate) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
+pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     ui.label("Load a reference as the sample and enter its known composition. After calibration, load the measurement.");
     if state.rois.is_empty()
         && let Some(sample) = &state.sample_data
@@ -518,15 +518,11 @@ pub(crate) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                     ));
                     state.apply_calibration(c, Some(quality));
                 }
-                Err(e) if fit_shape => state.notices.error(
+                Err(e) => state.notices.analysis_with_advice(
                     crate::notice::Operation::Calibrate,
-                    format!("{} {SHAPE_ADVICE}", e.summary()),
-                    e.detail(),
-                    Some(crate::notice::Action::Inputs),
+                    e,
+                    fit_shape.then_some(SHAPE_ADVICE),
                 ),
-                Err(e) => state
-                    .notices
-                    .analysis(crate::notice::Operation::Calibrate, e),
             }
         });
     }

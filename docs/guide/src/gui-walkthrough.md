@@ -62,7 +62,8 @@ For a reference measurement with paired counts, enter the exposure in
 Draw regions in **Analyze** to pool the reference counts. Overlaps count once
 and masked pixels are skipped. With transmission alone, the same selection
 uses the mean transmission. Clear all regions to calibrate one pixel.
-Check the selection before starting. The summary keeps the selection used.
+Check the rectangle bounds or number of regions and the unmasked pixel count.
+The summary keeps the selection used.
 
 Enter the reference free-gas effective temperature in kelvin and each known density in atoms/barn.
 These fields start empty. Calibration holds them fixed and leaves the sample
@@ -73,7 +74,8 @@ Loading a different sample clears them. Changing components requires new densiti
 For **Moderator**, enter all six pulse values. Calibration fits the flight path
 and time origin by default and holds the shape fixed. Select **Also fit the
 pulse shape** to vary it too. If that fails, clear the checkbox or use a
-region with more counts.
+region with more counts. On a repeat calibration the fit window uses the
+displayed energy scale and the pulse starts from the values in **Set up**.
 
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your

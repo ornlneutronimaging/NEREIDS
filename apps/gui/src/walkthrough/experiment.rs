@@ -569,7 +569,7 @@ fn reference_calibration_in_both_panels() {
     checkbox(&mut fresh, "Calibrate time origin", true);
     checkbox(&mut fresh, "Calibrate flight path", false);
     check_calibration_status(&mut fresh, "deviance");
-    fresh.get_by_label_contains("Calibrated · Region (");
+    fresh.get_by_label_contains("Calibrated · Region y:");
 }
 
 fn check_calibration_status(gui: &mut Gui, label: &str) {

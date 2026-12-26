@@ -337,6 +337,15 @@ impl Notices {
     }
 
     pub(crate) fn analysis(&mut self, op: Operation, error: AnalysisError) {
+        self.analysis_with_advice(op, error, None);
+    }
+
+    pub(crate) fn analysis_with_advice(
+        &mut self,
+        op: Operation,
+        error: AnalysisError,
+        advice: Option<&str>,
+    ) {
         if let AnalysisError::Io(nereids_analysis::IoFailure { source, .. }) = &error {
             return match source {
                 Some(source) => self.error(
@@ -377,6 +386,15 @@ impl Notices {
             summary = format!(
                 "Pre-origin limit at {energy:.6} eV. Narrow the pulse or change Analyze → Limit fit window."
             );
+        }
+        if let Some(text) = advice
+            && matches!(
+                error,
+                AnalysisError::Model { .. } | AnalysisError::Convergence { .. }
+            )
+        {
+            summary.push(' ');
+            summary.push_str(text);
         }
         self.error(
             op,

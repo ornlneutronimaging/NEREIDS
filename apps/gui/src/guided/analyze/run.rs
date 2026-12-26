@@ -146,10 +146,11 @@ impl Panel {
 }
 
 pub(super) fn reference_name((target, pixels): &(Target, usize)) -> String {
+    let name = super::results::selection_name(target);
     match target {
-        Target::Region(_) if *pixels == 1 => "Region (1 pixel)".into(),
-        Target::Region(_) => format!("Region ({pixels} pixels)"),
-        _ => super::results::selection_name(target),
+        Target::Region(_) if *pixels == 1 => format!("{name} (1 pixel)"),
+        Target::Region(_) => format!("{name} ({pixels} pixels)"),
+        _ => name,
     }
 }
 
@@ -196,10 +197,13 @@ pub(crate) fn calibrate_reference(
     }
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
+    let mut prior = p.calibration.as_ref().into();
     if moderator(state) {
         // Start each calibration from the displayed shape. Explicit geometry
         // holds it. With either choice, defaults::reference fixes unchecked axes.
-        p.calibration = None;
+        if let Some(c) = &p.calibration {
+            prior = nereids_analysis::calibration::Prior::ScaleOnly(c);
+        }
         p.settings.instrument = Some(state.resolution_mode.instrument().ok_or_else(|| {
             AnalysisError::Input(crate::notice::operation::MISSING_MODERATOR.into())
         })?);
@@ -219,7 +223,7 @@ pub(crate) fn calibrate_reference(
         &selection.0,
         &p.isotopes,
         &p.settings,
-        p.calibration.as_ref(),
+        prior,
         control,
     )?;
     r.reference_selection = Some(selection);

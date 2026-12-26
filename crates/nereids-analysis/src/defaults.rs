@@ -460,7 +460,7 @@ pub fn markdown() -> String {
         (
             "Moderator calibration",
             format!(
-                "The desktop holds the entered shape unless **Also fit the pulse shape** is selected. Python and MCP fit all six parameters by default. When fitted, prompt slope {slope_rate}, intercept {intercept}, positive prompt rate throughout the grid, storage rate {beta}, fraction {fraction}, burst σ {burst} µs, channel FWHM {channel} µs"
+                "The desktop holds the entered shape unless **Also fit the pulse shape** is selected. Python and MCP free all six by default unless geometry parameters or free shape parameters are specified explicitly. When fitted, prompt slope {slope_rate}, intercept {intercept}, positive prompt rate throughout the grid, storage rate {beta}, fraction {fraction}, burst σ {burst} µs, channel FWHM {channel} µs"
             ),
             "—",
         ),

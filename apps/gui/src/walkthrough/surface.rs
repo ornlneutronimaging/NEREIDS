@@ -605,7 +605,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     input.set_counts_charge_ratio_override(None);
     let err = crate::guided::analyze::calibrate_reference(&input).unwrap_err();
     let missing = err.summary();
-    input.notices.analysis(
+    input.notices.analysis_with_advice(
         Calibrate,
         ResolutionError::PreOrigin {
             low: 1.,
@@ -617,6 +617,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
             remedy: "Narrow the pulse",
         }
         .into(),
+        Some("Hold the shape."),
     );
     let pre = &input.notices.latest.summary;
     s.guided_step = GuidedStep::Results;
@@ -671,6 +672,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     assert!(
         history
             && missing.contains("Normalize")
+            && pre.ends_with("Hold the shape.")
             && pre.contains("123.25")
             && pre.contains("Analyze → Limit fit window"),
         "history {history}, {missing}, {pre}"
@@ -768,7 +770,7 @@ pub(crate) fn reference_selection(mut s: crate::state::AppState) {
     page.get_by_label("Calibrate from a reference sample")
         .click_accesskit();
     page.run_steps(12);
-    page.get_by_label("Use · Region (2 pixels)");
+    page.get_by_label("Use · Union of 2 regions (2 pixels)");
     let fit = |page: &mut Harness<crate::state::AppState>| {
         page.get_by_label("Calibrate reference").click_accesskit();
         page.run_steps(2);
@@ -787,6 +789,6 @@ pub(crate) fn reference_selection(mut s: crate::state::AppState) {
     s.selected_pixel = Some((0, 1));
     page.run_steps(2);
     page.get_by_label("Use · Pixel (0, 1)");
-    page.get_by_label("Calibrated · Region (2 pixels)");
+    page.get_by_label("Calibrated · Union of 2 regions (2 pixels)");
     super::configuration::moderator_refit(page, fit);
 }

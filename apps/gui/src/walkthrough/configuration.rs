@@ -181,7 +181,33 @@ pub(super) fn moderator_refit(
     use nereids_analysis::{Param, TransmissionInstrument::Moderator};
     let first = page.state().calibration_report.as_ref().unwrap();
     let entered = first.calibration.resolution.clone();
-    let path = page.state().fit_geometry().flight_path_m.unwrap();
+    let s = page.state_mut();
+    // Unit cross section and transmission 1/2 keep the test independent of solver progress.
+    s.reference.densities = vec![Some(std::f64::consts::LN_2)];
+    s.axis.unit = nereids_analysis::SpectrumUnit::EnergyEv;
+    s.axis.kind = nereids_analysis::SpectrumValueKind::BinCenters;
+    // The first fifteen centres are in the calibrated window, the last one only in the raw window.
+    s.axis.values = (0..15)
+        .map(|i| 10. + i as f64 * 0.005)
+        .chain([10.2])
+        .collect();
+    s.before_calibration.as_mut().unwrap().flight_path_m = Some(20.);
+    let refit = |page: &mut Harness<crate::state::AppState>, df| {
+        let s = page.state_mut();
+        s.geometry.flight_path_m = Some(20.2);
+        s.calibration.as_mut().unwrap().energy_scale.flight_path_m = 20.2;
+        crate::guided::normalize::beamline_changed(s);
+        let displayed = s.energies.clone().unwrap();
+        assert!((displayed[0] - 10.201).abs() < 1e-8 && displayed[15] > 10.4);
+        s.fit_energy_range = Some((10.15, 10.30));
+        fit(page);
+        let report = page.state().calibration_report.as_ref().unwrap();
+        let p = report.provenance.as_ref().unwrap();
+        assert_eq!(p.settings.spectrum.energy_range_ev, Some((10.15, 10.30)));
+        assert_eq!(p.geometry.flight_path_m, Some(20.));
+        assert_eq!(report.degrees_of_freedom, df);
+        assert_eq!(nereids_analysis::result_energies(p).unwrap(), displayed);
+    };
     let toggle = |page: &mut Harness<crate::state::AppState>, label: &str| {
         page.get_by_label(label).click_accesskit();
         page.run_steps(2);
@@ -189,11 +215,11 @@ pub(super) fn moderator_refit(
     let shape_box = "Also fit the pulse shape";
     toggle(&mut page, "Calibrate flight path");
     toggle(&mut page, shape_box);
-    fit(&mut page);
+    refit(&mut page, 8);
     let r = page.state().calibration_report.as_ref().unwrap();
     let settings = &r.provenance.as_ref().unwrap().settings;
-    assert_eq!(settings.flight_path_m, Some(Param::Fixed(path)));
-    assert_eq!(r.calibration.flight_path_m, path);
+    assert_eq!(settings.flight_path_m, Some(Param::Fixed(20.)));
+    assert_eq!(r.calibration.flight_path_m, 20.);
     assert!(matches!(settings.time_zero_us, Some(Param::Free { .. })));
     assert!(
         matches!(&settings.instrument, Some(Moderator { shape, .. }) if shape.iter().all(|p| matches!(p, Param::Free { .. })))
@@ -226,17 +252,34 @@ pub(super) fn moderator_refit(
             .unwrap()
     });
     assert_eq!(shown, [0.48, 0.27, 0.1, 0.13, 0., 0.]);
-    fit(&mut page);
+    refit(&mut page, 14);
     let r = page.state().calibration_report.as_ref().unwrap();
     assert_eq!(r.calibration.resolution, entered);
     assert_eq!(r.calibration.roles, ["TimeZero"]);
 
     toggle(&mut page, shape_box);
-    page.state_mut().dead_pixels = Some(ndarray::array![[true, true, true]]);
+    page.state_mut().fit_energy_range = Some((5000., 6000.));
     page.run_steps(2);
     fit(&mut page);
-    let msg = &page.state().notices.latest.summary;
-    assert!(msg.contains("more counts"), "{msg}");
+    let n = &page.state().notices.latest;
+    assert!(
+        n.action == Some(crate::notice::Action::FullRange),
+        "{}",
+        n.summary
+    );
+    assert!(!n.summary.contains("more counts"));
+    let s = page.state_mut();
+    s.input_mode = crate::state::InputMode::TiffPair;
+    s.open_beam_data = s.sample_data.clone();
+    s.clear_exposure();
+    fit(&mut page);
+    let n = &page.state().notices.latest;
+    assert!(
+        n.summary.contains("Normalize") && n.action.is_none(),
+        "{}",
+        n.summary
+    );
+    assert!(!n.summary.contains("more counts"));
 }
 
 fn type_three(gui: &mut Gui, field: &str) {
