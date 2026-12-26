@@ -726,6 +726,8 @@ fn fitted_project() -> (Gui, tempfile::TempDir) {
 
 fn calibration_edit(gui: &mut Gui) {
     use nereids_physics::resolution::{GaussianParams, Resolution};
+    step(gui, GuidedStep::Analyze);
+    configuration::undo_checkbox(gui);
     step(gui, GuidedStep::Configure);
     let s = &mut gui.state_mut().state;
     s.geometry.time_zero_us = Some(0.);
@@ -751,9 +753,8 @@ fn calibration_edit(gui: &mut Gui) {
         assert!(gui.state().state.calibration.is_none());
         gui.get_by_label_contains(&format!("Now: flight path {expected} m, time origin 0 µs"));
     }
-    gui.key_press(egui::Key::Enter);
-    gui.run_steps(3);
     let notice = gui.state().state.notices.latest.clone();
+    configuration::undo_next_field(gui);
     shortcut(
         gui,
         egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD,

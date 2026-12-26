@@ -173,3 +173,37 @@ pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
     crate::jobs::wait(&mut fresh);
     check(&fresh);
 }
+
+fn type_three(gui: &mut Gui, field: &str) {
+    gui.get(By::new().role(Role::SpinButton).label(field))
+        .click();
+    gui.run_steps(2);
+    gui.key_press(egui::Key::Num3);
+    gui.event(egui::Event::Text("3".into()));
+    gui.run_steps(2);
+}
+
+pub(super) fn undo_next_field(gui: &mut Gui) {
+    type_three(gui, "Time origin");
+    assert_eq!(gui.state().state.geometry.time_zero_us, Some(3.));
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(3);
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    let s = &gui.state().state;
+    assert_eq!(s.geometry.time_zero_us, Some(0.));
+    assert_eq!(s.geometry.flight_path_m, Some(26.));
+}
+
+pub(super) fn undo_checkbox(gui: &mut Gui) {
+    use crate::quantity as q;
+    let fit = gui.state().state.fit_temperature;
+    type_three(gui, q::TEMPERATURE.name);
+    gui.get(By::new().role(Role::CheckBox).label(q::FIT_TEMPERATURE))
+        .click();
+    gui.run_steps(3);
+    assert_ne!(gui.state().state.fit_temperature, fit);
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(gui.state().state.fit_temperature, fit);
+    assert_eq!(gui.state().state.temperature_k, Some(3.));
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+}
