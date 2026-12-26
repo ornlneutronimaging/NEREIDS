@@ -319,11 +319,20 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
         }
         assert_eq!(s.results_tab, 0);
         s.guided_step = Analyze;
-        let _page = egui_kittest::Harness::builder().build_ui(|ui| {
+        let next = std::cell::Cell::new(false);
+        let mut view = egui_kittest::Harness::builder().build_ui(|ui| {
+            if next.get() {
+                s.selected_pixel = Some((0, 0));
+            }
             crate::guided::analyze::analyze_step(ui, &mut s);
             assert!(!curve(ui));
-            assert_eq!(samples(ui).0[0], 90.);
+            assert_eq!(samples(ui).0[0], if next.get() { 50. } else { 90. });
         });
+        view.get_by_label("Full range").click_accesskit();
+        view.run_steps(2);
+        next.set(true);
+        view.run_steps(3);
+        view.get_by_label("Fit window");
     }
     s.guided_step = Results;
     s.sample_data = None;

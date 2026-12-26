@@ -107,7 +107,7 @@ The screenshot shows 293.6 K. Leave the temperature fixed or select
 **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Analyze and Results zoom both axes to that
 window. Choose **Full range** to see the entire spectrum and **Fit window**
-to return. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
+to return. The choice holds when you select another pixel. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
 ![Analyze with a selected pixel, density controls and measured counts](images/counts-analyze-light-1440.png)

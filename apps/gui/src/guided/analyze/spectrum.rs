@@ -457,7 +457,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let view_id = ui.id().with("spectrum range");
     let previous = ui.data(|d| d.get_temp::<(Option<egui_plot::PlotBounds>, bool)>(view_id));
-    let mut full = previous == Some((limits, true));
+    let mut full = previous.is_some_and(|(_, full)| full);
     ui.horizontal_wrapped(|ui| {
         if limits.is_some()
             && ui
