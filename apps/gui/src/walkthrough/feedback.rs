@@ -689,7 +689,7 @@ fn undo_and_stale_results() {
         let old = s.rois.clone();
         let before = edits::before(s);
         s.rois = next.clone();
-        edits::after(s, before, false);
+        edits::after(s, before, None);
         undo(gui);
         assert_eq!(gui.state().state.rois, old);
         redo(gui);
@@ -700,7 +700,7 @@ fn undo_and_stale_results() {
     let was = s.selected_pixel;
     let prior = edits::before(s);
     s.selected_pixel = None;
-    edits::after(s, prior, false);
+    edits::after(s, prior, None);
     assert!(!s.unsaved);
     s.selected_pixel = was;
     let single = s.pixel_fit_result.as_ref().unwrap().report.clone().unwrap();
