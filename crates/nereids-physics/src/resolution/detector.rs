@@ -353,7 +353,7 @@ impl DetectorQuadrature {
         };
         let pulse = match resolution {
             Resolution::IkedaCarpenter(ic) if compact => {
-                super::pulse_response::PulseResponse::new(ic, edges, &grid)?
+                super::pulse_response::PulseResponse::new(ic, edges, &grid, stop)?
             }
             _ => None,
         };

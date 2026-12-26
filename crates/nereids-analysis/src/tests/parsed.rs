@@ -82,6 +82,27 @@ pub(super) fn parsed_evaluation_reports_round_trip() {
     let mut project = ProjectSnapshot::default();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("parsed.h5");
+    let mut retry = settings.clone();
+    retry.spectrum.temperature = Some(Param::Free {
+        start: 1.,
+        lower: Some(1.),
+        upper: Some(1000.),
+    });
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let stop = AtomicBool::new(false);
+    // Only the restart at room temperature raises this near-zero cost above one.
+    let control = RunControl {
+        progress: &|_, _, v| {
+            if v.is_some_and(|x| x > 1.) {
+                stop.store(true, Relaxed);
+            }
+            false
+        },
+        stop: &|| stop.load(Relaxed),
+    };
+    let res = fit(&dataset, &pixel, &isotopes, &retry, None, control);
+    assert!(stop.load(Relaxed));
+    assert!(matches!(res, Err(AnalysisError::Cancelled)));
     let fit = fit(&dataset, &pixel, &isotopes, &settings, None, &progress).unwrap();
     let map = map(
         &dataset,
