@@ -120,6 +120,8 @@ Esc cancels a running job.
 you edit or delete a rectangle. **Analyze** previews the current selection.
 If the grid changes, **Single fit** labels the data shown without the stored curve.
 In a counts fit, excluded bins show matching raw counts or a gap.
+Transmission results show the observations used in the fit, with gaps for
+missing residuals, even if you normalize again.
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. When both are available, **Poisson SE** and **Robust SE**

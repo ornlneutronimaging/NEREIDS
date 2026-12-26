@@ -39,6 +39,7 @@ fn embedded_panels(dir: &std::path::Path) -> (NereidsApp, NereidsApp) {
 fn restores_legacy_map_and_reference_calibration() {
     let temp = tempfile::tempdir().unwrap();
     let (app, mut tx) = embedded_panels(temp.path());
+    crate::walkthrough::surface::map_exposure(&app.state);
     let state = &mut tx.state;
     legacy_map(state, app.state.project_file_path.as_deref().unwrap());
     state.transmission_settings.spectrum.calibrate_time_zero = true;
