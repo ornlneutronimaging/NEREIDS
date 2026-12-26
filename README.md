@@ -78,7 +78,7 @@ server so AI agents can inspect neutron-resonance data, fit spectra, and run
 spatial density-map workflows through the Python bindings.
 
 ```bash
-pip install "nereids[mcp]"
+pip install --only-binary :all: "nereids[mcp]"  # Avoid compiling caio on RHEL 8
 nereids-mcp
 ```
 

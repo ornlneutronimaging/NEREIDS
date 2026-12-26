@@ -29,6 +29,10 @@ the dated changelog section if that file is absent.
 For a dry run, run `gh workflow run publish.yml --ref next -f dry_run=true`,
 check the artifact builds and stop here. Leave branches and tags untouched.
 
+Before retrying a failed publish run, check [GitHub Releases](https://github.com/ornlneutronimaging/NEREIDS/releases).
+If the release or prerelease is public, do not rerun the workflow. It deletes
+and reuploads public assets before failing the draft check.
+
 ## Cut a candidate
 
 For both candidate and stable tags, the tagged commit must have been the

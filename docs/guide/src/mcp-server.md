@@ -19,7 +19,7 @@ TIFF, normalization, and TOF energy-grid flow that the MCP workflow wraps.
 Install the optional MCP dependency and run the stdio server:
 
 ```bash
-pip install "nereids[mcp]"
+pip install --only-binary :all: "nereids[mcp]"  # Avoid compiling caio on RHEL 8
 nereids-mcp
 ```
 
@@ -28,7 +28,7 @@ From a source checkout, build the Python extension first:
 ```bash
 pip install maturin
 maturin develop --release -m bindings/python/Cargo.toml
-pip install "fastmcp>=3.0"
+pip install --only-binary :all: "fastmcp>=3.0"
 python -m nereids.mcp
 ```
 
