@@ -438,15 +438,14 @@ pub fn calibrate_counts(
     config: &CountsConfig,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     let control = FitControl::new(config.max_iterations);
-    crate::calibrate_counts_with_control(data, reference, config, &control)
+    calibrate_counts_with_control(data, reference, config, &control)
 }
 
-pub fn calibrate_counts_with_cancel(
+pub fn calibrate_counts_with_control(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
     control: &FitControl,
-    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     data.validate()?;
     let mut config = config.with_rates(data)?;
@@ -461,7 +460,7 @@ pub fn calibrate_counts_with_cancel(
             "reference densities require a fixed value or finite tolerance",
         ));
     }
-    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, None, stop)?;
+    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, None)?;
     Ok((cal, stats))
 }
 
@@ -472,7 +471,6 @@ pub(crate) fn fit_reference(
     output: Option<Output>,
     control: &FitControl,
     retry: Option<(&CountsFit, f64)>,
-    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
     for (i, p) in geometry.iter_mut().enumerate() {
@@ -506,7 +504,7 @@ pub(crate) fn fit_reference(
     let sources = sources_at(level)?;
     let mut model = CalibrationModel {
         level,
-        stop,
+        stop: control.stop,
         workers: calibration_workers(
             control.threads,
             data.open.len(),

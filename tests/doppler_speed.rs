@@ -657,6 +657,7 @@ fn moderator_window_calibration() {
                     let last = std::cell::Cell::new(0.);
                     let control = counts::FitControl {
                         relative_weights: false,
+                        stop: &|| false,
                         threads: None,
                         max_iterations: cfg.max_iterations,
                         progress: &|_, _, _| {

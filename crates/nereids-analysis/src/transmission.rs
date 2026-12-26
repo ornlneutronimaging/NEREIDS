@@ -455,7 +455,7 @@ pub(super) fn calibrate(
 pub(super) fn map(
     input: &Inputs<'_>,
     coords: &[(usize, usize)],
-    progress: &crate::Progress<'_>,
+    progress: crate::RunControl<'_>,
     out: &mut MapReport,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<RegionalFit, AnalysisError> {
@@ -559,6 +559,8 @@ pub(super) fn map(
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
     let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    control.stop = progress.stop;
+    let progress = progress.progress;
     control.relative_weights = input.unweighted();
     let mut low = 0;
     let (regional, held) = visit_transmission_pixels_with_spectrum(

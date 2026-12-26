@@ -229,7 +229,7 @@ impl<'a> Prepared<'a> {
         let mut minimum_energy_ev = f64::INFINITY;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
-                base.quadratures[quadratures.len()].translated_response_with_cancel(
+                base.quadratures[quadratures.len()].translated_response(
                     &calibration.resolution,
                     &edges[start..=end],
                     edges[start] - base.edges[start],
@@ -465,7 +465,7 @@ impl<'a> CountsModel<'a> {
     ) -> Result<Vec<f64>, CountsError> {
         let probes = self
             .runs()
-            .map(|(q, edges)| q.translated_response(pulse, edges, 0.))
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0., &|| false))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.evaluate_on(p, false, &probes)?.0)
     }

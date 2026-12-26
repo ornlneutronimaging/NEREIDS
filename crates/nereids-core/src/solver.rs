@@ -18,6 +18,8 @@ pub struct FitControl<'a> {
     pub relative_weights: bool,
     /// Map and counts calibration worker limit, falling back to RAYON_NUM_THREADS or one.
     pub threads: Option<usize>,
+    /// A silent cancellation check safe to poll from derivative or pixel workers.
+    pub stop: &'a (dyn Fn() -> bool + Sync),
     /// Receives the cumulative iteration, objective and largest fractional parameter change.
     pub progress: &'a dyn Fn(usize, f64, f64) -> bool,
 }
@@ -35,6 +37,7 @@ impl FitControl<'_> {
             max_iterations,
             relative_weights: false,
             threads: None,
+            stop: &|| false,
             progress: &|_, _, _| false,
         }
     }
@@ -70,19 +73,22 @@ impl FitControl<'_> {
         let workers = self.pixel_workers(count);
         let stop = AtomicBool::new(false);
         let max_iterations = self.max_iterations;
-        let cancelled = |_, _, _| stop.load(Ordering::Relaxed);
+        let requested = self.stop;
+        let stopped = || stop.load(Ordering::Relaxed) || requested();
+        let cancelled = |_, _, _| stopped();
         let relative_weights = self.relative_weights;
         let local = || FitControl {
             relative_weights,
             max_iterations,
             threads: Some(1),
             progress: &cancelled,
+            stop: &stopped,
         };
         if workers == 1 {
             let control = local();
             let mut state = Some(S::default());
             for i in 0..count {
-                if i > 0 && cancel(i) {
+                if stopped() || (i > 0 && cancel(i)) {
                     break;
                 }
                 let result = state.as_mut().and_then(|s| {
@@ -106,15 +112,13 @@ impl FitControl<'_> {
             for worker in 0..workers {
                 let (tx, rx) = sync_channel(2 * chunk);
                 receivers.push(rx);
-                let (fit, stop) = (&fit, &stop);
+                let fit = &fit;
                 let job = std::thread::Builder::new().spawn_scoped(scope, move || {
                     let mut state = S::default();
                     let local = local();
                     for start in (worker * chunk..count).step_by(chunk * workers) {
                         for i in start..count.min(start + chunk) {
-                            if stop.load(Ordering::Relaxed)
-                                || tx.send(fit(i, &mut state, &local)).is_err()
-                            {
+                            if stopped() || tx.send(fit(i, &mut state, &local)).is_err() {
                                 return;
                             }
                         }
@@ -125,7 +129,7 @@ impl FitControl<'_> {
                 }
             }
             for i in 0..count {
-                if i > 0 && cancel(i) {
+                if stopped() || (i > 0 && cancel(i)) {
                     break;
                 }
                 let rx = &receivers[i / chunk % workers];
@@ -163,7 +167,7 @@ impl FitControl<'_> {
                 }
             })
             .fold(0., f64::max);
-        (self.progress)(iteration, statistic, largest)
+        (self.stop)() || (self.progress)(iteration, statistic, largest)
     }
 }
 

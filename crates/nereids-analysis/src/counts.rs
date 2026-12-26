@@ -2,7 +2,7 @@ use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
     ActiveBound, Calibration, CalibrationKernel, CountsConfig, CountsData, CountsError, CountsFit,
-    CountsGroup, FitControl, Parameter, Reference, calibrate_counts_with_cancel,
+    CountsGroup, FitControl, Parameter, Reference, calibrate_counts_with_control,
     fit_counts_with_control, visit_counts_pixels,
 };
 use nereids_physics::calibration::CalibrationStatistics;
@@ -453,7 +453,6 @@ pub(super) fn calibrate(
     input: &Inputs<'_>,
     selection: &Selection,
     control: &FitControl,
-    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
     let mut config = config(input)?;
@@ -501,20 +500,14 @@ pub(super) fn calibrate(
         flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
         kernel,
     };
-    calibrate_counts_with_cancel(
-        &region(input, selection)?,
-        &reference,
-        &config,
-        control,
-        stop,
-    )
-    .map_err(error)
+    calibrate_counts_with_control(&region(input, selection)?, &reference, &config, control)
+        .map_err(error)
 }
 
 pub(super) fn map(
     input: &Inputs<'_>,
     coords: &[(usize, usize)],
-    progress: &Progress<'_>,
+    progress: RunControl<'_>,
     out: &mut MapReport,
 ) -> Result<(), AnalysisError> {
     let calibration = input.counts_calibration()?;
@@ -569,7 +562,9 @@ pub(super) fn map(
     }
     let mut opaque = false;
     let mut done = 0;
-    let control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
+    control.stop = progress.stop;
+    let progress = progress.progress;
     visit_counts_pixels(
         total,
         &calibration,
