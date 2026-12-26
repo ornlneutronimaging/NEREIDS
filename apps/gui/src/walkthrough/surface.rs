@@ -263,6 +263,32 @@ pub(crate) fn window(mut s: crate::state::AppState) {
             );
         }
     }
+    s.guided_step = Analyze;
+    s.analyze_spectrum_axis = TofMicroseconds;
+    s.fit_energy_range = None;
+    let mut view = Harness::builder()
+        .with_step_dt(0.02)
+        .build_ui_state(crate::guided::analyze::analyze_step, s);
+    view.get_by_label("Measured spectrum").click();
+    view.get_by_label("Measured spectrum").click();
+    view.step();
+    view.get_by_label("Limit fit window").click_accesskit();
+    view.step();
+    assert!(view.state().fit_energy_range.is_some());
+    view.state_mut().fit_energy_range = Some(window);
+    view.run_steps(2);
+    let bounds = view
+        .ctx
+        .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+        .unwrap();
+    assert!(bounds.width() < 100. && bounds.height() < 1e9, "{bounds:?}");
+    view.get_by_label("Full range").click_accesskit();
+    view.step();
+    for _ in 0..2 {
+        view.get_by_label("Limit fit window").click_accesskit();
+        view.run_steps(2);
+    }
+    view.get_by_label("Fit window");
 }
 
 pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
