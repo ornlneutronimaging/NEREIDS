@@ -15,14 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   probabilities. The response size limit is unchanged.
 
 - The desktop labels both density errors and the refit target, records the
-  exposure ratio, identifies the build and explains how to resolve missing
-  charges, time units and pre-origin limits.
+  exposure ratio, identifies the build, flags missing time units and explains
+  how to resolve missing charges and pre-origin limits.
 - The desktop distinguishes a loading map spectrum from a missing report,
   scales the pixel marker and explains warnings in the status bar.
 - Analyze and Results open spectra on the fit window in energy and time,
   with a button to show the full range.
-- Cancel interrupts long Moderator trial responses. The desktop shows when
-  a job is running or stopping.
+- Moderator response construction and transmission source sampling check
+  for cancellation. The desktop shows running and stopping jobs.
 - The desktop shows both geometry values when it clears a reference calibration
   and reports region changes alongside other fit changes.
 - Desktop results keep the fitted pixel or region with its curve and estimates

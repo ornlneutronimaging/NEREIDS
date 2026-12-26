@@ -619,7 +619,7 @@ fn draw_roi_overlay(
     );
 }
 
-/// Draw a crosshair marker at the specified pixel location.
+/// Use a ring instead of a crosshair where detector pixels are small.
 fn draw_pixel_marker(
     painter: &egui::Painter,
     rect: egui::Rect,

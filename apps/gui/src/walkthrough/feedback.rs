@@ -505,10 +505,13 @@ fn responsive_file_jobs() {
     ready.recv().unwrap();
     gui.step();
     assert!(gui.state().state.job.is_some());
-    gui.get_by_label("Running");
+    gui.get_by_label("Running").click();
+    gui.run_steps(2);
+    gui.get_by_label("Running: Load NeXus");
     assert!(crate::jobs::cancel(&mut gui.state_mut().state));
     gui.run_steps(2);
-    gui.get_by_label_contains("Stopping");
+    gui.get_by_label("Stopping: Load NeXus");
+    gui.state_mut().state.notices.details = None;
     assert!(gui.query_by_label("✓ Ready").is_none());
     let s = &mut gui.state_mut().state;
     crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
@@ -752,8 +755,10 @@ fn undo_and_stale_results() {
             ));
         }
     }
-    s.map_cursor = Some((0, 0));
+    s.map_cursor = None;
+    s.results_tab = 4;
     s.rois = vec![region];
+    assert_eq!(edits::stale(s), Some("Regions"));
     s.geometry.flight_path_m = Some(flight + 2.);
     edits::banner(s);
     assert!(
@@ -765,10 +770,14 @@ fn undo_and_stale_results() {
     s.rois.clear();
     s.geometry.flight_path_m = Some(flight + 1.);
     *s.temperature_k.as_mut().unwrap() += 1.;
-    gui.run_steps(3);
-    press(gui, "Refit map");
+    surface::refit_warning(gui);
     assert_eq!(edits::stale(&gui.state().state), None);
+    assert!(gui.state().state.target == Selection::Map);
     calibration_edit(gui);
+    redo(gui);
+    gui.get_by_label_contains("Calibrated: flight path 20.2 m");
+    undo(gui);
+    configuration::pulse_edit(gui, &directory.path().join("pulse.nrd.h5"));
 }
 
 pub(super) fn focused_escape(gui: &mut Gui) {

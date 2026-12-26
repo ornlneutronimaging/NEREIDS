@@ -281,9 +281,11 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     });
     ui.add_space(6.);
     let sensitivity = report.and_then(|r| r.counts.as_ref()?.sensitivity.as_ref());
-    let heading = if let Some(s) = sensitivity {
+    if let Some(s) = sensitivity {
         ui.label(&s.note);
-        "Value and standard errors"
+    }
+    let heading = if report.is_some_and(|r| r.counts.is_some()) {
+        "Value ± Poisson SE"
     } else {
         "Value ± error"
     };
