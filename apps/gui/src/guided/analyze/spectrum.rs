@@ -25,25 +25,39 @@ fn superscript_u32(value: u32) -> String {
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum SpectrumSelection {
-    Pixel { y: usize, x: usize },
-    Roi { index: usize, roi: RoiSelection },
+use nereids_analysis::Selection as Target;
+
+fn active_spectrum_selection(state: &AppState) -> Option<Target> {
+    if !state.inspecting_map() {
+        if state.guided_step == crate::state::GuidedStep::Results {
+            let fit = state.pixel_fit_result.as_ref()?.report.as_ref()?;
+            return Some(fit.selection.clone());
+        }
+        if let Some(roi) = state.selected_roi.and_then(|i| state.rois.get(i))
+            && roi.y_end > roi.y_start
+            && roi.x_end > roi.x_start
+        {
+            return Some(super::run::selected_region(state));
+        }
+    }
+    state.display_pixel().map(|(y, x)| Target::Pixel(y, x))
 }
 
-fn active_spectrum_selection(state: &AppState) -> Option<SpectrumSelection> {
-    if !state.inspecting_map()
-        && let Some(index) = state.selected_roi
-        && let Some(&roi) = state.rois.get(index)
-        && roi.y_end > roi.y_start
-        && roi.x_end > roi.x_start
-    {
-        return Some(SpectrumSelection::Roi { index, roi });
+pub(crate) fn selection_name(selection: &Target) -> String {
+    match selection {
+        Target::Pixel(y, x) => format!("Pixel ({y}, {x})"),
+        Target::Region(rects) => match rects.as_slice() {
+            [r] => format!(
+                "Region y:{}-{} x:{}-{}",
+                r.y_start,
+                r.y_end.saturating_sub(1),
+                r.x_start,
+                r.x_end.saturating_sub(1)
+            ),
+            _ => format!("Union of {} regions", rects.len()),
+        },
+        Target::Map(_) => q::MAP.into(),
     }
-
-    state
-        .display_pixel()
-        .map(|(y, x)| SpectrumSelection::Pixel { y, x })
 }
 
 #[cfg(test)]
@@ -57,33 +71,20 @@ pub(super) fn region_transmission(
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
+    let results = state.guided_step == crate::state::GuidedStep::Results;
+    let single = results && !state.inspecting_map();
     let compact = !state.expert
-        && matches!(selection, Some(SpectrumSelection::Pixel { .. }))
+        && matches!(selection, Some(Target::Pixel(..)))
         && ui.available_width() >= 680.;
-    if !compact {
+    if !compact && !single {
         ui.horizontal(|ui| {
             ui.label("Selection:");
-            match selection {
-                Some(SpectrumSelection::Roi { .. }) if state.rois.len() > 1 => {
-                    ui.label(format!("Union of {} regions", state.rois.len()));
-                }
-                Some(SpectrumSelection::Roi { index, roi }) => {
-                    ui.label(format!(
-                        "ROI {}  y:{}-{} x:{}-{}",
-                        index + 1,
-                        roi.y_start,
-                        roi.y_end.saturating_sub(1),
-                        roi.x_start,
-                        roi.x_end.saturating_sub(1)
-                    ));
-                }
-                Some(SpectrumSelection::Pixel { y, x }) => {
-                    ui.label(format!("Pixel ({y}, {x})"));
-                }
-                None => {
-                    ui.label("(none)");
-                }
-            }
+            ui.label(
+                selection
+                    .as_ref()
+                    .map(selection_name)
+                    .unwrap_or_else(|| "(none)".into()),
+            );
             if state.expert
                 && state.guided_step == crate::state::GuidedStep::Analyze
                 && let Some(ref norm) = state.normalized
@@ -94,7 +95,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
                 let mut y_val = state.selected_pixel.map_or(0, |(y, _)| y);
                 let mut x_val = state.selected_pixel.map_or(0, |(_, x)| x);
-                let pixel_mode = !matches!(selection, Some(SpectrumSelection::Roi { .. }));
+                let pixel_mode = !matches!(selection, Some(Target::Region(_)));
 
                 let y_changed = design::field(ui, "Row", "", "", |ui| {
                     crate::theme::control(
@@ -162,39 +163,30 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = match active_spectrum_selection(state) {
         Some(selection) => selection,
         None => {
-            ui.label("Select a pixel or ROI to view its spectrum.");
+            ui.label(if single {
+                "Stored selection unavailable."
+            } else {
+                "Select a pixel or ROI to view its spectrum."
+            });
             return;
         }
     };
 
     let shape = norm.transmission.shape();
-    if let SpectrumSelection::Pixel { y, x } = selection
+    if let Target::Pixel(y, x) = selection
         && (y >= shape[1] || x >= shape[2])
     {
         ui.label("Selected pixel is out of bounds. Click the image to select a new pixel.");
         return;
     }
 
-    let matches_selection = |report: &nereids_analysis::FitReport| {
-        use nereids_analysis::Selection;
-        match (selection, &report.selection) {
-            (SpectrumSelection::Pixel { y, x }, Selection::Pixel(row, col)) => {
-                (y, x) == (*row, *col)
-            }
-            (SpectrumSelection::Roi { .. }, Selection::Region(rects)) => {
-                matches!(super::run::selected_region(state), Selection::Region(current) if current == *rects)
-            }
-            _ => false,
-        }
-    };
     let fit = match selection {
-        SpectrumSelection::Pixel { y, x } => selected_pixel_fit_result_for_overlay(state, y, x),
-        SpectrumSelection::Roi { .. } => state.pixel_fit_result.clone(),
+        Target::Pixel(y, x) => selected_pixel_fit_result_for_overlay(state, y, x),
+        _ => state.pixel_fit_result.clone(),
     }
     .and_then(|fit| fit.report)
-    .filter(|r| matches_selection(r))
+    .filter(|r| selection == r.selection)
     .filter(|r| super::run::measured_axis(state).is_ok_and(|axis| axis == r.provenance.axis));
-    let results = state.guided_step == crate::state::GuidedStep::Results;
     let counts = |r: &nereids_analysis::FitReport| {
         r.provenance.settings.path == nereids_analysis::FitPath::Counts
     };
@@ -242,62 +234,104 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     }
     let observed = report.and_then(|r| r.counts.as_ref());
-    let data = match selection {
-        SpectrumSelection::Pixel { y, x } => {
-            super::run::display_spectrum(state, norm, nereids_analysis::Selection::Pixel(y, x))
+    if single && report.is_none() {
+        ui.label("Current data only. The stored fit uses a different grid.");
+    }
+    let live = || super::run::display_spectrum(state, norm, selection.clone());
+    let (measured, counts_scale) = if results && let (Some(f), Some(r)) = (observed, report) {
+        let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
+        let mut beam = f.scaled_open.clone();
+        // Masked bins in a report hold placeholders, including both arms of a pair.
+        let raw = live().ok().and_then(|d| d.counts).filter(|[a, b]| {
+            r.residuals.values.iter().enumerate().all(|(i, v)| {
+                v.is_none()
+                    || (a.get(i) == sample.get(i)
+                        && b.get(i).copied() == f.open.get(i).map(|&n| n as f64))
+            })
+        });
+        let ratio = r.provenance.exposure.map(|e| e.ratio());
+        for (i, (a, b)) in sample.iter_mut().zip(&mut beam).enumerate() {
+            if r.residuals.values.get(i).is_none_or(Option::is_none) {
+                *a = raw
+                    .as_ref()
+                    .and_then(|v| v[0].get(i))
+                    .copied()
+                    .unwrap_or(f64::NAN);
+                *b = raw
+                    .as_ref()
+                    .and_then(|v| v[1].get(i))
+                    .zip(ratio)
+                    .map_or(f64::NAN, |(x, k)| x * k);
+            }
         }
-        SpectrumSelection::Roi { .. } => super::run::region_data(state, norm),
-    };
-    let data = match data {
-        Ok(d) => d,
-        Err(e) => {
-            ui.label(e);
+        (sample, beam)
+    } else if results && let Some(r) = report {
+        // Raw residual = measured transmission minus prediction.
+        let values: Vec<_> = r
+            .predicted
+            .iter()
+            .zip(&r.residuals.values)
+            .map(|(p, v)| v.map_or(f64::NAN, |d| p + d))
+            .collect();
+        if !values.iter().any(|x| x.is_finite()) {
+            ui.label("Stored transmission observations unavailable.");
             return;
         }
-    };
-    if let Some(warning) = &data.region_warning {
-        crate::guided::warning_label(ui, warning);
-    }
-    let (measured, counts_scale) = if show_counts && let Some([sample, open]) = &data.counts {
-        (
-            sample.clone(),
-            nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
-        )
-    } else if show_counts && let Some(f) = observed {
-        (
-            f.sample.iter().map(|&v| v as f64).collect(),
-            f.scaled_open.clone(),
-        )
-    } else if show_counts {
-        ui.label(q::RELOAD_COUNTS);
-        return;
+        (values, vec![])
     } else {
-        (data.plot_values(), vec![])
+        let data = match live() {
+            Ok(d) => d,
+            Err(e) => {
+                ui.label(e);
+                return;
+            }
+        };
+        if show_counts {
+            let Some([sample, open]) = data.counts else {
+                ui.label(q::RELOAD_COUNTS);
+                return;
+            };
+            (
+                sample,
+                nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
+            )
+        } else {
+            if data.counts.is_none()
+                && matches!(selection, Target::Region(_))
+                && report.is_some_and(|r| r.provenance.exposure.is_some())
+            {
+                report = None;
+            }
+            if let Some(warning) = &data.region_warning {
+                crate::guided::warning_label(ui, warning);
+            }
+            (data.plot_values(), vec![])
+        }
     };
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("samples"),
+            (measured.clone(), counts_scale.clone()),
+        )
+    });
     let measured_points: PlotPoints = x_values
         .iter()
-        .zip(measured)
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
+        .zip(&measured)
+        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect();
     let measured_points = Points::new(q::Series::Measured.name(), measured_points)
         .radius(1.4_f32)
         .color(palette.measured);
 
-    let ob_line = if show_counts && counts_scale.len() >= n_plot {
-        let pts: PlotPoints = (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| [x_values[i], counts_scale[i]])
-            .collect();
-        Some(
-            Line::new(q::Series::Beam.name(), pts)
-                .color(palette.beam)
-                .style(q::Series::Beam.style()),
-        )
-    } else {
-        None
-    };
+    let beam = design::build_fit_lines(
+        palette.beam,
+        &x_values[..n_plot],
+        &counts_scale,
+        1.0,
+        q::Series::Beam,
+    );
 
     let fitted = if show_counts {
         observed.map(|c| &c.expected_sample)
@@ -309,6 +343,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         &x_values[..n_plot],
         fitted.map_or(&[], Vec::as_slice),
         if show_counts { 1.8 } else { 1.25 },
+        q::Series::Fit,
     );
 
     #[cfg(test)]
@@ -385,7 +420,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     };
 
     ui.horizontal_wrapped(|ui| {
-        if compact && let SpectrumSelection::Pixel { y, x } = selection {
+        if compact
+            && !single
+            && let Target::Pixel(y, x) = selection
+        {
             ui.strong(format!("Pixel ({y}, {x})"));
             ui.separator();
         }
@@ -393,7 +431,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !fit_lines.is_empty() {
             design::key(ui, palette.fit, q::Series::Fit);
         }
-        if ob_line.is_some() {
+        if !beam.is_empty() {
             design::key(ui, palette.beam, q::Series::Beam);
         }
         if tof_marker_x.is_some() {
@@ -415,7 +453,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .link_axis("analyze_xaxis", [true, false])
             .show(ui, |plot_ui| {
                 plot_ui.points(measured_points);
-                if let Some(ob) = ob_line {
+                for ob in beam {
                     plot_ui.line(ob);
                 }
                 for fit in fit_lines {

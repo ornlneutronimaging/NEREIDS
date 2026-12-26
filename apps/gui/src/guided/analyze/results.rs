@@ -1,5 +1,14 @@
 use super::*;
 use crate::quantity as q;
+pub(crate) use spectrum::selection_name;
+pub(crate) fn fitted_selection(ui: &mut egui::Ui, fit: &SpectrumDisplay) {
+    if let Some(report) = &fit.report {
+        ui.strong(format!("Fitted · {}", selection_name(&report.selection)));
+    } else {
+        ui.label("Stored selection unavailable.");
+    }
+}
+
 fn has_fit_details(state: &AppState) -> bool {
     if state.pixel_fit_result.is_some() || state.last_fit_feedback.is_some() {
         return true;
@@ -55,13 +64,20 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                 .show(ui, |ui| {
                     fit_feedback_panel(ui, state);
 
-                    let selected_fit = state
-                        .display_pixel()
-                        .and_then(|(y, x)| selected_pixel_fit_result_for_overlay(state, y, x));
+                    let selected_fit = state.pixel_fit_result.clone().or_else(|| {
+                        let (y, x) = state.display_pixel()?;
+                        selected_pixel_fit_result_for_overlay(state, y, x)
+                    });
                     if let Some(ref result) = selected_fit {
                         ui.add_space(8.0);
                         ui.separator();
-                        ui.label(egui::RichText::new("Selected Fit").strong());
+                        if state.pixel_fit_result.is_none()
+                            && let Some((y, x)) = state.display_pixel()
+                        {
+                            ui.strong(format!("Fitted · Pixel ({y}, {x})"));
+                        } else {
+                            fitted_selection(ui, result);
+                        }
                         ui.add_space(4.0);
                         fit_results_panel(ui, state, result);
                     }
@@ -384,15 +400,8 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     let label = state
                         .spatial_result
                         .as_ref()
-                        .and_then(|m| m.isotope_labels.get(i))
-                        .or_else(|| {
-                            state
-                                .isotope_entries
-                                .iter()
-                                .filter(|e| e.enabled)
-                                .nth(i)
-                                .map(|e| &e.symbol)
-                        });
+                        .filter(|_| state.inspecting_map() || state.pixel_fit_result.is_none())
+                        .and_then(|m| m.isotope_labels.get(i));
                     let err = result
                         .uncertainties
                         .as_ref()

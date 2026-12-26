@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.4.0] - Unreleased
 
+### Fixed
+
+- Desktop results keep the fitted pixel or region with its curve and estimates
+  after selection edits and project reloads.
+
 ### Reproducing a fit
 
 - 0.3.1 read only File 2. Totals now include tabulated File 3 cross sections
