@@ -59,6 +59,8 @@ no recorded response, choose one again when reopening it.
 
 For a reference measurement with paired counts, enter the exposure in
 **Normalize** first. In **Set up**, open **Calibrate from a reference sample**.
+Use a large region with many counts. A single pixel can have more than one
+solution, and the reported errors describe only the nearest one.
 Draw regions in **Analyze** to pool the reference counts. Overlaps count once
 and masked pixels are skipped. With transmission alone, the same selection
 uses the mean transmission. Clear all regions to calibrate one pixel.
