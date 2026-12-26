@@ -19,15 +19,13 @@ fn open_beam_grid_in_either_load_order() {
     super::super::bin::histogram_events(&mut events);
     let note = events.nexus_notes[0].as_deref().unwrap();
     assert!(
-        note.contains("Unit missing. Read as nanoseconds.")
+        note.contains("Time-of-flight axis unit missing. Read as nanoseconds.")
             && note.contains("add the units attribute")
     );
-    assert!(
-        events
-            .provenance_log
-            .iter()
-            .any(|e| e.message.contains("Sample events.h5. Unit missing."))
-    );
+    assert!(events.provenance_log.iter().any(|e| {
+        e.message
+            .contains("Sample events.h5. Time-of-flight axis unit missing.")
+    }));
     use egui_kittest::{Harness, kittest::Queryable};
     let text = note.to_owned();
     let view = Harness::builder().build_ui(|ui| show_loaded_info(ui, &mut events));
@@ -71,7 +69,7 @@ fn open_beam_grid_in_either_load_order() {
         assert_eq!(notice.operation, Some(crate::notice::Operation::Beam));
         let reason = "The sample and open beam use different bin edges. Choose matching time bins.";
         let note = if unit_missing {
-            " Open beam. Unit missing. Read as nanoseconds. No bins start after light arrival \
+            " Open beam. Time-of-flight axis unit missing. Read as nanoseconds. No bins start after light arrival \
              at the nominal geometry. Check the flight path and add the units attribute to the file."
         } else {
             ""

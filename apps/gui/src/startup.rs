@@ -343,6 +343,7 @@ fn fits_embedded_project_in_both_panels() {
         report.selection,
         nereids_analysis::Selection::Region(_)
     ));
+    crate::walkthrough::surface::fit_text(crate::jobs::snapshot(state)());
     let regional = temp.path().join("regional.nrd.h5");
     crate::project::on_save_project_picked(
         state,

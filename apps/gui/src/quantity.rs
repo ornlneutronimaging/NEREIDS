@@ -186,9 +186,21 @@ impl Quantity {
         }
     }
     pub(crate) fn estimate(self, value: f64, error: Option<f64>) -> String {
+        self.estimate_with_robust(value, error, None)
+    }
+    pub(crate) fn estimate_with_robust(
+        self,
+        value: f64,
+        error: Option<f64>,
+        robust: Option<f64>,
+    ) -> String {
+        let fallback = |estimate: String, se: String| match robust {
+            Some(r) => format!("{estimate}\nPoisson SE {se}\nRobust SE {}", self.value(r)),
+            None => format!("{estimate} ± {se}"),
+        };
         let Some(error) = error.filter(|x| x.is_finite() && *x > 0. && value.is_finite()) else {
             let error = error.map_or_else(|| "—".into(), |x| self.value(x));
-            return format!("{} ± {error}", self.value(value));
+            return fallback(self.value(value), error);
         };
         let rounded = format!("{error:.1e}");
         let (mantissa, power) = rounded.split_once('e').unwrap();
@@ -201,7 +213,7 @@ impl Quantity {
         };
         let digits = digits.trim_start_matches('0');
         if digits.len() > 17 {
-            return format!("{value:e} ± {rounded}");
+            return fallback(format!("{value:e}"), rounded);
         }
         let magnitude = place + digits.len().max(2) as i32 - 1;
         let exponent = if place > 0 || !(-2..self.digits as i32).contains(&magnitude) {
@@ -222,6 +234,27 @@ impl Quantity {
         } else {
             ""
         };
+        if let Some(se) = robust {
+            let power = if exponent == 0 {
+                String::new()
+            } else {
+                format!(" × 10^{exponent}")
+            };
+            let precision = if se > 0. {
+                (exponent + 2 - se.log10().floor() as i32).max(0) as usize
+            } else {
+                0
+            };
+            let scaled = se / 10_f64.powi(exponent);
+            if !scaled.is_finite() || precision > 17 || (scaled == 0. && se != 0.) {
+                return fallback(format!("{value:e}"), rounded);
+            }
+            return format!(
+                "{sign}{}{power}\nPoisson SE {}{power}\nRobust SE {scaled:.precision$}{power}",
+                decimal(digits),
+                decimal(&error_digits)
+            );
+        }
         let pair = format!("{sign}{} ± {}", decimal(digits), decimal(&error_digits));
         if exponent == 0 {
             pair

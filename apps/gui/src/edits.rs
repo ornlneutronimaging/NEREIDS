@@ -509,6 +509,14 @@ pub(crate) fn dismiss(s: &mut AppState, text: String) {
     s.history.dismissed = Some((s.guided_step, text));
 }
 
+pub(crate) fn refit_label(s: &AppState) -> &'static str {
+    match target(s) {
+        Selection::Pixel => "Refit pixel",
+        Selection::Region => "Refit region",
+        Selection::Map => "Refit map",
+    }
+}
+
 pub(crate) fn refit(s: &mut AppState) {
     if s.guided_step == GuidedStep::ForwardModel {
         s.paused.remove(&Operation::Forward);

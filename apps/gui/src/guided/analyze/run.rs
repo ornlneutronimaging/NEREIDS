@@ -157,6 +157,9 @@ pub(crate) fn calibrate_pixel(
     let (y, x) = state
         .selected_pixel
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
+    if let Some(reason) = crate::guided::normalize::exposure_required(state) {
+        return Err(AnalysisError::Input(reason.into()));
+    }
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
     let progress = &state.progress;

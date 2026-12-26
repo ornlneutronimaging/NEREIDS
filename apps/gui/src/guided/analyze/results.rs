@@ -277,7 +277,7 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
     let sensitivity = report.and_then(|r| r.counts.as_ref()?.sensitivity.as_ref());
     let heading = if let Some(s) = sensitivity {
         ui.label(&s.note);
-        "Value ± Poisson SE and Robust SE"
+        "Value and standard errors"
     } else {
         "Value ± error"
     };
@@ -330,24 +330,26 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     };
                     let quantity = q::for_unit(unit);
                     let fixed = e.bound == Bound::Fixed;
+                    let target = sensitivity
+                        .and_then(|s| s.targets.get(i))
+                        .filter(|_| !fixed);
                     let value = if fixed {
                         quantity.value(e.value)
                     } else {
-                        quantity.estimate(e.value, e.standard_error)
+                        quantity.estimate_with_robust(
+                            e.value,
+                            e.standard_error,
+                            target.and_then(|t| t.robust_se),
+                        )
                     };
                     ui.label(name);
-                    if let Some(t) = sensitivity
-                        .and_then(|s| s.targets.get(i))
-                        .filter(|_| !fixed)
-                    {
+                    if let Some(t) = target {
                         ui.vertical(|ui| {
-                            if let Some(se) = t.robust_se {
-                                ui.monospace(format!("{value}   {}", quantity.value(se)));
-                            } else {
-                                ui.monospace(value);
-                                if let Some(reason) = &t.reason {
-                                    ui.label(reason);
-                                }
+                            ui.monospace(value);
+                            if t.robust_se.is_none()
+                                && let Some(reason) = &t.reason
+                            {
+                                ui.label(reason);
                             }
                             if let Some(n) = t.effective_bins {
                                 if n >= 9.95 && !CountSensitivity::enough_bins(n) {

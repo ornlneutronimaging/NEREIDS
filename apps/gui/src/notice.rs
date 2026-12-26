@@ -369,9 +369,18 @@ impl Notices {
             Some(nereids_analysis::Remedy::ReviewInputs) => Some(Action::Inputs),
             None => None,
         };
+        let mut summary = error.summary();
+        if let AnalysisError::Model { context, .. } = &error
+            && context.pre_origin_limit.is_some()
+            && let Some(energy) = context.energy_ev
+        {
+            summary = format!(
+                "Pre-origin limit at {energy:.6} eV. Narrow the pulse or change Analyze → Limit fit window."
+            );
+        }
         self.error(
             op,
-            error.summary(),
+            summary,
             format!("{}\n{fields}", error.detail()).trim_end().into(),
             action,
         );
@@ -476,7 +485,7 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
                 state.notices.latest = Notices::default().latest;
             }
         }
-        Refit if ui.button("Fit again").clicked() => {
+        Refit if ui.button(crate::edits::refit_label(state)).clicked() => {
             state.notices.active.retain(|n| n.action != Some(Refit));
             crate::edits::refit(state);
         }
@@ -598,7 +607,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             {
                                 "Recalculate"
                             }
-                            Some(Action::Fit) => "Fit again",
+                            Some(Action::Fit) => crate::edits::refit_label(state),
                             Some(Action::LocalData) => "Load local data",
                             Some(Action::Review | Action::ReviewFit) => "Review settings",
                             _ => "Show log",

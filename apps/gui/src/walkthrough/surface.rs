@@ -307,3 +307,73 @@ pub(super) fn loading(gui: &mut Gui) {
     gui.run_steps(2);
     feedback::settle(gui);
 }
+
+pub(crate) fn fit_text(mut s: crate::state::AppState) {
+    use crate::notice::Operation::Calibrate;
+    use nereids_physics::resolution::ResolutionError;
+    let mut input = crate::jobs::snapshot(&s)();
+    input.set_counts_charge_ratio_override(Some(2.5));
+    crate::guided::normalize::normalize_data(&mut input);
+    let history = input
+        .provenance_log
+        .iter()
+        .any(|e| e.message.contains("sample/open beam exposure ratio = 2.5"));
+    input.set_counts_charge_ratio_override(None);
+    let err = crate::guided::analyze::calibrate_pixel(&input).unwrap_err();
+    let missing = err.summary();
+    input.notices.analysis(
+        Calibrate,
+        ResolutionError::PreOrigin {
+            low: 1.,
+            high: 2.,
+            energy: 123.25,
+            fraction: 0.1,
+            limit: 1e-6,
+            cutoff: 2.,
+            remedy: "Narrow the pulse",
+        }
+        .into(),
+    );
+    let pre = &input.notices.latest.summary;
+    s.guided_step = GuidedStep::Results;
+    s.results_tab = 0;
+    s.map_cursor = None;
+    assert_eq!(crate::edits::refit_label(&s), "Refit region");
+    let report = std::sync::Arc::make_mut(
+        s.pixel_fit_result
+            .as_mut()
+            .unwrap()
+            .report
+            .as_mut()
+            .unwrap(),
+    );
+    let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
+    let e = &mut report.estimates[0];
+    e.value = 0.000321;
+    e.standard_error = Some(0.0000012);
+    counts.sensitivity = Some(nereids_analysis::CountSensitivity {
+        bins: 16,
+        pairs: [1, 1],
+        note: "Uncertainties".into(),
+        targets: vec![nereids_analysis::SensitivityError {
+            effective_bins: None,
+            robust_se: Some(0.00000234),
+            reason: None,
+        }],
+    });
+    let view = Harness::builder().build_ui(|ui| crate::guided::results::results_step(ui, &mut s));
+    let labelled = view
+        .query_by_label_contains("Poisson SE 0.012 × 10^-4")
+        .is_some()
+        && view
+            .query_by_label_contains("Robust SE 0.0234 × 10^-4")
+            .is_some();
+    assert!(
+        labelled
+            && history
+            && missing.contains("Normalize")
+            && pre.contains("123.25")
+            && pre.contains("Analyze → Limit fit window"),
+        "labelled {labelled}, history {history}, {missing}, {pre}"
+    );
+}
