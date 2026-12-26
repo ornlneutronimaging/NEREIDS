@@ -19,7 +19,7 @@ pip install nereids
 Optional extras are:
 
 ```bash
-pip install "nereids[mcp]"  # MCP server console script
+pip install --only-binary :all: "nereids[mcp]"  # Avoid compiling caio on RHEL 8
 pip install "nereids[gui]"  # GUI wheel dependency, when available for your platform
 ```
 

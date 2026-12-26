@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Weighted transmission fits scaled covariance by reduced chi-square in 0.3.x.
   They now treat supplied errors as absolute. Errors can shrink or grow.
   Unweighted fits give bins equal weight and scale covariance by residual variance.
-- [Normalization](https://ornlneutronimaging.github.io/NEREIDS/defaults.html) varies over [0.5, 1.5] by default.
+- [Normalization](https://github.com/ornlneutronimaging/NEREIDS/blob/next/docs/guide/src/defaults.md) varies over [0.5, 1.5] by default.
   Densities can be negative unless bounded at zero. For mean density,
   average pixel densities. A region fit uses the combined spectrum. Restore
   old isotope fractions with `IsotopeGroup.subset(..., mode="renormalized")`.
@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The desktop opens only schema 2.1. Inspect or export 0.3.0 and 0.3.1
   projects (schema 1.0) and schema 2.0 projects with their original versions.
   TIFF and HDF5 exports remain readable. Keep measurements to rebuild projects.
-- [Python](https://ornlneutronimaging.github.io/NEREIDS/quickstart-python.html) uses `from nereids import analysis as a`.
+- [Python](https://github.com/ornlneutronimaging/NEREIDS/blob/next/docs/guide/src/quickstart-python.md) uses `from nereids import analysis as a`.
   Replace `from_transmission` and `from_counts` with `a.Dataset.transmission`
   and `a.Dataset.counts`. `settings.background_shapes` takes two shared 1D
   templates. There is no direct replacement for the `from_counts_with_nuisance`
@@ -74,7 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   or Python. A second error beside the Poisson error for one pixel or region
   measures sensitivity to correlations. It gives no calibrated interval.
   A smaller error need not mean greater precision.
-- [Python analysis](https://ornlneutronimaging.github.io/NEREIDS/python-api.html) adds `sample_temperature`,
+- [Python analysis](https://github.com/ornlneutronimaging/NEREIDS/blob/next/docs/guide/src/python-api.md) adds `sample_temperature`,
   `compare_libraries` and `count_correlations`.
 - Fixed-temperature transmission maps reuse broadened spectra across gaps
   and integrate each run of measured bins separately.

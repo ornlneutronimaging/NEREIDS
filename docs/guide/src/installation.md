@@ -41,7 +41,7 @@ pip install nereids
 Optional extras published by the `nereids` package:
 
 ```bash
-pip install "nereids[mcp]"  # installs the MCP server dependency
+pip install --only-binary :all: "nereids[mcp]"  # Avoid compiling caio on RHEL 8
 pip install "nereids[gui]"  # pulls in the GUI wheel package when available
 ```
 
@@ -50,7 +50,7 @@ pip install "nereids[gui]"  # pulls in the GUI wheel package when available
 The MCP server is installed as an optional Python extra:
 
 ```bash
-pip install "nereids[mcp]"
+pip install --only-binary :all: "nereids[mcp]"
 nereids-mcp
 ```
 
