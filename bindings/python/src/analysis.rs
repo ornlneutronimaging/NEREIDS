@@ -43,7 +43,9 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
         let text = if summary == detail {
             summary.clone()
         } else {
-            format!("{summary} {detail}")
+            let first = summary.split_inclusive(". ").next().unwrap_or_default();
+            let reason = detail.strip_prefix(first).unwrap_or(&detail);
+            format!("{summary} {reason}")
         };
         let special = match &e {
             analysis::AnalysisError::Model { context, .. } => {

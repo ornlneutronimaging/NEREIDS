@@ -780,7 +780,8 @@ def _pre_origin_calibration():
             else:
                 with pytest.raises(error, match="pressing against the pre-origin limit") as stop:
                     call()
-                assert str(stop.value) == f"{stop.value.summary} {stop.value.detail}"
+                assert str(stop.value) == stop.value.summary + " " + stop.value.detail.partition(". ")[2]
+                assert str(stop.value).count("pressing against the pre-origin limit") == 1
                 assert "127.800000" in stop.value.detail and "pre_origin_limit" in stop.value.detail
                 assert stop.value.pre_origin_limit == limit
                 assert stop.value.fraction > limit
