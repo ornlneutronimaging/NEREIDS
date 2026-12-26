@@ -242,27 +242,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     if single && report.is_none() {
         ui.label("Current data only. The stored fit uses a different grid.");
     }
-    let data = match super::run::display_spectrum(state, norm, selection.clone()) {
-        Ok(d) => d,
-        Err(e) => {
-            ui.label(e);
-            return;
-        }
-    };
-    let pooled = report.filter(|r| {
-        !show_counts
-            && data.counts.is_none()
-            && matches!(r.selection, Target::Region(_))
-            && r.provenance.exposure.is_some()
-    });
-    if !results && pooled.is_some() {
-        report = None;
-    }
+    let live = || super::run::display_spectrum(state, norm, selection.clone());
     let (measured, counts_scale) = if results && let (Some(f), Some(r)) = (observed, report) {
         let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
         let mut beam = f.scaled_open.clone();
         // Masked bins in a report hold placeholders, including both arms of a pair.
-        let raw = data.counts.as_ref().filter(|[a, b]| {
+        let raw = live().ok().and_then(|d| d.counts).filter(|[a, b]| {
             r.residuals.values.iter().enumerate().all(|(i, v)| {
                 v.is_none()
                     || (a.get(i) == sample.get(i)
@@ -272,24 +257,21 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let ratio = r.provenance.exposure.map(|e| e.ratio());
         for (i, (a, b)) in sample.iter_mut().zip(&mut beam).enumerate() {
             if r.residuals.values.get(i).is_none_or(Option::is_none) {
-                *a = raw.and_then(|v| v[0].get(i)).copied().unwrap_or(f64::NAN);
+                *a = raw
+                    .as_ref()
+                    .and_then(|v| v[0].get(i))
+                    .copied()
+                    .unwrap_or(f64::NAN);
                 *b = raw
+                    .as_ref()
                     .and_then(|v| v[1].get(i))
                     .zip(ratio)
                     .map_or(f64::NAN, |(x, k)| x * k);
             }
         }
         (sample, beam)
-    } else if show_counts && let Some([sample, open]) = data.counts {
-        (
-            sample,
-            nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
-        )
-    } else if show_counts {
-        ui.label(q::RELOAD_COUNTS);
-        return;
-    } else if results && let Some(r) = pooled {
-        // A mean of pixel ratios cannot stand in for a ratio of pooled counts.
+    } else if results && let Some(r) = report {
+        // Raw residual = measured transmission minus prediction.
         let values: Vec<_> = r
             .predicted
             .iter()
@@ -297,15 +279,39 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .map(|(p, v)| v.map_or(f64::NAN, |d| p + d))
             .collect();
         if !values.iter().any(|x| x.is_finite()) {
-            ui.label("Stored region observations unavailable.");
+            ui.label("Stored transmission observations unavailable.");
             return;
         }
         (values, vec![])
     } else {
-        if let Some(warning) = &data.region_warning {
-            crate::guided::warning_label(ui, warning);
+        let data = match live() {
+            Ok(d) => d,
+            Err(e) => {
+                ui.label(e);
+                return;
+            }
+        };
+        if show_counts {
+            let Some([sample, open]) = data.counts else {
+                ui.label(q::RELOAD_COUNTS);
+                return;
+            };
+            (
+                sample,
+                nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
+            )
+        } else {
+            if data.counts.is_none()
+                && matches!(selection, Target::Region(_))
+                && report.is_some_and(|r| r.provenance.exposure.is_some())
+            {
+                report = None;
+            }
+            if let Some(warning) = &data.region_warning {
+                crate::guided::warning_label(ui, warning);
+            }
+            (data.plot_values(), vec![])
         }
-        (data.plot_values(), vec![])
     };
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
     #[cfg(test)]
