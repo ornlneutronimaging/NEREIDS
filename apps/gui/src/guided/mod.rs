@@ -221,7 +221,17 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         crate::jobs::cancel(state);
     }
     crate::edits::banner(state);
-    ui.scope(|ui| crate::notice::present(ui, state));
+    // Reserve one ID even without a notice so typing keeps focus when one appears.
+    if state
+        .notices
+        .active
+        .iter()
+        .any(|n| n.step == state.guided_step || n.action == Some(crate::notice::Action::Cleared))
+    {
+        ui.scope(|ui| crate::notice::present(ui, state));
+    } else {
+        ui.skip_ahead_auto_ids(1);
+    }
     if state.job.as_ref().is_some_and(|j| {
         !matches!(
             j.op,
