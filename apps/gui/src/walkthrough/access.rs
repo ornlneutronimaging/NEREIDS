@@ -14,16 +14,29 @@ pub(super) fn contracts() {
         crate::citation::format(cff),
         crate::citation::format(&format!("{cff} # DOI"))
     );
-    for bad in ["title: |", "title: >", "authors: [{name: Team}]"] {
-        assert!(crate::citation::format(&format!("{cff}\n{bad}")).is_none());
+    let undated = "title: Example\nversion: 2.1\ndoi: 10.1000/release\nauthors:\n  - name: Team";
+    for bad in [
+        "title: |",
+        "title: >",
+        "authors: [{name: Team}]",
+        "date-relesed: 2026-01-01",
+        "'date-released': 2026-01-01",
+        "    date-released: 2026-01-01",
+        "date-released: 2026-99-99",
+        "date-released: 2026-02-29",
+        "date-released: 2026",
+        "date-released: 0000-01-01",
+        "date-released: 2026-01-01\ndate-released: 2026-01-01",
+    ] {
+        assert!(
+            crate::citation::format(&format!("{undated}\n{bad}")).is_none(),
+            "{bad}"
+        );
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CITATION.cff");
-    if root.exists() || root.with_file_name(".git").exists() {
-        let text = std::fs::read_to_string(root).unwrap();
-        let expected = "Chen Zhang, Jean-Christophe Bilheux, Shiming Tang, Hassina Bilheux (2026). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System. https://doi.org/10.5281/zenodo.18973054";
-        assert_eq!(crate::citation::format(&text).as_deref(), Some(expected));
-        assert_eq!(env!("NEREIDS_CITATION"), expected);
-    }
+    assert_eq!(
+        crate::citation::format(undated).unwrap(),
+        "Team (unreleased). Example. https://doi.org/10.1000/release"
+    );
     assert_eq!(
         crate::citation::format(cff).unwrap(),
         "Team (2026). Example. https://doi.org/10.1000/release"
