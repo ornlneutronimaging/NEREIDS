@@ -58,6 +58,24 @@ pub(super) fn tilted_moments(rate: f64, sigma: f64, channel: f64) -> [f64; 3] {
 }
 
 impl FoldedPulse {
+    // Inside the storage tail, alpha*delay >= 120 and all quadrature cuts are constant.
+    // The relative drop in exp(-beta*delay) across a bin dwarfs roundoff and prompt terms.
+    pub(super) fn storage_bins(&self, t: f64, edges: &[f64], min_width: f64) -> usize {
+        let Pulse { alpha, beta, r } = self.pulse;
+        if !(16.0..=1e5).contains(&(alpha / beta))
+            || !(1e-6..=1e3).contains(&beta)
+            || r < 1e-3
+            || beta * (10. * self.sigma + self.channel) > 0.5
+            || beta * t > 1e6
+            || beta * min_width < 1e-4
+        {
+            return 0;
+        }
+        let first = edges.partition_point(|&e| e < t + 8. / beta);
+        let end = edges.partition_point(|&e| e <= t + 30. / beta);
+        end.saturating_sub(first + 1)
+    }
+
     pub(super) fn support(&self) -> (f64, f64) {
         let margin = 10. * self.sigma + self.channel;
         (-margin, self.pulse.horizon() + margin)
@@ -159,5 +177,61 @@ impl FoldedPulse {
             + (1. - r * k * k) * m1
             + 0.5 * (1. - r * k) * m2)
             .clamp(0., 1.)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn check_capacity() {
+    use super::{Kernel, detector::exceeds_capacity};
+    let mut seed = 17_u64;
+    let mut draw = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((seed >> 32) as u32) as f64 / 4294967296.
+    };
+    for case in 0..12 {
+        let beta = 0.01 + draw();
+        let alpha = beta * [16.01, 20. + draw() * 200., 1000., 10.][case % 4];
+        let r = [0.001, draw(), 1., 0.][case % 4];
+        let sigma = draw() * 0.03 / beta;
+        let channel = draw() * 0.12 / beta;
+        let kernel = |_| {
+            Kernel::Folded(FoldedPulse {
+                pulse: Pulse { alpha, beta, r },
+                sigma,
+                channel,
+            })
+        };
+        let nodes = [1., 2., 3., 4.].map(|t| t / beta);
+        let edges: Vec<_> = (0..25)
+            .map(|i| (f64::from(i) * 2. + draw()) / beta)
+            .collect();
+        let mut exact = 0;
+        for t in nodes {
+            let k = kernel(t);
+            let positive = k
+                .bin_range(t, &edges)
+                .filter(|&i| k.probability(edges[i] - t, edges[i + 1] - t) > 0.)
+                .count();
+            if let Kernel::Folded(f) = k {
+                assert!(f.storage_bins(t, &edges, 1. / beta) <= positive);
+            }
+            exact += positive;
+        }
+        for capacity in [exact - 1, exact, exact + 1] {
+            assert_eq!(
+                exceeds_capacity(&edges, &nodes, capacity, kernel, &|| false),
+                exact > capacity
+            );
+        }
+        // An interior lower bound needs only the final cancellation poll.
+        if r < 1e-3 {
+            continue;
+        }
+        let polls = std::cell::Cell::new(0);
+        assert!(exceeds_capacity(&edges, &nodes, 25, kernel, &|| {
+            polls.set(polls.get() + 1);
+            false
+        }));
+        assert_eq!(polls.get(), 1);
     }
 }

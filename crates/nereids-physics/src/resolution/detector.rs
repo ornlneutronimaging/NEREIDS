@@ -316,7 +316,7 @@ impl Resolution {
     }
 }
 impl Kernel<'_> {
-    fn bin_range(&self, time: f64, edges: &[f64]) -> std::ops::Range<usize> {
+    pub(super) fn bin_range(&self, time: f64, edges: &[f64]) -> std::ops::Range<usize> {
         let (early, late) = self.support();
         let first = edges
             .partition_point(|&t| t <= time + early)
@@ -326,6 +326,36 @@ impl Kernel<'_> {
             .min(edges.len() - 1);
         first..end
     }
+}
+
+pub(super) fn exceeds_capacity<'a>(
+    edges: &[f64],
+    nodes: &[f64],
+    capacity: usize,
+    kernel_at: impl Fn(f64) -> Kernel<'a>,
+    stop: &dyn Fn() -> bool,
+) -> bool {
+    let min_width = edges
+        .windows(2)
+        .map(|p| p[1] - p[0])
+        .fold(f64::INFINITY, f64::min);
+    let mut left = capacity;
+    for &t in nodes {
+        if let Kernel::Folded(k) = kernel_at(t) {
+            let bins = k.storage_bins(t, edges, min_width);
+            if bins > left {
+                return !stop();
+            }
+            left -= bins;
+        }
+    }
+    let mut entries = nodes.iter().take_while(|_| !stop()).flat_map(|&t| {
+        let kernel = kernel_at(t);
+        kernel
+            .bin_range(t, edges)
+            .filter(move |&i| kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.)
+    });
+    entries.nth(capacity).is_some()
 }
 
 impl DetectorQuadrature {
@@ -367,19 +397,13 @@ impl DetectorQuadrature {
                 let fits = grid.nodes().iter().try_fold(capacity, |left, &t| {
                     left.checked_sub(kernel_at(t).bin_range(t, edges).len())
                 });
-                if fits.is_none() {
-                    let mut entries = grid.nodes().iter().take_while(|_| !stop()).flat_map(|&t| {
-                        let kernel = kernel_at(t);
-                        kernel.bin_range(t, edges).filter(move |&i| {
-                            kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
-                        })
+                if fits.is_none()
+                    && exceeds_capacity(edges, grid.nodes(), capacity, kernel_at, stop)
+                {
+                    return Err(ResolutionError::ResponseSize {
+                        needed: (capacity + 1) * entry,
+                        limit: MAX_RESPONSE_BYTES,
                     });
-                    if entries.nth(capacity).is_some() {
-                        return Err(ResolutionError::ResponseSize {
-                            needed: (capacity + 1) * entry,
-                            limit: MAX_RESPONSE_BYTES,
-                        });
-                    }
                 }
             }
             let mut scratch = Vec::new();
