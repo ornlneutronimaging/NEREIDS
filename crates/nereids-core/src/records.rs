@@ -322,7 +322,7 @@ pub struct Rect {
     pub x_end: usize,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Selection {
     Pixel(usize, usize),
     Region(Vec<Rect>),

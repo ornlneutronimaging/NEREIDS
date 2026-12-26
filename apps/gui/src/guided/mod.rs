@@ -311,6 +311,9 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
 
 pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
     use GuidedStep::*;
+    if state.guided_step != Analyze {
+        state.show_analyze_fit_info = false;
+    }
     match state.guided_step {
         Landing | Load | Configure | Normalize => {
             let width = ui.available_width().min(if state.guided_step == Landing {

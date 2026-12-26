@@ -226,7 +226,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             Some(fb) if fb.densities.len() == pfr.densities.len() && !fb.densities.is_empty() => {
                 fb.densities.iter().map(|(s, _)| s.clone()).collect()
             }
-            _ => loaded_labels(state),
+            _ => Vec::new(),
         };
         snapshot.single_fit_densities = Some(pfr.densities.clone());
         snapshot.single_fit_uncertainties = pfr.uncertainties.clone();
@@ -239,7 +239,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         snapshot.single_fit_converged = Some(pfr.converged);
         snapshot.single_fit_iterations = Some(pfr.iterations);
         snapshot.single_fit_pixel = state.selected_pixel;
-        snapshot.single_fit_labels = Some(labels);
+        snapshot.single_fit_labels = (!labels.is_empty()).then_some(labels);
         snapshot.single_fit_anorm = Some(pfr.anorm);
         snapshot.single_fit_background = Some(pfr.background);
         snapshot.single_fit_baseline = pfr.baseline;

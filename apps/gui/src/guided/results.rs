@@ -13,6 +13,9 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         let (h, w) = map.converged_map.dim();
         state.map_cursor = Some((h / 2, w / 2));
     }
+    if state.results_tab == 4 && state.spatial_result.is_none() {
+        state.results_tab = 0;
+    }
     let format = state.export_kind();
     state.notices.active.retain(
         |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
@@ -74,6 +77,12 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         landing::tools(ui, state);
     });
     ui.separator();
+    if state.results_tab != 4
+        && !state.inspecting_map()
+        && let Some(single) = &state.pixel_fit_result
+    {
+        analyze::results::fitted_selection(ui, single);
+    }
     if state.results_tab == 3 {
         if exporting {
             export(ui, state);
@@ -152,10 +161,16 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             .filter(|_| !state.inspecting_map())
             .and_then(|f| f.report.clone())
             .or_else(|| {
+                if !state.inspecting_map() {
+                    return None;
+                }
                 let (y, x) = state.display_pixel()?;
                 analyze::map_pixel(state, y, x)
             });
         if let Some(report) = report {
+            if state.inspecting_map() {
+                ui.label(analyze::results::selection_name(&report.selection));
+            }
             let raw = &report.residuals;
             let mut show_raw = ui.data(|d| {
                 d.get_temp::<bool>(egui::Id::new("raw residuals"))
@@ -240,7 +255,11 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     })
             });
         } else {
-            ui.label("Select a fitted pixel to view residuals.");
+            ui.label(if state.inspecting_map() {
+                "Select a fitted pixel to view residuals."
+            } else {
+                "Residuals unavailable for this fit."
+            });
         }
         return;
     }
@@ -268,6 +287,9 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
                 .map(|f| (&f.provenance, f.grid.max_pre_origin_fraction))
         })
         .or_else(|| {
+            if !state.inspecting_map() {
+                return None;
+            }
             state.spatial_result.as_ref()?.report.as_ref().map(|m| {
                 (
                     &m.provenance,

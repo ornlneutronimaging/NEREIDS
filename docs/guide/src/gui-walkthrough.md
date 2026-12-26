@@ -110,6 +110,13 @@ Esc cancels a running job.
 
 ## Results
 
+**Single fit** shows the pixel or region saved with the fit, even after
+you edit or delete a rectangle. **Analyze** previews the current selection.
+If the grid changes, **Single fit** labels the data shown without the stored curve.
+In a counts fit, excluded bins show matching raw counts or a gap.
+Transmission results show the observations used in the fit, with gaps for
+missing residuals, even if you normalize again.
+
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. A positive standard error sets the last displayed decimal
 place of the estimate. For example, **0.000 ± 0.013** can represent a small
