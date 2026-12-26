@@ -240,8 +240,11 @@ impl CalibrationModel<'_> {
             loop {
                 let prediction = if is_shape {
                     self.reference.calibration(v).and_then(|c| {
-                        self.prepare(p)?
-                            .predict_shape(&p[self.geometry.len()..], &c.resolution)
+                        self.prepare(p)?.predict_shape(
+                            &p[self.geometry.len()..],
+                            &c.resolution,
+                            self.stop,
+                        )
                     })
                 } else {
                     self.predict(v)

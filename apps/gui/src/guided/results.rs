@@ -144,11 +144,8 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             .is_some_and(|m| m.report.is_some() && m.has_fit((y, x)))
         && analyze::map_pixel(state, y, x).is_none()
     {
-        if state.paused.contains(&Inspect) {
-            ui.label("Select the pixel again to retry inspection.");
-            return;
-        }
-        if state.job.is_none() {
+        let paused = state.paused.contains(&Inspect);
+        if !paused && state.job.is_none() {
             crate::jobs::start(state, Inspect, move |s| {
                 if let Err(e) = analyze::run::inspect(s, y, x) {
                     s.notices.analysis(Inspect, e);
@@ -157,11 +154,20 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 }
             });
         }
-        ui.label(if state.job.as_ref().is_some_and(|j| j.op == Inspect) {
+        if state.results_tab == 1 || state.normalized.is_none() {
+            ui.label(format!("Pixel ({y}, {x})"));
+        }
+        ui.label(if paused {
+            "Select the pixel again to retry inspection."
+        } else if state.job.as_ref().is_some_and(|j| j.op == Inspect) {
             "Loading spectrum…"
         } else {
             "Waiting to load spectrum…"
         });
+        if state.results_tab == 0 {
+            ui.label("Current data only.");
+            analyze::spectrum_view(ui, state, height);
+        }
         return;
     }
     if state.results_tab == 1 {

@@ -443,7 +443,6 @@ impl<'a> CountsModel<'a> {
     pub(crate) fn fit_start(&self) -> Vec<f64> {
         self.parameters.iter().map(|p| p.initial).collect()
     }
-
     fn runs(&self) -> impl Iterator<Item = (&DetectorQuadrature, &[f64])> {
         let p = &self.prepared;
         p.quadratures.iter().zip(&p.run_starts).map(|(q, &i)| {
@@ -462,10 +461,11 @@ impl<'a> CountsModel<'a> {
         &self,
         p: &[f64],
         pulse: &Resolution,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f64>, CountsError> {
         let probes = self
             .runs()
-            .map(|(q, edges)| q.translated_response(pulse, edges, 0., &|| false))
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0., stop))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.evaluate_on(p, false, &probes)?.0)
     }

@@ -266,35 +266,85 @@ pub(crate) fn window(mut s: crate::state::AppState) {
 }
 
 pub(super) fn loading(gui: &mut Gui) {
+    use crate::notice::Operation::Inspect;
     let s = &mut gui.state_mut().state;
-    s.notices.source = GuidedStep::Analyze;
-    s.notices.warn(
-        "Regions changed since this fit.",
-        String::new(),
-        crate::notice::Action::Fit,
-    );
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
     s.map_cursor = Some((0, 1));
-    let view = Harness::builder().build_ui(|ui| crate::guided::results::results_step(ui, s));
-    let pending = view.query_by_label("Loading spectrum…").is_some();
-    let missing = view
-        .query_by_label("No fit report for this pixel.")
-        .is_some();
-    drop(view);
+    s.paused.insert(Inspect);
+    for tab in [1, 0, 0] {
+        s.results_tab = tab;
+        let retry = s.paused.contains(&Inspect);
+        let view = Harness::builder().build_ui(|ui| {
+            crate::guided::results::results_step(ui, s);
+            if tab == 0 {
+                assert!(!curve(ui) && samples(ui).0[0].is_finite());
+            }
+        });
+        view.get_by_label_contains("Pixel (0, 1)");
+        view.get_by_label(if retry {
+            "Select the pixel again to retry inspection."
+        } else {
+            "Loading spectrum…"
+        });
+        if tab == 0 {
+            view.get_by_label("Current data only.");
+        } else {
+            assert!(view.query_by_label("Current data only.").is_none());
+        }
+        assert!(
+            view.query_by_label("No fit report for this pixel.")
+                .is_none()
+        );
+        drop(view);
+        if tab == 0 {
+            s.paused.remove(&Inspect);
+        }
+    }
     feedback::settle(gui);
-    gui.run_steps(2);
-    let reason = gui
-        .query_by_label_contains("Analyze · Regions changed since this fit.")
-        .is_some();
-    assert!(
-        pending && !missing && reason,
-        "loading {pending}, missing {missing}, reason {reason}"
-    );
+    gui.run_steps(3);
+    gui.get_by_label_contains("· Regions changed since this fit.");
     let s = &mut gui.state_mut().state;
-    s.notices
-        .clear_where(|n| n.action == Some(crate::notice::Action::Fit));
+    let view = Harness::builder().build_ui(|ui| {
+        crate::guided::results::results_step(ui, s);
+        assert!(curve(ui));
+    });
+    drop(view);
+    s.rois.pop();
     s.map_cursor = Some((0, 0));
     gui.run_steps(2);
     feedback::settle(gui);
+}
+
+pub(super) fn refit_warning(gui: &mut Gui) {
+    use crate::{edits, guided::analyze::Selection};
+    let s = &mut gui.state_mut().state;
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
+    s.guided_step = GuidedStep::Analyze;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    press(gui, "Refit map");
+    gui.run_steps(3);
+    assert!(gui.query_by_label_contains("Analyze · Free-gas").is_none());
+    let s = &mut gui.state_mut().state;
+    assert!(s.target == Selection::Map);
+    s.guided_step = GuidedStep::Analyze;
+    s.target = Selection::Pixel;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    gui.get_by_label_contains("Analyze · Free-gas");
+    gui.state_mut().state.target = Selection::Map;
 }
 pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     use crate::state::{GuidedStep::*, SaveDataMode};
@@ -367,7 +417,17 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
         assert_eq!(s.results_tab, 0);
         s.guided_step = Analyze;
         let next = std::cell::Cell::new(false);
+        let page = std::cell::Cell::new(Analyze);
+        let reload = std::cell::Cell::new(false);
         let mut view = egui_kittest::Harness::builder().build_ui(|ui| {
+            s.guided_step = page.get();
+            if reload.replace(false) {
+                crate::guided::normalize::normalize_data(&mut s);
+            }
+            if page.get() == Results {
+                crate::guided::results::results_step(ui, &mut s);
+                return;
+            }
             if next.get() {
                 s.selected_pixel = Some((0, 0));
             }
@@ -375,22 +435,48 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
             assert!(!curve(ui));
             assert_eq!(samples(ui).0[0], if next.get() { 10. } else { 40. });
         });
-        view.get_by_label("Full range").click_accesskit();
-        view.run_steps(2);
+        let id = egui::Id::new(("spectrum range", false));
+        let mut mem = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
+        let mut zoom = *mem.bounds();
+        zoom.expand_x(-zoom.width() * 0.1);
+        mem.set_bounds(zoom);
+        mem.store(&view.ctx, id);
         next.set(true);
         view.run_steps(3);
+        let moved = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
+        assert_eq!(moved.bounds().range_x(), zoom.range_x());
+        assert_ne!(moved.bounds().range_y(), zoom.range_y());
+        view.get_by_label("Full range").click_accesskit();
+        view.run_steps(2);
+        page.set(Results);
+        view.run_steps(3);
+        view.get_by_label("Full range");
+        page.set(Analyze);
+        view.run_steps(3);
         view.get_by_label("Fit window");
+        reload.set(true);
+        view.run_steps(3);
+        view.get_by_label("Full range");
     }
     s.guided_step = Results;
     s.sample_data = None;
     s.open_beam_data = None;
-    let _page = egui_kittest::Harness::builder().build_ui(|ui| {
+    s.analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
+    s.analyze_tof_slice_index = 7;
+    let mut page = egui_kittest::Harness::builder().build_ui(|ui| {
         crate::guided::results::results_step(ui, &mut s);
         let (a, b) = samples(ui);
         assert!(a[0].is_nan() && b[0].is_nan());
         assert_eq!(a[6], 0.);
     });
-    drop(_page);
+    page.get_by_label("Full range").click_accesskit();
+    page.run_steps(3);
+    let full = page
+        .ctx
+        .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+        .unwrap();
+    assert!(full.min()[0] <= 405. && full.max()[0] >= 555., "{full:?}");
+    drop(page);
     // Linked transmission keeps the normalized cube but loses the raw pair.
     let r = Arc::make_mut(
         s.pixel_fit_result

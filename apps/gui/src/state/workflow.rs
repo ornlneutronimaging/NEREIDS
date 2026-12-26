@@ -213,12 +213,16 @@ impl AppState {
         if self.calibration.is_some() {
             let old = self.geometry;
             self.clear_calibration();
-            self.notices.warn(
-                "Reference calibration cleared.",
-                format!("Before: {}.", crate::notice::geometry(old)),
-                crate::notice::Action::Cleared,
-            );
+            self.calibration_cleared(old);
         }
+    }
+
+    pub(crate) fn calibration_cleared(&mut self, old: nereids_analysis::Geometry) {
+        self.notices.warn(
+            "Reference calibration cleared.",
+            format!("Calibrated: {}.", crate::notice::geometry(old)),
+            crate::notice::Action::Cleared,
+        );
     }
 
     pub(crate) fn set_response(&mut self, enabled: Option<bool>) {
