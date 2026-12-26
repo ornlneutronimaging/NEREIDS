@@ -11,34 +11,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Reproducing a fit
 
-- Cross sections changed since 0.3.1, affecting fits in unresolved ranges
-  and on the wings of p-wave and higher Breit–Wigner resonances.
+- 0.3.1 read only File 2. Totals now include tabulated File 3 cross sections
+  inside and beyond resonance ranges, even when File 2 gives only a radius.
+  Fits can also change in unresolved ranges and on the wings of p-wave
+  and higher Breit–Wigner resonances.
   ENDF/B-VIII.1 totals at 0 K rose from 20.4 to 55.8 barns for Hf-177
   at 300 eV and from 8.6 to 20.0 for Ta-181 at 3 keV. Ca-43 at 1329.87 eV
-  fell from 138.8 to 34.2. NJOY2016.80 RECONR agrees within 0.25%.
+  fell from 138.8 to 34.2.
+  These three totals agree with NJOY2016.80 RECONR within 0.25%.
   K-40 now gives nonzero cross sections and Sr-88 loads.
-- Weighted transmission fits treat supplied errors as absolute. In 0.3.x
-  reduced chi-square scaled the covariance. Errors can shrink or grow.
+- Weighted transmission fits scaled covariance by reduced chi-square in 0.3.x.
+  They now treat supplied errors as absolute. Errors can shrink or grow.
   Unweighted fits give bins equal weight and scale covariance by residual variance.
 - [Normalization](https://ornlneutronimaging.github.io/NEREIDS/defaults.html) varies over [0.5, 1.5] by default.
   Densities can be negative unless bounded at zero. For mean density,
   average pixel densities. A region fit uses the combined spectrum. Restore
   old isotope fractions with `IsotopeGroup.subset(..., mode="renormalized")`.
 - Choose an instrument response or none. Fits, maps and calibrations
-  require a free-gas effective temperature. `forward_model` and
-  `trace_detectability` default to 293.6 K.
+  need a free-gas effective temperature. Python’s `forward_model` and
+  `trace_detectability` still default to 293.6 K.
 - Flight-time conversion is relativistic. Supply flight path and time origin.
   Fits omit bins starting at or before light arrival.
   `tof_to_energy_centers` requires `delay_us` and converts time midpoints.
 - Use centres for point samples and edges for integrated bins. Transmission
-  fits refuse whole count pairs on increasing time edges. Joint Poisson fits
+  fits refuse paired whole counts on increasing time edges. Joint Poisson fits
   require both proton charges or the sample-to-open exposure ratio (1 if equal).
   Reverse both arms and backgrounds stored in ascending energy.
 - TIFF folders need a common prefix and numeric frame or chunk/frame indices.
   Check the time list against numeric order. Matching chunks sum by default.
-- MCP defaults change from 1,000 to 2,000 grid points, 0 to 293.6 K for
-  transmission predictions and one million to 100,000 incident counts per
-  bin for detectability.
+- Only MCP transmission predictions went from 0 to 293.6 K by default.
+  MCP now uses 2,000 grid points (was 1,000) and 100,000 incident counts
+  per bin for detectability (was one million).
 
 ### Migrating projects and scripts
 

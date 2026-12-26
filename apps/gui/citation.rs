@@ -32,23 +32,27 @@ pub(crate) fn format(cff: &str) -> Option<String> {
         }
         let item = trimmed.strip_prefix("- ");
         let (key, raw) = item.unwrap_or(trimmed).split_once(':')?;
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            return None;
-        }
         if line == trimmed && item.is_none() {
             section = key;
-            if matches!(section, "authors" | "identifiers") {
-                if !raw.trim().is_empty() && !raw.trim().starts_with('#') {
-                    return None;
+            // Unknown keys could hide a misspelled release date.
+            match key {
+                "authors" | "identifiers"
+                    if raw.trim().is_empty() || raw.trim().starts_with('#') => {}
+                "cff-version" | "title" | "message" | "type" | "license" | "version"
+                | "date-released" | "doi" | "concept-doi" | "url" | "repository-code" => {
+                    if root.insert(key, scalar(raw)?).is_some() {
+                        return None;
+                    }
                 }
-            } else if root.insert(key, scalar(raw)?).is_some() {
-                return None;
+                _ => return None,
             }
             continue;
         }
-        let list = match section {
-            "authors" => &mut authors,
-            "identifiers" => &mut identifiers,
+        let list = match (section, key) {
+            ("authors", "name" | "given-names" | "family-names" | "orcid" | "affiliation") => {
+                &mut authors
+            }
+            ("identifiers", "type" | "description" | "value") => &mut identifiers,
             _ => return None,
         };
         if item.is_some() {
@@ -77,9 +81,11 @@ pub(crate) fn format(cff: &str) -> Option<String> {
         return None;
     }
     let year = if let Some(date) = root.get("date-released") {
-        let year = date.get(..4)?;
-        year.parse::<u16>().ok()?;
-        year
+        let format = time::macros::format_description!("[year]-[month]-[day]");
+        if date.len() != 10 || time::Date::parse(date, format).ok()?.year() <= 0 {
+            return None;
+        }
+        &date[..4]
     } else {
         "unreleased"
     };
