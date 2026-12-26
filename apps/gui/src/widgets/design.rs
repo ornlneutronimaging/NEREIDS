@@ -485,6 +485,8 @@ pub(crate) fn resolution_card(
         }
         if !flight_path_m.is_finite() || flight_path_m <= 0. {
             ui.label(crate::state::BROADENING_PATH_REQUIRED);
+        } else {
+            ui.skip_ahead_auto_ids(1);
         }
         match mode {
             ResolutionMode::Moderator { shape, grid } => {

@@ -132,3 +132,78 @@ pub(super) fn configure(gui: &mut Gui) {
         }
     ));
 }
+
+pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
+    use crate::state::{AppState, ResolutionMode, SaveDataMode};
+    step(gui, GuidedStep::Configure);
+    let s = &mut gui.state_mut().state;
+    s.before_calibration.as_mut().unwrap().flight_path_m = None;
+    s.file_geometry.flight_path_m = None;
+    s.resolution_enabled = true;
+    s.resolution_mode = ResolutionMode::Gaussian {
+        delta_t_us: Some(1.),
+        delta_l_m: Some(0.01),
+    };
+    gui.run_steps(2);
+    gui.get(By::new().role(Role::SpinButton).label("Path width"))
+        .click();
+    gui.run_steps(2);
+    for digit in ["0", ".", "0", "2"] {
+        gui.event(egui::Event::Text(digit.into()));
+        gui.run_steps(2);
+    }
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let check = |s: &AppState| {
+        let ResolutionMode::Gaussian {
+            delta_t_us,
+            delta_l_m,
+        } = s.resolution_mode
+        else {
+            panic!()
+        };
+        assert_eq!((delta_t_us, delta_l_m), (Some(1.), Some(0.02)));
+    };
+    let s = &mut gui.state_mut().state;
+    check(s);
+    crate::project::on_save_project_picked(s, file.to_owned(), SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    let mut fresh = AppState::default();
+    crate::project::load_project_from_path(&mut fresh, file);
+    crate::jobs::wait(&mut fresh);
+    check(&fresh);
+}
+
+fn type_three(gui: &mut Gui, field: &str) {
+    gui.get(By::new().role(Role::SpinButton).label(field))
+        .click();
+    gui.run_steps(2);
+    gui.key_press(egui::Key::Num3);
+    gui.event(egui::Event::Text("3".into()));
+    gui.run_steps(2);
+}
+
+pub(super) fn undo_next_field(gui: &mut Gui) {
+    type_three(gui, "Time origin");
+    assert_eq!(gui.state().state.geometry.time_zero_us, Some(3.));
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(3);
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    let s = &gui.state().state;
+    assert_eq!(s.geometry.time_zero_us, Some(0.));
+    assert_eq!(s.geometry.flight_path_m, Some(26.));
+}
+
+pub(super) fn undo_checkbox(gui: &mut Gui) {
+    use crate::quantity as q;
+    let fit = gui.state().state.fit_temperature;
+    type_three(gui, q::TEMPERATURE.name);
+    gui.get(By::new().role(Role::CheckBox).label(q::FIT_TEMPERATURE))
+        .click();
+    gui.run_steps(3);
+    assert_ne!(gui.state().state.fit_temperature, fit);
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(gui.state().state.fit_temperature, fit);
+    assert_eq!(gui.state().state.temperature_k, Some(3.));
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+}

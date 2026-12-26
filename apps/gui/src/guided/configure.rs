@@ -82,6 +82,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             }
             if file_scale && state.other_sample() {
                 super::normalize::beamline_changed(state);
+            } else if state.calibration.is_some() {
+                state.discard_calibration();
             } else {
                 state.clear_calibration();
             }
