@@ -77,6 +77,8 @@ jobs:
           CARGO_BUILD_JOBS: 2
         run: python3 scripts/check_reachability.py
       - run: python3 scripts/test_update_cask.py
+      - run: python3 scripts/test_release_notes.py
+      - run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" > /dev/null
 
   # ── Library wheels (Python bindings) ──────────────────────────────────
   build-wheels:
@@ -401,6 +403,7 @@ jobs:
 
       - name: Prepare release assets
         run: |
+          python3 scripts/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
           mkdir -p release
           cp dist/wheels/* release/ 2>/dev/null || true
           cp dist/gui/* release/ 2>/dev/null || true
@@ -411,7 +414,8 @@ jobs:
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           files: release/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md
+          generate_release_notes: false
           prerelease: ${{ needs.release-tag.outputs.kind == 'candidate' }}
 
   # ── Update Homebrew cask ─────────────────────────────────────────────
