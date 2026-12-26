@@ -13,7 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Oversized Moderator trials can stop before evaluating millions of bin
   probabilities. The response size limit is unchanged.
-
 - The desktop labels both density errors and the refit target, records the
   exposure ratio, identifies the build, flags missing time units and explains
   how to resolve missing charges and pre-origin limits.

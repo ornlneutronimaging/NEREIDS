@@ -64,7 +64,7 @@ impl FoldedPulse {
         let Pulse { alpha, beta, r } = self.pulse;
         if !(16.0..=1e5).contains(&(alpha / beta))
             || !(1e-6..=1e3).contains(&beta)
-            || r < 1e-3
+            || !(1e-3..=1.).contains(&r)
             || beta * (10. * self.sigma + self.channel) > 0.5
             || beta * t > 1e6
             || beta * min_width < 1e-4
@@ -183,6 +183,26 @@ impl FoldedPulse {
 #[cfg(test)]
 pub(super) fn check_capacity() {
     use super::{Kernel, detector::exceeds_capacity};
+    for (r, capacity) in [(f64::INFINITY, 1), (0.001, 2)] {
+        let kernel = |_| {
+            Kernel::Folded(FoldedPulse {
+                pulse: Pulse {
+                    alpha: 16.,
+                    beta: 1.,
+                    r,
+                },
+                sigma: 0.,
+                channel: 0.5,
+            })
+        };
+        assert!(!exceeds_capacity(
+            &[73., 74., 75.],
+            &[64.],
+            capacity,
+            kernel,
+            &|| false
+        ));
+    }
     let mut seed = 17_u64;
     let mut draw = || {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
