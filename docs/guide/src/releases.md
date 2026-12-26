@@ -23,6 +23,9 @@ internal dependency versions and eleven workspace entries in `Cargo.lock`.
 Both Python packages and the `nereids-gui` extra pin must match. Verify
 the README. Keep the Homebrew template paired with its verified DMG checksum.
 
+Candidates require `.github/release-notes/<tag>.md`, while stable tags use
+the dated changelog section if that file is absent.
+
 For a dry run, run `gh workflow run publish.yml --ref next -f dry_run=true`,
 check the artifact builds and stop here. Leave branches and tags untouched.
 

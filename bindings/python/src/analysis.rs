@@ -39,6 +39,14 @@ fn warn<'a>(py: Python<'_>, messages: impl IntoIterator<Item = &'a str>) -> PyRe
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
         let summary = e.summary();
+        let detail = e.detail();
+        let text = if summary == detail {
+            summary.clone()
+        } else {
+            let first = summary.split_inclusive(". ").next().unwrap_or_default();
+            let reason = detail.strip_prefix(first).unwrap_or(&detail);
+            format!("{summary} {reason}")
+        };
         let special = match &e {
             analysis::AnalysisError::Model { context, .. } => {
                 context.pre_origin_stop.map(|p| match p {
@@ -50,7 +58,7 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
         };
         let exc = if let Some(class) = special {
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
-            PyErr::from_value(ty.call1((summary.clone(),))?)
+            PyErr::from_value(ty.call1((text,))?)
         } else if let analysis::AnalysisError::Convergence { last, .. } = &e {
             let class = match last.statistic {
                 Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
@@ -58,13 +66,13 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
                 None => "FitDidNotConverge",
             };
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
-            let err = PyErr::from_value(ty.call1((summary.clone(),))?);
+            let err = PyErr::from_value(ty.call1((text,))?);
             if let Some(cause) = &last.cause {
                 err.set_cause(py, Some(AnalysisError::new_err(cause.clone())));
             }
             err
         } else {
-            AnalysisError::new_err(summary.clone())
+            AnalysisError::new_err(text)
         };
         let value = exc.value(py);
         if matches!(e, analysis::AnalysisError::Cancelled) {
@@ -114,7 +122,7 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
         if let analysis::AnalysisError::Model { context, .. } = &e {
             value.setattr("value", context.value)?;
         }
-        value.setattr("detail", e.detail())?;
+        value.setattr("detail", detail)?;
         value.setattr("message", &summary)?;
         value.setattr("summary", summary)?;
         Ok(exc)

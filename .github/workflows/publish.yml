@@ -20,13 +20,13 @@ env:
 
 jobs:
   release-tag:
-    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
       kind: ${{ steps.tag.outputs.kind }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
       - name: Check tag against package versions
+        if: github.ref_type == 'tag'
         id: tag
         shell: python
         run: |
@@ -50,9 +50,13 @@ jobs:
                   raise SystemExit(f"{tag} requires {path} version {version}, found {metadata['version']}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print("kind=candidate" if candidate else "kind=stable", file=output)
+      - name: Check release text and stable dates
+        if: github.ref_type == 'tag'
+        run: python3 scripts/release_notes.py "$GITHUB_REF_NAME" > /dev/null
 
   release-checks:
     needs: release-tag
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -77,13 +81,13 @@ jobs:
           CARGO_BUILD_JOBS: 2
         run: python3 scripts/check_reachability.py
       - run: python3 scripts/test_update_cask.py
+      - run: python3 scripts/test_release_notes.py
 
   # ── Library wheels (Python bindings) ──────────────────────────────────
   build-wheels:
+    needs: release-tag
     name: Wheel (${{ matrix.os }}, ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    # Windows HDF5 static build may fail; don't block release on it.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -128,9 +132,11 @@ jobs:
         with:
           name: wheel-${{ matrix.target }}
           path: dist/*.whl
+          if-no-files-found: error
 
   # ── Source distribution ───────────────────────────────────────────────
   build-sdist:
+    needs: release-tag
     name: Source distribution
     runs-on: ubuntu-latest
     steps:
@@ -147,9 +153,11 @@ jobs:
         with:
           name: sdist
           path: dist/*.tar.gz
+          if-no-files-found: error
 
   # ── GUI wheels (binary distribution) ──────────────────────────────────
   build-gui:
+    needs: release-tag
     name: GUI (${{ matrix.os }}, ${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -211,9 +219,11 @@ jobs:
         with:
           name: gui-wheel-${{ matrix.target }}
           path: apps/gui/dist/*.whl
+          if-no-files-found: error
 
   # ── macOS app bundle + DMG ────────────────────────────────────────────
   build-macos-app:
+    needs: release-tag
     name: macOS App Bundle
     runs-on: macos-latest
     steps:
@@ -233,7 +243,7 @@ jobs:
 
       - name: Build macOS app bundle
         working-directory: apps/gui
-        run: cargo bundle --release
+        run: cargo bundle --release --format osx
 
       - name: Create DMG
         run: |
@@ -244,10 +254,19 @@ jobs:
           # "/" (e.g. "fix/release-0.2.1") — that would put a slash in the DMG
           # path and break `hdiutil create`. Sanitize so dry-runs succeed too.
           VERSION=${VERSION//\//-}
-          hdiutil create -volname "NEREIDS ${VERSION}" \
-            -srcfolder target/release/bundle/osx/NEREIDS.app \
-            -ov -format UDZO \
-            nereids-${VERSION}-macos-arm64.dmg
+          app=target/release/bundle/osx/NEREIDS.app
+          dmg="nereids-${VERSION}-macos-arm64.dmg"
+          cp LICENSE apps/gui/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+          codesign --force --sign - "$app"
+          hdiutil create -volname "NEREIDS ${VERSION}" -srcfolder "$app" -ov -format UDZO "$dmg"
+
+          mnt=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mnt" "$dmg"
+          trap 'hdiutil detach -force "$mnt" >/dev/null || true' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mnt/NEREIDS.app"
+          hdiutil detach "$mnt" || { sleep 5; hdiutil detach "$mnt"; }
+          trap - EXIT
+          rmdir "$mnt"
 
       - name: Upload DMG
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -259,7 +278,7 @@ jobs:
   # ── Publish library to PyPI ───────────────────────────────────────────
   publish-pypi:
     name: Publish to PyPI
-    needs: [release-tag, release-checks, build-wheels, build-sdist]
+    needs: [release-tag, github-release]
     runs-on: ubuntu-latest
     if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
@@ -294,7 +313,7 @@ jobs:
   # ── Publish GUI to PyPI ───────────────────────────────────────────────
   publish-gui-pypi:
     name: Publish GUI to PyPI
-    needs: [release-tag, release-checks, build-gui]
+    needs: [release-tag, github-release]
     runs-on: ubuntu-latest
     if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
@@ -319,7 +338,7 @@ jobs:
   # ── Publish Rust crates to crates.io ──────────────────────────────────
   publish-crates:
     name: Publish to crates.io
-    needs: [release-tag, release-checks, build-wheels]
+    needs: [release-tag, github-release]
     runs-on: ubuntu-latest
     if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     environment:
@@ -358,7 +377,7 @@ jobs:
   github-release:
     name: GitHub Release
     needs: [release-tag, release-checks, build-wheels, build-sdist, build-gui, build-macos-app]
-    if: ${{ !inputs.dry_run }}
+    if: github.ref_type == 'tag' && !inputs.dry_run
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -392,23 +411,39 @@ jobs:
 
       - name: Prepare release assets
         run: |
-          mkdir -p release
-          cp dist/wheels/* release/ 2>/dev/null || true
-          cp dist/gui/* release/ 2>/dev/null || true
-          cp dist/dmg/* release/ 2>/dev/null || true
-          ls -la release/
+          python3 scripts/release_notes.py "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          mkdir release
+          cp dist/wheels/nereids-*{manylinux*x86_64,macosx*arm64,win_amd64}.whl release/
+          cp dist/gui/nereids_gui-*{manylinux*x86_64,macosx*arm64}.whl release/
+          cp dist/wheels/nereids-*.tar.gz dist/dmg/nereids-*-macos-arm64.dmg release/
 
-      - name: Create GitHub Release
+      - name: Create draft with all assets
+        id: draft
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
+          draft: true
+          fail_on_unmatched_files: true
           files: release/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/notes.md
+          generate_release_notes: false
           prerelease: ${{ needs.release-tag.outputs.kind == 'candidate' }}
+
+      - name: Verify uploaded assets and publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+          PRERELEASE: ${{ needs.release-tag.outputs.kind == 'candidate' }}
+        run: |
+          ls -1 release | sort > expected
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            --jq 'select(.draft) | .assets[] | select(.state == "uploaded") | .name' | sort | diff -u expected -
+          gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease="$PRERELEASE"
 
   # ── Update Homebrew cask ─────────────────────────────────────────────
   update-homebrew:
     name: Update Homebrew Cask
-    needs: [release-tag, release-checks, github-release]
+    needs: [release-tag, github-release]
     runs-on: macos-latest
     if: needs.release-tag.outputs.kind == 'stable' && !inputs.dry_run
     steps:

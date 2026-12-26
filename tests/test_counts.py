@@ -42,6 +42,11 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
         assert np.isnan(counts[:, 1]).all()
         assert counts[0, 0] == 102. and counts[1, 0] > 3.
 
+    fractional = engine.Dataset.counts(beam + .5, beam, edges, flight_path_m=10., t0_us=0., exposure_ratio=1.)
+    with pytest.raises(nereids.AnalysisError, match="nonnegative integer counts") as exc:
+        engine.fit(fractional, engine.Selection.pixel(0, 0), groups, settings)
+    assert str(exc.value) == f"{exc.value.summary} {exc.value.detail}"
+
     fits = np.array([[nereids.TransmissionFit()]], dtype=object)
     errors = np.array([[None]], dtype=object)
     mapped = nereids.TransmissionMap(fits, errors, True, 1)
@@ -189,6 +194,7 @@ def test_moderator_roles():
         if edge in (99., 100., 103.):
             assert exc.value.summary == "Check the counts and fit settings."
             assert exc.value.detail == "included detector times must be positive and increasing"
+            assert str(exc.value) == f"{exc.value.summary} {exc.value.detail}"
         else:
             message = "The fit window contains no usable bins. Widen the fit window." if np.isfinite(edge) else finite
             assert str(exc.value) == message
