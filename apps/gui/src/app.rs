@@ -189,11 +189,13 @@ impl eframe::App for NereidsApp {
 
         self.state.file_dialogs.update(&ctx);
         crate::file_dialog::dispatch_results(&mut self.state);
-        crate::edits::after(
-            &mut self.state,
-            before,
-            ctx.input(|i| i.pointer.primary_down()) || ctx.text_edit_focused(),
-        );
+        let editing = ctx
+            .interaction_snapshot(|i| i.dragged.or(i.drag_stopped))
+            .or_else(|| {
+                ctx.memory(|m| m.focused())
+                    .filter(|_| ctx.text_edit_focused())
+            });
+        crate::edits::after(&mut self.state, before, editing);
         crate::edits::prompts(&ctx, &mut self.state);
         crate::notice::log_view(&ctx, &mut self.state);
         let s = &self.state;
