@@ -271,7 +271,7 @@ impl Inputs {
 pub(crate) struct History {
     undo: Vec<Change>,
     redo: Vec<Change>,
-    dragging: bool,
+    editing: Option<egui::Id>,
 
     running: Option<Inputs>,
     dismissed: Option<(GuidedStep, String)>,
@@ -331,21 +331,25 @@ pub(crate) fn before(s: &AppState) -> Option<(Inputs, Change)> {
         .then(|| (Inputs::read(s), capture(s)))
 }
 
-pub(crate) fn after(s: &mut AppState, previous: Option<(Inputs, Change)>, drag: bool) {
+pub(crate) fn after(
+    s: &mut AppState,
+    previous: Option<(Inputs, Change)>,
+    editing: Option<egui::Id>,
+) {
+    if s.history.editing != editing {
+        s.history.editing = None;
+    }
     if let Some((old, restore)) = previous {
         let current = Inputs::read(s);
         if old.difference(&current, None).is_some() {
-            if !s.history.dragging {
+            if s.history.editing.is_none() {
                 push(s, restore);
             }
-            s.history.dragging = drag;
+            s.history.editing = editing;
             s.unsaved = true;
             s.history.dismissed = None;
             s.settings_changed();
         }
-    }
-    if !drag {
-        s.history.dragging = false;
     }
 }
 
