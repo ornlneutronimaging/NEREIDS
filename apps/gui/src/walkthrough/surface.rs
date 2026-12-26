@@ -560,42 +560,57 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     s.results_tab = 0;
     s.map_cursor = None;
     assert_eq!(crate::edits::refit_label(&s), "Refit region");
-    let report = std::sync::Arc::make_mut(
-        s.pixel_fit_result
-            .as_mut()
-            .unwrap()
-            .report
-            .as_mut()
-            .unwrap(),
-    );
-    let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
-    let e = &mut report.estimates[0];
-    e.value = 0.000321;
-    e.standard_error = Some(0.0000012);
-    counts.sensitivity = Some(nereids_analysis::CountSensitivity {
-        bins: 16,
-        pairs: [1, 1],
-        note: "Uncertainties".into(),
-        targets: vec![nereids_analysis::SensitivityError {
-            effective_bins: None,
-            robust_se: Some(0.00000234),
-            reason: None,
-        }],
-    });
-    let view = Harness::builder().build_ui(|ui| crate::guided::results::results_step(ui, &mut s));
-    let labelled = view
-        .query_by_label_contains("Poisson SE 0.012 × 10^-4")
-        .is_some()
-        && view
-            .query_by_label_contains("Robust SE 0.0234 × 10^-4")
-            .is_some();
+    for (bins, robust) in [(12., Some(0.00000234)), (9., None)] {
+        let report = std::sync::Arc::make_mut(
+            s.pixel_fit_result
+                .as_mut()
+                .unwrap()
+                .report
+                .as_mut()
+                .unwrap(),
+        );
+        let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
+        let e = &mut report.estimates[0];
+        e.value = 0.000321;
+        e.standard_error = Some(0.0000012);
+        let mut targets = vec![
+            nereids_analysis::SensitivityError {
+                effective_bins: None,
+                robust_se: None,
+                reason: None,
+            };
+            report.estimates.len()
+        ];
+        targets[0].effective_bins = Some(bins);
+        targets[0].robust_se = robust;
+        counts.sensitivity = Some(nereids_analysis::CountSensitivity {
+            bins: 16,
+            pairs: [1, 1],
+            note: "Uncertainties".into(),
+            targets,
+        });
+        let view = Harness::builder().build_ui(|ui| {
+            crate::guided::analyze::results::fit_results_panel(
+                ui,
+                &s,
+                s.pixel_fit_result.as_ref().unwrap(),
+            )
+        });
+        if robust.is_some() {
+            view.get_by_label_contains("Poisson SE 0.012 × 10^-4");
+            view.get_by_label_contains("Robust SE 0.0234 × 10^-4");
+        } else {
+            view.get_by_label("Value ± Poisson SE");
+            view.get_by_label("Effective bins 9.0");
+            assert!(view.query_by_label_contains("Robust SE").is_none());
+        }
+    }
     assert!(
-        labelled
-            && history
+        history
             && missing.contains("Normalize")
             && pre.contains("123.25")
             && pre.contains("Analyze → Limit fit window"),
-        "labelled {labelled}, history {history}, {missing}, {pre}"
+        "history {history}, {missing}, {pre}"
     );
 }
 pub(crate) fn map_exposure(input: &crate::state::AppState) {

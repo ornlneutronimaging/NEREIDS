@@ -126,13 +126,12 @@ Transmission results show the observations used in the fit, with gaps for
 missing residuals, even if you normalize again.
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
-standard errors. When both are available, **Poisson SE** and **Robust SE**
-are labelled separately on the same scale. A positive standard error sets
-the last displayed decimal place of the estimate. For example, **0.000 ± 0.013** can represent a small
-negative estimate consistent with zero. A shared exponent applies to both
-numbers. If matching the error would require more than 17 significant digits,
-each number gets its own exponent to keep the label short without losing
-precision. Display rounding leaves stored results and exports unchanged.
+standard errors. For counts, ± gives the **Poisson SE**. When a **Robust SE**
+is available, each error has its own label. A positive standard error sets
+the last displayed decimal place of the estimate. For example, **0.000 ± 0.013**
+can represent a small negative estimate consistent with zero. A shared
+exponent applies to both numbers. Very different scales can require separate
+exponents. Display rounding leaves stored results and exports unchanged.
 
 **Fit quality** shows the degrees of freedom and the reduced deviance for
 counts, reduced χ² for weighted transmission or residual variance for

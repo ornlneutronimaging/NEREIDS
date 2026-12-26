@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The desktop labels both density errors and the refit target, records the
-  exposure ratio, identifies the build and explains how to resolve missing
-  charges, time units and pre-origin limits.
+  exposure ratio, identifies the build, flags missing time units and explains
+  how to resolve missing charges and pre-origin limits.
 - The desktop distinguishes a loading map spectrum from a missing report,
   scales the pixel marker and explains warnings in the status bar.
 - Analyze and Results open spectra on the fit window in energy and time,
