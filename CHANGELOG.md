@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - Unreleased
+
 ### Fixed
 
 - Analyze and Results open spectra on the fit window in energy and time,
@@ -17,8 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and reports region changes alongside other fit changes.
 - Desktop results keep the fitted pixel or region with its curve and estimates
   after selection edits and project reloads.
-
-## [0.4.0] - Unreleased
 
 ### Reproducing a fit
 
