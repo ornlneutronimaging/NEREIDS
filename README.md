@@ -2,7 +2,7 @@
 
 **N**eutron r**E**sonance **RE**solved **I**maging **D**ata Analysis **S**ystem
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18973054.svg)](https://doi.org/10.5281/zenodo.18973054)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.18972185.svg)](https://doi.org/10.5281/zenodo.18972185)
 [![CI](https://github.com/ornlneutronimaging/NEREIDS/actions/workflows/ci.yml/badge.svg)](https://github.com/ornlneutronimaging/NEREIDS/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/nereids)](https://pypi.org/project/nereids/)
 [![crates.io](https://img.shields.io/crates/v/nereids-core)](https://crates.io/crates/nereids-core)
@@ -272,8 +272,8 @@ If you use NEREIDS in your research, please cite:
   title     = {{NEREIDS}: Neutron Resonance Resolved Imaging Data Analysis System},
   year      = {2026},
   publisher = {Zenodo},
-  doi       = {10.5281/zenodo.18973054},
-  url       = {https://doi.org/10.5281/zenodo.18973054}
+  doi       = {10.5281/zenodo.18972185},
+  url       = {https://doi.org/10.5281/zenodo.18972185}
 }
 ```
 

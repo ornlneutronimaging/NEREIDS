@@ -9,9 +9,10 @@ Use 0.4.0, already in the manifests. Only the candidate tag gets a suffix.
 For a new version, `pixi run bump-version X.Y.Z` rolls the changelog and
 dates the citation. If the version matches, the script does neither.
 
-Keep `## [0.4.0] - Unreleased` until release preparation. Set the intended
-release date in that heading and in `CITATION.cff` (`date-released`).
-Restore an empty `## [Unreleased]` above it. The comparison links are
+The first candidate may leave the changelog and citation dates open.
+Before acceptance, replace `Unreleased` in the 0.4.0 heading with the intended
+release date and add `date-released` to `CITATION.cff` with the same date.
+Keep an empty `## [Unreleased]` above 0.4.0. The comparison links are
 `v0.4.0...HEAD` for Unreleased and `v0.3.1...v0.4.0` for 0.4.0.
 Before accepting any candidate, check both dates on its commit against
 the intended release date, even if the version bump was skipped. If either
