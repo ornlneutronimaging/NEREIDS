@@ -442,3 +442,53 @@ fn curve(ui: &egui::Ui) -> bool {
 fn samples(ui: &egui::Ui) -> (Vec<f64>, Vec<f64>) {
     ui.data(|d| d.get_temp(egui::Id::new("samples"))).unwrap()
 }
+
+pub(crate) fn map_exposure(input: &crate::state::AppState) {
+    use crate::guided::analyze::{Selection, run::inspect};
+    use crate::state::GuidedStep::{Analyze, Results};
+    use std::sync::Arc;
+    for counts in [true, false] {
+        let mut s = crate::jobs::snapshot(input)();
+        if !counts {
+            Arc::make_mut(s.sample_data.as_mut().unwrap()).fill(50.25);
+            Arc::make_mut(s.open_beam_data.as_mut().unwrap()).fill(100.5);
+            s.fit_input = s.estimator();
+            crate::guided::normalize::normalize_data(&mut s);
+        }
+        assert_eq!(s.fit_input == FitInput::RawCounts, counts);
+        for target in [Selection::Pixel, Selection::Map] {
+            crate::guided::analyze::run(&mut s, target);
+            crate::jobs::wait(&mut s);
+            s.set_counts_charge_ratio_override(Some(2.));
+            crate::guided::normalize::normalize_data(&mut s);
+            if target == Selection::Map {
+                s.map_cursor = Some((0, 0));
+                s.map_inputs = None;
+                *s.map_pixel_cache.get_mut() = None;
+                inspect(&mut s, 0, 0).unwrap();
+            }
+            for step in [Results, Analyze] {
+                s.guided_step = step;
+                s.results_tab = 0;
+                assert_eq!(
+                    s.inspecting_map(),
+                    step == Results && target == Selection::Map
+                );
+                let _view = egui_kittest::Harness::builder().build_ui(|ui| {
+                    crate::guided::guided_content(ui, &mut s);
+                    let (sample, beam) = samples(ui);
+                    if step == Results {
+                        assert!(curve(ui));
+                    }
+                    if counts {
+                        assert_eq!(beam[7], if step == Results { 100. } else { 200. });
+                    } else {
+                        assert_eq!(sample[7], if step == Results { 0.5 } else { 0.25 });
+                    }
+                });
+            }
+            s.set_counts_charge_ratio_override(Some(1.));
+            crate::guided::normalize::normalize_data(&mut s);
+        }
+    }
+}
