@@ -367,7 +367,17 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
         assert_eq!(s.results_tab, 0);
         s.guided_step = Analyze;
         let next = std::cell::Cell::new(false);
+        let page = std::cell::Cell::new(Analyze);
+        let reload = std::cell::Cell::new(false);
         let mut view = egui_kittest::Harness::builder().build_ui(|ui| {
+            s.guided_step = page.get();
+            if reload.replace(false) {
+                crate::guided::normalize::normalize_data(&mut s);
+            }
+            if page.get() == Results {
+                crate::guided::results::results_step(ui, &mut s);
+                return;
+            }
             if next.get() {
                 s.selected_pixel = Some((0, 0));
             }
@@ -375,22 +385,48 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
             assert!(!curve(ui));
             assert_eq!(samples(ui).0[0], if next.get() { 10. } else { 40. });
         });
-        view.get_by_label("Full range").click_accesskit();
-        view.run_steps(2);
+        let id = egui::Id::new(("spectrum range", false));
+        let mut mem = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
+        let mut zoom = *mem.bounds();
+        zoom.expand_x(-zoom.width() * 0.1);
+        mem.set_bounds(zoom);
+        mem.store(&view.ctx, id);
         next.set(true);
         view.run_steps(3);
+        let moved = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
+        assert_eq!(moved.bounds().range_x(), zoom.range_x());
+        assert_ne!(moved.bounds().range_y(), zoom.range_y());
+        view.get_by_label("Full range").click_accesskit();
+        view.run_steps(2);
+        page.set(Results);
+        view.run_steps(3);
+        view.get_by_label("Full range");
+        page.set(Analyze);
+        view.run_steps(3);
         view.get_by_label("Fit window");
+        reload.set(true);
+        view.run_steps(3);
+        view.get_by_label("Full range");
     }
     s.guided_step = Results;
     s.sample_data = None;
     s.open_beam_data = None;
-    let _page = egui_kittest::Harness::builder().build_ui(|ui| {
+    s.analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
+    s.analyze_tof_slice_index = 7;
+    let mut page = egui_kittest::Harness::builder().build_ui(|ui| {
         crate::guided::results::results_step(ui, &mut s);
         let (a, b) = samples(ui);
         assert!(a[0].is_nan() && b[0].is_nan());
         assert_eq!(a[6], 0.);
     });
-    drop(_page);
+    page.get_by_label("Full range").click_accesskit();
+    page.run_steps(3);
+    let full = page
+        .ctx
+        .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+        .unwrap();
+    assert!(full.min()[0] <= 405. && full.max()[0] >= 555., "{full:?}");
+    drop(page);
     // Linked transmission keeps the normalized cube but loses the raw pair.
     let r = Arc::make_mut(
         s.pixel_fit_result

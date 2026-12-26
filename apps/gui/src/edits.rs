@@ -366,6 +366,7 @@ pub(crate) fn undo(s: &mut AppState, redo: bool) {
             s.history.redo.push(reverse);
         }
         let exposure = s.exposure().ok();
+        let calibrated = s.calibration.as_ref().map(|_| s.geometry);
         restore(s);
         s.check_calibration_axis();
         if exposure != s.exposure().ok() {
@@ -374,8 +375,12 @@ pub(crate) fn undo(s: &mut AppState, redo: bool) {
         crate::guided::normalize::beamline_changed(s);
         s.history.dismissed = None;
         s.unsaved = true;
-        s.notices
-            .info(if redo { "Edit redone" } else { "Edit undone" }.into());
+        if let Some(old) = calibrated.filter(|_| s.calibration.is_none()) {
+            s.calibration_cleared(old);
+        } else {
+            s.notices
+                .info(if redo { "Edit redone" } else { "Edit undone" }.into());
+        }
     }
 }
 
@@ -408,6 +413,9 @@ pub(crate) fn finished(s: &mut AppState, op: Operation) {
 
 fn target(s: &AppState) -> Selection {
     if s.inspecting_map()
+        || (s.guided_step == GuidedStep::Results
+            && s.results_tab == 4
+            && s.spatial_result.is_some())
         || s.pixel_fit_result.is_none()
         || (s.guided_step == GuidedStep::Analyze
             && s.target == Selection::Map

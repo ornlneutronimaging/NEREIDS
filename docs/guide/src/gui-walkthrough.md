@@ -10,7 +10,9 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
-After **Cancel**, wait for **Stopping** to disappear before starting the same job again.
+The solver checks for **Cancel** between iterations, during Moderator response
+construction and while sampling cached transmission sources. Wait for **Stopping**
+to disappear before starting the same job again.
 
 This version opens projects in format 2.1. For 1.0 or 2.0, open the original
 data and save a new project, or keep using the version that saved it.
@@ -105,9 +107,9 @@ with its saved bounds. Completed fits retain their recorded temperatures.
 Enter **Free-gas effective temperature** in kelvin. The simulation uses 296 K.
 The screenshot shows 293.6 K. Leave the temperature fixed or select
 **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
-restrict the energy interval. Analyze and Results zoom both axes to that
-window. Choose **Full range** to see the entire spectrum and **Fit window**
-to return. The choice holds when you select another pixel. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
+restrict the energy interval. Analyze opens on the current window and Results on
+the saved one. Choose **Full range** for the entire axis and **Fit window**
+to return. Each page keeps its horizontal zoom across pixels. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
 ![Analyze with a selected pixel, density controls and measured counts](images/counts-analyze-light-1440.png)
@@ -151,9 +153,9 @@ that needs attention, which may concern an earlier fit.
 
 If you change an input, the previous result stays visible. Here the flight
 path changed. Choose **Fit again** to use the new settings, or undo the
-edit with Cmd/Ctrl + Z outside a text field. Changing a calibrated path or
-time origin clears the calibration. Check both values in the notice, since
-the other value returns to its pre-calibration setting.
+edit with Cmd/Ctrl + Z outside a text field. Changing the pulse settings, calibrated
+flight path or time origin clears the calibration. Check the notice for both
+values. Restoring the pre-calibration settings can leave either value unset.
 Exporting a stale fit retains its original settings.
 
 ![Results with a changed flight path and the Fit again action](images/counts-stale-fit-light-1440.png)

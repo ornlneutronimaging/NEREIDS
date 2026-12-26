@@ -132,3 +132,44 @@ pub(super) fn configure(gui: &mut Gui) {
         }
     ));
 }
+
+pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
+    use crate::state::{AppState, ResolutionMode, SaveDataMode};
+    step(gui, GuidedStep::Configure);
+    let s = &mut gui.state_mut().state;
+    s.before_calibration.as_mut().unwrap().flight_path_m = None;
+    s.file_geometry.flight_path_m = None;
+    s.resolution_enabled = true;
+    s.resolution_mode = ResolutionMode::Gaussian {
+        delta_t_us: Some(1.),
+        delta_l_m: Some(0.01),
+    };
+    gui.run_steps(2);
+    gui.get(By::new().role(Role::SpinButton).label("Path width"))
+        .click();
+    gui.run_steps(2);
+    for digit in ["0", ".", "0", "2"] {
+        gui.event(egui::Event::Text(digit.into()));
+        gui.run_steps(2);
+    }
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let check = |s: &AppState| {
+        let ResolutionMode::Gaussian {
+            delta_t_us,
+            delta_l_m,
+        } = s.resolution_mode
+        else {
+            panic!()
+        };
+        assert_eq!((delta_t_us, delta_l_m), (Some(1.), Some(0.02)));
+    };
+    let s = &mut gui.state_mut().state;
+    check(s);
+    crate::project::on_save_project_picked(s, file.to_owned(), SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    let mut fresh = AppState::default();
+    crate::project::load_project_from_path(&mut fresh, file);
+    crate::jobs::wait(&mut fresh);
+    check(&fresh);
+}
