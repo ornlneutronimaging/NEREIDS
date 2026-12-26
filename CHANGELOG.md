@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Analyze and Results open spectra on the fit window in energy and time,
+  with a button to show the full range.
 - Cancel interrupts long Moderator trial responses. The desktop shows when
   a job is running or stopping.
 - The desktop shows both geometry values when it clears a reference calibration

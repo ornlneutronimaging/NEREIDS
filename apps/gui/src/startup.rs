@@ -168,6 +168,7 @@ fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
     check(&mut changed, Results, EnergyEv, (fitted, 16, true));
     check(&mut changed, Analyze, EnergyEv, (current, 16, false));
     masked.dead_pixels = None;
+    crate::walkthrough::surface::window(crate::jobs::snapshot(&masked)());
     run(&mut masked, Selection::Pixel);
     crate::jobs::wait(&mut masked);
     check(&mut masked, Results, TofMicroseconds, (405., 16, true));

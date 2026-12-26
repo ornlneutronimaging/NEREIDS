@@ -211,3 +211,67 @@ pub(crate) fn record_card(ctx: &egui::Context, card: egui::Rect) {
 pub(crate) fn record_plot(ctx: &egui::Context, rect: egui::Rect) {
     record(ctx, |m| m.plot = Some(rect));
 }
+
+pub(crate) fn window(mut s: crate::state::AppState) {
+    use crate::guided::analyze::{Selection, run};
+    use crate::state::{
+        GuidedStep::{Analyze, Results},
+        SpectrumAxis::{EnergyEv, TofMicroseconds},
+    };
+    let e = s.energies.as_ref().unwrap();
+    let window = (e[11].min(e[4]), e[11].max(e[4]));
+    s.fit_energy_range = Some(window);
+    std::sync::Arc::make_mut(s.sample_data.as_mut().unwrap())[[0, 0, 0]] = 1e10;
+    run(&mut s, Selection::Pixel);
+    crate::jobs::wait(&mut s);
+    assert!(s.pixel_fit_result.is_some(), "{}", s.notices.latest.detail);
+    // Counts outside the fit window are zeroed in the report. Give the saved
+    // series its own outlier to test vertical zoom on both pages.
+    let report = s
+        .pixel_fit_result
+        .as_mut()
+        .unwrap()
+        .report
+        .as_mut()
+        .unwrap();
+    let counts = std::sync::Arc::make_mut(report).counts.as_mut().unwrap();
+    std::sync::Arc::make_mut(counts).sample[0] = 10_000_000_000;
+    for step in [Analyze, Results] {
+        for axis in [EnergyEv, TofMicroseconds] {
+            s.guided_step = step;
+            s.analyze_spectrum_axis = axis;
+            let mut view = Harness::builder().build_ui(|ui| {
+                if step == Results {
+                    crate::guided::results::results_step(ui, &mut s)
+                } else {
+                    crate::guided::analyze::analyze_step(ui, &mut s)
+                }
+            });
+            let bounds = || {
+                view.ctx
+                    .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+                    .unwrap()
+            };
+            let b = bounds();
+            let width = if axis == EnergyEv {
+                window.1 - window.0
+            } else {
+                70.
+            };
+            assert!(
+                b.width() < width * 1.3 && b.height() < 1e9,
+                "{step:?} {b:?}"
+            );
+            view.get_by_label("Full range").click_accesskit();
+            view.run_steps(2);
+            let full = view
+                .ctx
+                .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
+                .unwrap();
+            assert!(
+                full.width() > b.width() && full.height() > 1e9,
+                "{step:?} {full:?}"
+            );
+        }
+    }
+}
