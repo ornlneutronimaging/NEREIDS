@@ -780,7 +780,7 @@ fn calibration_edit(gui: &mut Gui) {
         .notices
         .active
         .iter()
-        .find(|n| n.action == Some(crate::notice::Action::Fit))
+        .find(|n| matches!(n.action, Some(crate::notice::Action::Fit(_))))
         .unwrap()
         .summary
         .clone();
