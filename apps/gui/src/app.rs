@@ -190,7 +190,7 @@ impl eframe::App for NereidsApp {
         self.state.file_dialogs.update(&ctx);
         crate::file_dialog::dispatch_results(&mut self.state);
         let editing = ctx
-            .interaction_snapshot(|i| i.dragged.or(i.drag_stopped))
+            .interaction_snapshot(|i| i.dragged.or(i.drag_stopped).or(i.clicked))
             .or_else(|| {
                 ctx.memory(|m| m.focused())
                     .filter(|_| ctx.text_edit_focused())

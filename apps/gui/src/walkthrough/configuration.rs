@@ -271,4 +271,20 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_temperature, fit);
     assert_eq!(gui.state().state.temperature_k, Some(3.));
     shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+
+    let limit = "Limit fit window";
+    gui.get_by_label(limit).click();
+    gui.run_steps(3);
+    let original = gui.state().state.fit_energy_range.unwrap();
+    type_three(gui, "Min");
+    let edited = (3., original.1);
+    assert_ne!(original, edited);
+    assert_eq!(gui.state().state.fit_energy_range, Some(edited));
+    gui.get_by_label(limit).click();
+    gui.run_steps(3);
+    assert_eq!(gui.state().state.fit_energy_range, None);
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(gui.state().state.fit_energy_range, Some(edited));
+    shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
