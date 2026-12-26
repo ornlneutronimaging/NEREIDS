@@ -163,14 +163,17 @@ pub(crate) fn calibrate_pixel(
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
     let progress = &state.progress;
-    let r = nereids_analysis::calibrate_with_cancel(
+    let control = nereids_analysis::RunControl {
+        progress: &|done, total, _| progress.update(done, total),
+        stop: &|| progress.stopped(),
+    };
+    let r = nereids_analysis::calibrate(
         &p.dataset,
         &Target::Pixel(y, x),
         &p.isotopes,
         &p.settings,
         p.calibration.as_ref(),
-        &|done, total, _| progress.update(done, total),
-        &|| progress.stopped(),
+        control,
     )?;
     Ok((
         nereids_analysis::calibration::load(r.calibration.clone())?,
@@ -249,6 +252,11 @@ pub(crate) fn execute(
     selection: Selection,
 ) -> Result<(), nereids_analysis::AnalysisError> {
     let panel = Panel::new(state)?;
+    let progress = &state.progress;
+    let control = nereids_analysis::RunControl {
+        progress: &|done, total, _| progress.update(done, total),
+        stop: &|| progress.stopped(),
+    };
     let target = match selection {
         Selection::Map => {
             let (_, h, w) = panel.dataset.shape();
@@ -262,14 +270,13 @@ pub(crate) fn execute(
                     "No pixels to fit. Check the mask and selected regions.".into(),
                 ));
             }
-            let progress = state.progress.clone();
             let report = nereids_analysis::map(
                 &panel.dataset,
                 &mask,
                 &panel.isotopes,
                 &panel.settings,
                 panel.calibration.as_ref(),
-                &|done, total, _| progress.update(done, total),
+                control,
             )?;
             let message = nereids_analysis::map_failure(&report);
             let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
@@ -325,7 +332,7 @@ pub(crate) fn execute(
         &panel.isotopes,
         &panel.settings,
         panel.calibration.as_ref(),
-        &|done, total, _| state.progress.update(done, total),
+        control,
     )?;
     state.counts_pixel = f.counts.clone();
     let summary = if matches!(

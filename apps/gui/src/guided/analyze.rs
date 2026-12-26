@@ -11,7 +11,7 @@ use crate::widgets::design;
 use crate::widgets::image_view::{
     RoiEditorResult, apply_colormap, data_range, show_image_with_roi_editor,
 };
-use egui_plot::{Line, PlotPoints, PlotTransform, Points, VLine};
+use egui_plot::{PlotPoints, PlotTransform, Points, VLine};
 use image::image_panel;
 use ndarray::Axis;
 use results::{fit_info_button, fit_info_drawer, isotope_track_picker};

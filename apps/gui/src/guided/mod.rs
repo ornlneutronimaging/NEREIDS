@@ -221,7 +221,7 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         crate::jobs::cancel(state);
     }
     crate::edits::banner(state);
-    crate::notice::present(ui, state);
+    ui.scope(|ui| crate::notice::present(ui, state));
     if state.job.as_ref().is_some_and(|j| {
         !matches!(
             j.op,
@@ -311,6 +311,9 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
 
 pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
     use GuidedStep::*;
+    if state.guided_step != Analyze {
+        state.show_analyze_fit_info = false;
+    }
     match state.guided_step {
         Landing | Load | Configure | Normalize => {
             let width = ui.available_width().min(if state.guided_step == Landing {

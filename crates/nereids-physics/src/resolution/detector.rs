@@ -667,16 +667,6 @@ impl DetectorQuadrature {
         resolution: &Resolution,
         edges: &[f64],
         shift: f64,
-    ) -> Result<Self, ResolutionError> {
-        self.translated_response_with_cancel(resolution, edges, shift, &|| false)
-    }
-
-    /// Poll for cancellation during long trial response scans.
-    pub fn translated_response_with_cancel(
-        &self,
-        resolution: &Resolution,
-        edges: &[f64],
-        shift: f64,
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, ResolutionError> {
         if stop() {
