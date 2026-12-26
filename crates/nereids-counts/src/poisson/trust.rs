@@ -201,9 +201,7 @@ impl Region {
                 Ok(v) => v,
                 Err(
                     e @ PoissonError::Model(
-                        CountsError::DerivativeWorker { .. }
-                        | CountsError::PreOriginLimit(_)
-                        | CountsError::Resolution(ResolutionError::Cancelled),
+                        CountsError::DerivativeWorker { .. } | CountsError::PreOriginLimit(_),
                     ),
                 ) => {
                     return Some(Err(e));

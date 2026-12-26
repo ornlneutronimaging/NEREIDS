@@ -396,22 +396,23 @@ pub fn fit<'a>(
     calibration: Option<&Calibration>,
     progress: impl Into<RunControl<'a>>,
 ) -> Result<FitReport, AnalysisError> {
-    check_estimator(dataset, settings, false)?;
-    let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    let RunControl { progress, stop } = progress.into();
-    let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
-    let mut control = settings.control(&notify);
-    control.stop = stop;
-    control.relative_weights = inputs.unweighted();
-    match settings.path {
-        FitPath::Transmission => transmission::fit(
-            &inputs,
-            &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
-                .map_err(|e| transmission::at_bin(&inputs, e))?,
-            &control,
-        ),
-        FitPath::Counts => counts::fit(&inputs, selection, &control),
-    }
+    progress.into().checked(|RunControl { progress, stop }| {
+        check_estimator(dataset, settings, false)?;
+        let inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+        let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
+        let mut control = settings.control(&notify);
+        control.stop = stop;
+        control.relative_weights = inputs.unweighted();
+        match settings.path {
+            FitPath::Transmission => transmission::fit(
+                &inputs,
+                &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+                    .map_err(|e| transmission::at_bin(&inputs, e))?,
+                &control,
+            ),
+            FitPath::Counts => counts::fit(&inputs, selection, &control),
+        }
+    })
 }
 
 pub(super) fn parallel_control<'a>(
@@ -441,6 +442,19 @@ pub fn calibrate<'a>(
     settings: &FitSettings,
     calibration: Option<&Calibration>,
     progress: impl Into<RunControl<'a>>,
+) -> Result<CalibrationReport, AnalysisError> {
+    progress.into().checked(|run| {
+        calibrate_reference(dataset, selection, reference, settings, calibration, run)
+    })
+}
+
+fn calibrate_reference(
+    dataset: &Dataset,
+    selection: &Selection,
+    reference: &Isotopes,
+    settings: &FitSettings,
+    calibration: Option<&Calibration>,
+    RunControl { progress, stop }: RunControl<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
@@ -485,7 +499,6 @@ pub fn calibrate<'a>(
         calibration,
         Operation::Calibration,
     )?;
-    let RunControl { progress, stop } = progress.into();
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = if settings.path == FitPath::Counts
         && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
@@ -529,23 +542,14 @@ pub fn calibrate<'a>(
 }
 
 pub fn map<'a>(
-    dataset: &Dataset,
+    data: &Dataset,
     mask: &ndarray::Array2<bool>,
     isotopes: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
-    progress: impl Into<RunControl<'a>>,
+    run: impl Into<RunControl<'a>>,
 ) -> Result<MapReport, AnalysisError> {
-    map_with_region(
-        dataset,
-        mask,
-        isotopes,
-        settings,
-        calibration,
-        progress,
-        None,
-    )
-    .map(|(map, _)| map)
+    map_with_region(data, mask, isotopes, settings, calibration, run, None).map(|(map, _)| map)
 }
 
 pub fn map_with_region<'a>(
@@ -557,32 +561,38 @@ pub fn map_with_region<'a>(
     progress: impl Into<RunControl<'a>>,
     excluded: Option<&ndarray::Array3<bool>>,
 ) -> Result<(MapReport, RegionalFit), AnalysisError> {
-    let progress = progress.into();
-    if excluded
-        .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
-    {
-        return Err(AnalysisError::Input(
-            "Match the exclusion mask to the transmission cube.".into(),
-        ));
-    }
-    let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
-    if !excluded.is_some_and(|cube| cube.outer_iter().any(|bin| coords.iter().any(|&p| bin[p]))) {
-        check_estimator(dataset, settings, true)?;
-    }
-    let mut inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
-    if coords.is_empty() {
-        Arc::make_mut(&mut inputs.provenance).warnings.clear();
-    }
-    let mut out = crate::report::empty_map(&inputs, &coords);
+    let mut partial = None;
     let mut region = RegionalFit::default();
-    if !coords.is_empty() {
-        match settings.path {
-            FitPath::Transmission => {
-                region = transmission::map(&inputs, &coords, progress, &mut out, excluded)?
-            }
-            FitPath::Counts => counts::map(&inputs, &coords, progress, &mut out)?,
+    let result = progress.into().checked(|run| {
+        if excluded
+            .is_some_and(|m| settings.path != FitPath::Transmission || m.dim() != dataset.shape())
+        {
+            return Err(AnalysisError::Input(
+                "Match the exclusion mask to the transmission cube.".into(),
+            ));
         }
+        let coords = dataset::selected_pixels(dataset, &Selection::Map(mask.clone()))?;
+        if !excluded.is_some_and(|cube| cube.outer_iter().any(|bin| coords.iter().any(|&p| bin[p])))
+        {
+            check_estimator(dataset, settings, true)?;
+        }
+        let mut inputs = Inputs::new(dataset, isotopes, settings, calibration)?;
+        if coords.is_empty() {
+            Arc::make_mut(&mut inputs.provenance).warnings.clear();
+        }
+        let out = partial.insert(crate::report::empty_map(&inputs, &coords));
+        match settings.path {
+            _ if coords.is_empty() || (run.stop)() => Ok(()),
+            FitPath::Transmission => {
+                transmission::map(&inputs, &coords, run, out, excluded).map(|r| region = r)
+            }
+            FitPath::Counts => counts::map(&inputs, &coords, run, out),
+        }
+    });
+    if !matches!(result, Err(AnalysisError::Cancelled)) {
+        result?;
     }
+    let mut out = partial.ok_or(AnalysisError::Cancelled)?;
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);

@@ -18,7 +18,7 @@ pub struct FitControl<'a> {
     pub relative_weights: bool,
     /// Map and counts calibration worker limit, falling back to RAYON_NUM_THREADS or one.
     pub threads: Option<usize>,
-    /// A silent cancellation check safe to poll from derivative or pixel workers.
+    /// A silent worker poll that must keep returning true after the first true result.
     pub stop: &'a (dyn Fn() -> bool + Sync),
     /// Receives the cumulative iteration, objective and largest fractional parameter change.
     pub progress: &'a dyn Fn(usize, f64, f64) -> bool,
@@ -75,6 +75,11 @@ impl FitControl<'_> {
         let max_iterations = self.max_iterations;
         let requested = self.stop;
         let stopped = || stop.load(Ordering::Relaxed) || requested();
+        let mut store = |i, result| {
+            if !stopped() {
+                store(i, result);
+            }
+        };
         let cancelled = |_, _, _| stopped();
         let relative_weights = self.relative_weights;
         let local = || FitControl {

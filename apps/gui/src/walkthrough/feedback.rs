@@ -505,10 +505,13 @@ fn responsive_file_jobs() {
     ready.recv().unwrap();
     gui.step();
     assert!(gui.state().state.job.is_some());
-    gui.get_by_label("Running");
+    gui.get_by_label("Running").click();
+    gui.run_steps(2);
+    gui.get_by_label("Running: Load NeXus");
     assert!(crate::jobs::cancel(&mut gui.state_mut().state));
     gui.run_steps(2);
-    gui.get_by_label_contains("Stopping");
+    gui.get_by_label("Stopping: Load NeXus");
+    gui.state_mut().state.notices.details = None;
     assert!(gui.query_by_label("✓ Ready").is_none());
     let s = &mut gui.state_mut().state;
     crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
