@@ -665,6 +665,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert_eq!(state.display_pixel(), Some((0, 1)));
     assert!(state.selected_roi.is_none());
     assert!(crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, 0, 1).is_some());
+    surface::off_page_refit(&mut gui);
     step(&mut gui, GuidedStep::Results);
     tools::density_exports(&mut gui, &dir);
 }

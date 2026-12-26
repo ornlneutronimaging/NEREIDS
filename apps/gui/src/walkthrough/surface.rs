@@ -320,6 +320,29 @@ pub(super) fn loading(gui: &mut Gui) {
     feedback::settle(gui);
 }
 
+pub(super) fn off_page_refit(gui: &mut Gui) {
+    use crate::guided::analyze::{Selection, run};
+    let s = &mut gui.state_mut().state;
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 2,
+    });
+    gui.run_steps(2);
+    let warning = "Analyze · Regions changed since this fit.";
+    gui.get_by_label_contains(warning);
+    let s = &mut gui.state_mut().state;
+    run(s, Selection::Map);
+    assert!(s.is_fitting);
+    s.guided_step = GuidedStep::Configure;
+    feedback::settle(gui);
+    gui.run_steps(2);
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
+    assert_eq!(crate::edits::stale(&gui.state().state), None);
+    assert!(gui.query_by_label_contains(warning).is_none());
+}
+
 pub(super) fn refit_warning(gui: &mut Gui) {
     use crate::{edits, guided::analyze::Selection};
     let s = &mut gui.state_mut().state;
@@ -463,14 +486,17 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     s.open_beam_data = None;
     s.analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
     s.analyze_tof_slice_index = 7;
-    let mut page = egui_kittest::Harness::builder().build_ui(|ui| {
+    let mut page = Harness::builder().with_step_dt(0.02).build_ui(|ui| {
         crate::guided::results::results_step(ui, &mut s);
         let (a, b) = samples(ui);
         assert!(a[0].is_nan() && b[0].is_nan());
         assert_eq!(a[6], 0.);
     });
-    page.get_by_label("Full range").click_accesskit();
+    page.get_by_label("Full range");
+    page.get_by_label("Measured spectrum").click();
+    page.get_by_label("Measured spectrum").click();
     page.run_steps(3);
+    page.get_by_label("Fit window");
     let full = page
         .ctx
         .data(|d| d.get_temp::<egui_plot::PlotBounds>(egui::Id::new("spectrum bounds")))
