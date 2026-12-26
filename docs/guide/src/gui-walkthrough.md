@@ -114,7 +114,8 @@ Esc cancels a running job.
 
 **Single fit** shows the pixel or region saved with the fit, even after
 you edit or delete a rectangle. **Analyze** previews the current selection.
-If the grid changes, Results labels the data shown without the stored curve.
+If the grid changes, **Single fit** labels the data shown without the stored curve.
+Excluded bins show the original counts when available and a gap otherwise.
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
 standard errors. A positive standard error sets the last displayed decimal

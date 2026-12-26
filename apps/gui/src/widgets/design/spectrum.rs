@@ -117,6 +117,7 @@ pub(crate) fn build_fit_lines(
     x_values: &[f64],
     fitted: &[f64],
     width: f32,
+    series: q::Series,
 ) -> Vec<Line<'static>> {
     if fitted.len() != x_values.len() {
         return Vec::new();
@@ -133,7 +134,8 @@ pub(crate) fn build_fit_lines(
         } else if !points.is_empty() {
             let segment = std::mem::take(&mut points);
             lines.push(
-                Line::new(q::Series::Fit.name(), segment)
+                Line::new(series.name(), segment)
+                    .style(series.style())
                     .width(width)
                     .color(color),
             );

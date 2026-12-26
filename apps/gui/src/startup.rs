@@ -366,39 +366,7 @@ fn fits_embedded_project_in_both_panels() {
         path.provenance.settings
     );
 
-    state.guided_step = crate::state::GuidedStep::Results;
-    state.map_cursor = None;
-    state.rois.clear();
-    state.selected_roi = None;
-    state.selected_pixel = Some((0, 0));
-    for reopen in [false, true] {
-        if reopen {
-            let edited = temp.path().join("edited.nrd.h5");
-            crate::project::on_save_project_picked(
-                state,
-                edited.clone(),
-                crate::state::SaveDataMode::Embedded,
-            );
-            crate::jobs::wait(state);
-            crate::project::load_project_from_path(state, &edited);
-            crate::jobs::wait(state);
-            assert!(state.rois.is_empty());
-        }
-        state.guided_step = crate::state::GuidedStep::Results;
-        use egui_kittest::kittest::Queryable;
-        for tab in [0, 1, 2, 3] {
-            state.results_tab = tab;
-            let page = egui_kittest::Harness::builder().build_ui(|ui| {
-                crate::guided::results::results_step(ui, state);
-                if tab == 0 {
-                    let plot = ui
-                        .data(|d| d.get_temp::<(f64, usize, bool)>(egui::Id::new("spectrum grid")));
-                    assert!(plot.unwrap().2, "stored regional curve missing");
-                }
-            });
-            page.get_by_label("Fitted · Region y:0-0 x:0-0");
-        }
-    }
+    crate::walkthrough::surface::regional(crate::jobs::snapshot(state)(), temp.path());
     state.pixel_fit_result.as_mut().unwrap().report = None;
     assert!(state.spatial_result.is_some() && state.export_kind().is_none());
     let out = tempfile::tempdir().unwrap();
