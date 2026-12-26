@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Desktop reference calibration uses the drawn regions, falling back to the
+  selected pixel only when no region is drawn. It holds the entered Moderator
+  shape unless **Also fit the pulse shape** is selected.
 - Oversized Moderator trials can stop before evaluating millions of bin
   probabilities. The response size limit is unchanged.
 - The desktop labels both density errors and the refit target, records the

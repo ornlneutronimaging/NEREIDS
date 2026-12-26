@@ -439,7 +439,7 @@ pub fn markdown() -> String {
         (
             "Calibration",
             format!(
-                "time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference free-gas effective temperature and each density separately and hold them fixed",
+                "The desktop uses the drawn regions or, if none, the selected pixel. Time origin {} within ±{t_radius} µs of the entered value; flight path within ±{l_percent} %; pulse family as chosen with its documented bounds; enter reference free-gas effective temperature and each density separately and hold them fixed",
                 status(time)
             ),
             "GUI only",
@@ -460,7 +460,7 @@ pub fn markdown() -> String {
         (
             "Moderator calibration",
             format!(
-                "prompt slope {slope_rate}, intercept {intercept}, positive prompt rate throughout the grid, storage rate {beta}, fraction {fraction}, burst σ {burst} µs, channel FWHM {channel} µs"
+                "The desktop holds the entered shape unless **Also fit the pulse shape** is selected. Python and MCP fit all six parameters by default. When fitted, prompt slope {slope_rate}, intercept {intercept}, positive prompt rate throughout the grid, storage rate {beta}, fraction {fraction}, burst σ {burst} µs, channel FWHM {channel} µs"
             ),
             "—",
         ),

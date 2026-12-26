@@ -160,7 +160,7 @@ fn submit(s: &mut AppState, op: Operation, root: &std::path::Path) {
                 }
             }
             Calibrate => {
-                if let Err(e) = guided::analyze::calibrate_pixel(s) {
+                if let Err(e) = guided::analyze::calibrate_reference(s) {
                     s.notices.analysis(op, e);
                 }
             }

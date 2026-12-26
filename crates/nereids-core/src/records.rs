@@ -283,6 +283,9 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    /// Reference selection and unmasked pixel count at calibration time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_selection: Option<(Selection, usize)>,
     #[serde(default)]
     pub region_warning: Option<String>,
     #[serde(default)]

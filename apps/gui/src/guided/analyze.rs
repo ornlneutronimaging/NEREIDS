@@ -20,7 +20,7 @@ use ticks::{draw_aligned_tick_row, draw_dragged_resonance_ruler};
 
 use std::sync::Arc;
 
-pub(crate) use run::{Selection, calibrate_pixel, map_pixel, run};
+pub(crate) use run::{Selection, calibrate_reference, map_pixel, run};
 
 struct TickRow<'a> {
     z: u32,
@@ -395,20 +395,33 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
+const SHAPE_ADVICE: &str = "Turn off “Also fit the pulse shape” or use a region with more counts.";
+
+pub(crate) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     ui.label("Load a reference as the sample and enter its known composition. After calibration, load the measurement.");
-    if let Some(sample) = &state.sample_data {
+    if state.rois.is_empty()
+        && let Some(sample) = &state.sample_data
+    {
         let (_, height, width) = sample.dim();
-        let (y, x) = state.selected_pixel.get_or_insert((height / 2, width / 2));
-        ui.horizontal(|ui| {
-            design::field(ui, "Row", "", "", |ui| {
-                ui.add(q::NUMBER.input(y).range(0..=height.saturating_sub(1)))
+        if state.selected_pixel.is_none() && ui.button("Use center pixel").clicked() {
+            state.selected_pixel = Some((height / 2, width / 2));
+        }
+        if let Some((y, x)) = &mut state.selected_pixel {
+            ui.horizontal(|ui| {
+                design::field(ui, "Row", "", "", |ui| {
+                    ui.add(q::NUMBER.input(y).range(0..=height.saturating_sub(1)))
+                });
+                design::field(ui, "Column", "", "", |ui| {
+                    ui.add(q::NUMBER.input(x).range(0..=width.saturating_sub(1)))
+                });
             });
-            design::field(ui, "Column", "", "", |ui| {
-                ui.add(q::NUMBER.input(x).range(0..=width.saturating_sub(1)))
-            });
-        });
+        }
     }
+    let selection = run::reference_selection(state);
+    match &selection {
+        Ok(target) => ui.label(format!("Use · {}", run::reference_name(target))),
+        Err(e) => ui.label(e.summary()),
+    };
     crate::panel_settings::initialize(state);
     ui.label(state.fit_label());
     let panel = if state.fit_input == FitInput::RawCounts {
@@ -454,6 +467,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if !complete {
         ui.label("Enter the reference free-gas effective temperature and each reference density.");
     }
+    let moderator = run::moderator(state);
     let settings = if state.fit_input == FitInput::RawCounts {
         &mut state.counts_settings.spectrum
     } else {
@@ -461,6 +475,13 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     };
     ui.checkbox(&mut settings.calibrate_time_zero, q::CALIBRATE_ORIGIN);
     ui.checkbox(&mut settings.calibrate_flight_path, q::CALIBRATE_PATH);
+    if moderator {
+        ui.checkbox(
+            &mut settings.calibrate_moderator,
+            "Also fit the pulse shape",
+        );
+    }
+    let fit_shape = moderator && settings.calibrate_moderator;
     if let Some(reason) =
         nereids_analysis::FlightPathReason::Calibration.missing(state.fit_geometry())
     {
@@ -471,16 +492,20 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     }
     if crate::theme::control(
         ui,
-        state.job.is_none() && !state.response_missing() && complete && !state.missing_pair(),
-        egui::Button::new("Calibrate reference pixel"),
+        selection.is_ok()
+            && state.job.is_none()
+            && !state.response_missing()
+            && complete
+            && !state.missing_pair(),
+        egui::Button::new("Calibrate reference"),
     )
     .clicked()
     {
-        crate::jobs::start(state, crate::notice::Operation::Calibrate, |state| {
+        crate::jobs::start(state, crate::notice::Operation::Calibrate, move |state| {
             if state.input_mode == InputMode::TransmissionTiff {
                 super::normalize::prepare_transmission(state);
             }
-            match calibrate_pixel(state) {
+            match calibrate_reference(state) {
                 Ok((c, quality)) => {
                     let (label, value) = match quality.statistic {
                         nereids_analysis::Statistic::ChiSquare(v) => (q::CHI_SQUARE, v),
@@ -493,6 +518,12 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
                     ));
                     state.apply_calibration(c, Some(quality));
                 }
+                Err(e) if fit_shape => state.notices.error(
+                    crate::notice::Operation::Calibrate,
+                    format!("{} {SHAPE_ADVICE}", e.summary()),
+                    e.detail(),
+                    Some(crate::notice::Action::Inputs),
+                ),
                 Err(e) => state
                     .notices
                     .analysis(crate::notice::Operation::Calibrate, e),
@@ -505,6 +536,9 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(c) = &state.calibration {
         let report = state.calibration_report.as_ref();
         if let Some(r) = report {
+            if let Some(target) = &r.reference_selection {
+                ui.label(format!("Calibrated · {}", run::reference_name(target)));
+            }
             if r.errors_conditional {
                 results::conditional_errors(ui, &r.bound_parameters.join(", "));
             }
@@ -524,6 +558,15 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         if let Some(r) = report
             && r.termination == "roundoff"
         {
+            if r.provenance.as_ref().is_some_and(|p| {
+                p.settings.spectrum.calibrate_moderator
+                    && matches!(
+                        p.settings.instrument,
+                        Some(nereids_analysis::TransmissionInstrument::Moderator { .. })
+                    )
+            }) {
+                ui.label(SHAPE_ADVICE);
+            }
             ui.label(
                 r.stop_message
                     .as_deref()

@@ -145,7 +145,43 @@ impl Panel {
     }
 }
 
-pub(crate) fn calibrate_pixel(
+pub(super) fn reference_name((target, pixels): &(Target, usize)) -> String {
+    match target {
+        Target::Region(_) if *pixels == 1 => "Region (1 pixel)".into(),
+        Target::Region(_) => format!("Region ({pixels} pixels)"),
+        _ => super::results::selection_name(target),
+    }
+}
+
+pub(super) fn reference_selection(
+    state: &AppState,
+) -> Result<(Target, usize), nereids_analysis::AnalysisError> {
+    if state.rois.is_empty() {
+        return state
+            .selected_pixel
+            .map(|(y, x)| (Target::Pixel(y, x), 1))
+            .ok_or_else(crate::notice::operation::missing_reference_selection);
+    }
+    let (_, h, w) = state
+        .sample_data
+        .as_ref()
+        .map(|s| s.dim())
+        .or_else(|| state.normalized.as_ref().map(|n| n.transmission.dim()))
+        .ok_or_else(crate::notice::operation::missing_spectrum)?;
+    let target = selected_region(state);
+    let mask = nereids_analysis::region_mask((h, w), &target, state.dead_pixels.as_ref())?;
+    Ok((target, mask.iter().filter(|&&v| v).count()))
+}
+
+pub(super) fn moderator(state: &AppState) -> bool {
+    state.resolution_enabled
+        && matches!(
+            state.resolution_mode,
+            crate::state::ResolutionMode::Moderator { .. }
+        )
+}
+
+pub(crate) fn calibrate_reference(
     state: &AppState,
 ) -> Result<(Calibration, nereids_analysis::CalibrationReport), nereids_analysis::AnalysisError> {
     use nereids_analysis::AnalysisError;
@@ -154,27 +190,39 @@ pub(crate) fn calibrate_pixel(
     {
         return Err(AnalysisError::Geometry(reason.into()));
     }
-    let (y, x) = state
-        .selected_pixel
-        .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
+    let selection = reference_selection(state)?;
     if let Some(reason) = crate::guided::normalize::exposure_required(state) {
         return Err(AnalysisError::Input(reason.into()));
     }
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
+    if moderator(state) {
+        // Explicit geometry holds the entered shape. With no slots the
+        // reference defaults free the shape along with the geometry.
+        p.calibration = None;
+        p.settings.instrument = Some(state.resolution_mode.instrument().ok_or_else(|| {
+            AnalysisError::Input(crate::notice::operation::MISSING_MODERATOR.into())
+        })?);
+        p.settings.time_zero_us = None;
+        p.settings.flight_path_m = None;
+        if !p.settings.spectrum.calibrate_moderator {
+            crate::panel_settings::sync_geometry(&mut p.settings, true, p.dataset.geometry);
+        }
+    }
     let progress = &state.progress;
     let control = nereids_analysis::RunControl {
         progress: &|done, total, _| progress.update(done, total),
         stop: &|| progress.stopped(),
     };
-    let r = nereids_analysis::calibrate(
+    let mut r = nereids_analysis::calibrate(
         &p.dataset,
-        &Target::Pixel(y, x),
+        &selection.0,
         &p.isotopes,
         &p.settings,
         p.calibration.as_ref(),
         control,
     )?;
+    r.reference_selection = Some(selection);
     Ok((
         nereids_analysis::calibration::load(r.calibration.clone())?,
         r,

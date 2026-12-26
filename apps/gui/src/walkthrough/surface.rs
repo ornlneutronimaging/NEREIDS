@@ -603,7 +603,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
         .iter()
         .any(|e| e.message.contains("sample/open beam exposure ratio = 2.5"));
     input.set_counts_charge_ratio_override(None);
-    let err = crate::guided::analyze::calibrate_pixel(&input).unwrap_err();
+    let err = crate::guided::analyze::calibrate_reference(&input).unwrap_err();
     let missing = err.summary();
     input.notices.analysis(
         Calibrate,
@@ -724,4 +724,76 @@ pub(crate) fn map_exposure(input: &crate::state::AppState) {
             crate::guided::normalize::normalize_data(&mut s);
         }
     }
+}
+
+pub(crate) fn reference_selection(mut s: crate::state::AppState) {
+    use crate::guided::analyze::{calibrate_reference, reference};
+    use nereids_analysis::{Param, TransmissionInstrument::Moderator};
+    use std::sync::Arc;
+    s.resolution_mode = crate::state::ResolutionMode::Moderator {
+        shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
+        grid: (0.001, 1000., 4, 16),
+    };
+    s.set_response(Some(true));
+
+    s.selected_pixel = None;
+    assert!(
+        calibrate_reference(&s)
+            .unwrap_err()
+            .summary()
+            .contains("region or select a pixel")
+    );
+    let n = s.normalized.as_ref().unwrap();
+    let expand =
+        |a: &ndarray::Array3<f64>| Arc::new(a.broadcast((a.dim().0, 1, 3)).unwrap().to_owned());
+    s.sample_data = Some(expand(&n.transmission));
+    s.normalized = Some(Arc::new(crate::state::NormalizedData {
+        transmission: s.sample_data.clone().unwrap(),
+        uncertainty: expand(&n.uncertainty),
+    }));
+    s.selected_pixel = Some((0, 0));
+    s.dead_pixels = Some(ndarray::array![[true, false, false]]);
+    s.rois = vec![
+        crate::state::RoiSelection {
+            y_start: 0,
+            y_end: 1,
+            x_start: 0,
+            x_end: 3
+        };
+        2
+    ];
+    let mut page = Harness::builder().build_ui_state(reference, s);
+    page.get_by_label("Use · Region (2 pixels)");
+    let fit = |page: &mut Harness<crate::state::AppState>| {
+        page.get_by_label("Calibrate reference").click_accesskit();
+        page.run_steps(2);
+        crate::jobs::wait(page.state_mut());
+    };
+    fit(&mut page);
+    let s = page.state_mut();
+    let r = s.calibration_report.as_ref().unwrap();
+    assert!(r.region_warning.is_some());
+    assert_eq!(
+        r.provenance.as_ref().unwrap().settings.instrument,
+        s.resolution_mode.instrument()
+    );
+    s.rois.clear();
+    s.selected_pixel = Some((0, 1));
+    page.run_steps(2);
+    page.get_by_label("Use · Pixel (0, 1)");
+    page.get_by_label("Calibrated · Region (2 pixels)");
+    page.get_by_label("Also fit the pulse shape")
+        .click_accesskit();
+    page.run_steps(2);
+    fit(&mut page);
+    let r = page.state().calibration_report.as_ref().unwrap();
+    let instrument = &r.provenance.as_ref().unwrap().settings.instrument;
+    assert!(
+        matches!(instrument, Some(Moderator { shape, .. }) if shape.iter().all(|p| matches!(p, Param::Free { .. })))
+    );
+    page.state_mut().dead_pixels = Some(ndarray::array![[true, true, true]]);
+    page.run_steps(2);
+    fit(&mut page);
+    let msg = &page.state().notices.latest.summary;
+    assert!(msg.contains("more counts"), "{msg}");
 }
