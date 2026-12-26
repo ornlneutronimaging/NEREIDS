@@ -38,6 +38,10 @@ Check these files from the workspace root.
 - `README.md` uses the workspace version in the Rust installation command.
 - `CITATION.cff` supplies the version and date for both packages through the GUI symlink.
 - `CHANGELOG.md` holds the 0.4.0 notes under `[0.4.0] - Unreleased` until release preparation.
+- Write `.github/release-notes/<tag>.md` for each candidate. Stable tags use
+  that file if present or the matching changelog section. Check the final
+  text with `python3 scripts/release_notes.py "$TAG"` before tagging.
+  Zenodo archives it at publication.
 
 Preserve fixture versions and historical references. Update the Homebrew
 template version and checksum together after verifying the stable DMG digest.
@@ -145,26 +149,24 @@ Or check status without blocking:
 gh run list --workflow=publish.yml --limit 3
 ```
 
-The `release-tag` job validates the tag and package versions. Candidate tags
-run CI and the four artifact builds, and attach the artifacts to a GitHub
+Before builds, `release-tag` checks versions and release text. A stable tag
+needs one dated changelog heading matching `date-released` in `CITATION.cff`.
+Candidate tags run CI and the four artifact builds, and attach the artifacts to a GitHub
 prerelease. Stable tags enable all publication jobs in the
 [workflow](../../../.github/workflows/publish.yml).
 
-1. `build-wheels` — Python library wheels for Linux x86_64, macOS arm64,
-   Windows. Windows is `continue-on-error: true` (HDF5 static-link can
-   fail there); a Windows failure is *not* a blocker.
+1. `build-wheels` — required library wheels for Linux x86_64, macOS arm64 and Windows x86_64.
 2. `build-sdist` — source distribution.
 3. `build-gui` — GUI wheels for Linux + macOS.
-4. `build-macos-app` — macOS `.app` bundle + DMG via `cargo bundle`.
-5. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
-6. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
-7. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
+4. `build-macos-app` — signs the app and verifies it on the mounted DMG.
+5. `github-release` — checks all builds, uploads the prepared text and files
+   to a draft, verifies the inventory and publishes it before the registries.
+6. `publish-pypi` — uploads `nereids` to PyPI (env: `pypi`).
+7. `publish-gui-pypi` — uploads `nereids-gui` to PyPI (env: `pypi-gui`).
+8. `publish-crates` — publishes `endf-mat`, `nereids-core`, `nereids-endf`,
    `nereids-physics`, `nereids-io`, `nereids-counts`, `nereids-transmission`,
    then `nereids-analysis`.
    `nereids-testref` is development-only. The Python binding and GUI ship as wheels.
-8. `github-release` — creates the GitHub Release with all artifacts and
-   `generate_release_notes: true` (auto-fills from merged PRs since the
-   previous tag).
 9. `update-homebrew` — bumps version + sha256 in the tap repo's
    `Casks/nereids.rb`. Skipped for prereleases (`rc`/`alpha`/`beta`).
 
@@ -188,10 +190,9 @@ gh release view v<NEW> >/dev/null 2>&1 && echo OK || echo MISSING
 
 ## Step 9: Stable release housekeeping
 
-1. **Visual check** of the GitHub Release page — confirm the auto-generated
-   notes captured the expected PRs and the release-asset list contains
-   wheels (Linux+macOS+Win), sdist, GUI wheels (Linux+macOS), and the
-   macOS DMG.
+1. **Visual check** — compare the GitHub release body with the prepared
+   text. Verify the three library platforms, source archive, both desktop
+   wheels and the macOS DMG.
 2. **Docs site rebuilt.** The `docs.yml` workflow re-runs on every push to
    `main`, so the release commit (Step 6) auto-triggers a Pages rebuild.
    Confirm at `https://ornlneutronimaging.github.io/NEREIDS/`:
@@ -223,11 +224,8 @@ Present a concise summary table to the user:
 | Homebrew tap | ✓ | https://github.com/ornlneutronimaging/homebrew-nereids |
 
 Pipeline: [run #N](https://github.com/ornlneutronimaging/NEREIDS/actions/runs/<id>)
-Release notes auto-generated from PRs since v<PREV>.
+Release notes checked against <source file>.
 ```
-
-If a Windows wheel build failed (`continue-on-error: true`), note it
-explicitly so the user can decide whether to investigate or accept.
 
 ## Failure modes & remediation
 
