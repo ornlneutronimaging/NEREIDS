@@ -38,7 +38,6 @@ TabulatedResolution
 # Trace-detectability API — used in quickstart-python.md but not given a
 # dedicated section in the curated python-api.md narrative.
 # ---------------------------------------------------------------------------
-trace_detectability
 trace_detectability_survey
 TraceDetectabilityReport
 

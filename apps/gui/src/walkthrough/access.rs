@@ -20,10 +20,19 @@ pub(super) fn contracts() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../CITATION.cff");
     if root.exists() || root.with_file_name(".git").exists() {
         let text = std::fs::read_to_string(root).unwrap();
-        let expected = "Chen Zhang, Jean-Christophe Bilheux, Shiming Tang, Hassina Bilheux (2026). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System. https://doi.org/10.5281/zenodo.18973054";
-        assert_eq!(crate::citation::format(&text).as_deref(), Some(expected));
+        let expected = crate::citation::format(&text).unwrap();
+        assert!(
+            expected.starts_with(
+                "Chen Zhang, Jean-Christophe Bilheux, Shiming Tang, Hassina Bilheux ("
+            )
+        );
+        assert!(expected.ends_with("). NEREIDS: Neutron Resonance Resolved Imaging Data Analysis System. https://doi.org/10.5281/zenodo.18972185"));
         assert_eq!(env!("NEREIDS_CITATION"), expected);
     }
+    assert_eq!(
+        crate::citation::format(&cff.replace("date-released: 2026-01-01\n", "")).unwrap(),
+        "Team (unreleased). Example. https://doi.org/10.1000/release"
+    );
     assert_eq!(
         crate::citation::format(cff).unwrap(),
         "Team (2026). Example. https://doi.org/10.1000/release"

@@ -88,7 +88,8 @@ isotope and section. They never reorder energy points.
 
 ## Forward Modeling
 
-Forward models and detectability calculations require an instrument response.
+`forward_model` and `trace_detectability` use a free-gas effective temperature of
+293.6 K if you omit `temperature_k`. Both require an instrument response.
 Pass `resolution="none"` to omit instrument broadening explicitly. A Gaussian needs all three of `flight_path_m`, `delta_t_us` and `delta_l_m` even when `delta_e_us` is supplied. Prediction arrays and detectability reports record the response in `.provenance`.
 
 Copies and full reshapes of predictions and cross sections retain provenance.

@@ -392,7 +392,7 @@ pub fn markdown() -> String {
         (
             "Free-gas effective temperature",
             format!(
-                "supply a value in K, fixed unless varied, with free bounds [{} K, {}]. If a free temperature ends at or within one standard error of its lower limit, the fit retries once from 293.6 K within the supplied bounds using the remaining iterations and keeps the retry only if it fits the data better.",
+                "for fits, maps and calibration, supply a value in K, fixed unless varied, with free bounds [{} K, {}]. If a free temperature ends at or within one standard error of its lower limit, the fit retries once from 293.6 K within the supplied bounds using the remaining iterations and keeps the retry only if it fits the data better.",
                 bound(temp_low),
                 bound(temp_high)
             ),
@@ -483,7 +483,7 @@ pub fn markdown() -> String {
         ),
         (
             "Predictions and detectability",
-            "choose an instrument response, including None for no broadening".into(),
+            format!("default {TEMPERATURE_K} K for `forward_model` and `trace_detectability`. Choose an instrument response, including `resolution=\"none\"` for no instrument broadening."),
             "none unless chosen",
         ),
         (

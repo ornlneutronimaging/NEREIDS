@@ -76,8 +76,13 @@ pub(crate) fn format(cff: &str) -> Option<String> {
     if names.is_empty() {
         return None;
     }
-    let year = root.get("date-released")?.get(..4)?;
-    year.parse::<u16>().ok()?;
+    let year = if let Some(date) = root.get("date-released") {
+        let year = date.get(..4)?;
+        year.parse::<u16>().ok()?;
+        year
+    } else {
+        "unreleased"
+    };
     let title = root.get("title")?;
     let mut primary = root.get("doi").copied();
     let mut concept = root.get("concept-doi").copied();
