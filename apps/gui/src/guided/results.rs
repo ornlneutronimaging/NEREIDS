@@ -13,6 +13,9 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         let (h, w) = map.converged_map.dim();
         state.map_cursor = Some((h / 2, w / 2));
     }
+    if state.results_tab == 4 && state.spatial_result.is_none() {
+        state.results_tab = 0;
+    }
     let format = state.export_kind();
     state.notices.active.retain(
         |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
@@ -262,7 +265,11 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     })
             });
         } else {
-            ui.label("Select a fitted pixel to view residuals.");
+            ui.label(if state.inspecting_map() {
+                "Select a fitted pixel to view residuals."
+            } else {
+                "Residuals unavailable for this fit."
+            });
         }
         return;
     }

@@ -225,17 +225,6 @@ pub(crate) fn window(mut s: crate::state::AppState) {
     run(&mut s, Selection::Pixel);
     crate::jobs::wait(&mut s);
     assert!(s.pixel_fit_result.is_some(), "{}", s.notices.latest.detail);
-    // Counts outside the fit window are zeroed in the report. Give the saved
-    // series its own outlier to test vertical zoom on both pages.
-    let report = s
-        .pixel_fit_result
-        .as_mut()
-        .unwrap()
-        .report
-        .as_mut()
-        .unwrap();
-    let counts = std::sync::Arc::make_mut(report).counts.as_mut().unwrap();
-    std::sync::Arc::make_mut(counts).sample[0] = 10_000_000_000;
     for step in [Analyze, Results] {
         for axis in [EnergyEv, TofMicroseconds] {
             s.guided_step = step;
@@ -306,4 +295,117 @@ pub(super) fn loading(gui: &mut Gui) {
     s.map_cursor = Some((0, 0));
     gui.run_steps(2);
     feedback::settle(gui);
+}
+pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
+    use crate::state::{GuidedStep::*, SaveDataMode};
+    use egui_kittest::kittest::Queryable;
+    use std::sync::Arc;
+    let pair = |a: &ndarray::Array3<f64>, v: f64| {
+        let b = ndarray::Array3::from_elem(a.dim(), v);
+        Arc::new(ndarray::concatenate(ndarray::Axis(2), &[a.view(), b.view()]).unwrap())
+    };
+    s.spatial_result = None;
+    s.counts_spatial = None;
+    s.map_cursor = None;
+    s.sample_data = Some(pair(s.sample_data.as_ref().unwrap(), 90.));
+    s.open_beam_data = Some(pair(s.open_beam_data.as_ref().unwrap(), 110.));
+    Arc::make_mut(s.sample_data.as_mut().unwrap())[[6, 0, 0]] = 0.;
+    let n = s.normalized.as_ref().unwrap();
+    s.normalized = Some(Arc::new(crate::state::NormalizedData {
+        transmission: pair(&n.transmission, 90. / 110.),
+        uncertainty: pair(&n.uncertainty, 0.1),
+    }));
+    let e = s.energies.as_ref().unwrap();
+    s.fit_energy_range = Some((e[4].min(e[11]), e[4].max(e[11])));
+    crate::guided::analyze::run(&mut s, crate::guided::analyze::Selection::Region);
+    crate::jobs::wait(&mut s);
+    s.rois.clear();
+    s.selected_roi = None;
+    s.selected_pixel = Some((0, 1));
+    for reopen in [false, true] {
+        if reopen {
+            let edited = dir.join("edited.nrd.h5");
+            crate::project::on_save_project_picked(&mut s, edited.clone(), SaveDataMode::Embedded);
+            crate::jobs::wait(&mut s);
+            s = Default::default();
+            crate::project::load_project_from_path(&mut s, &edited);
+            crate::jobs::wait(&mut s);
+            assert!(s.rois.is_empty());
+            s.selected_pixel = Some((0, 1));
+        }
+        s.guided_step = Results;
+        s.show_analyze_fit_info = true;
+        for tab in [0, 1, 2, 3, 4] {
+            s.results_tab = tab;
+            let page = egui_kittest::Harness::builder().build_ui(|ui| {
+                crate::guided::guided_content(ui, &mut s);
+                if tab == 0 {
+                    let (a, b) = samples(ui);
+                    assert_eq!((a[0], b[0], a[6], b[6]), (50., 100., 0., 100.));
+                    assert!(curve(ui));
+                    assert!(!s.show_analyze_fit_info);
+                }
+            });
+            page.get_by_label("Fitted · Region y:0-0 x:0-0");
+        }
+        assert_eq!(s.results_tab, 0);
+        s.guided_step = Analyze;
+        let next = std::cell::Cell::new(false);
+        let mut view = egui_kittest::Harness::builder().build_ui(|ui| {
+            if next.get() {
+                s.selected_pixel = Some((0, 0));
+            }
+            crate::guided::analyze::analyze_step(ui, &mut s);
+            assert!(!curve(ui));
+            assert_eq!(samples(ui).0[0], if next.get() { 50. } else { 90. });
+        });
+        view.get_by_label("Full range").click_accesskit();
+        view.run_steps(2);
+        next.set(true);
+        view.run_steps(3);
+        view.get_by_label("Fit window");
+    }
+    s.guided_step = Results;
+    s.sample_data = None;
+    s.open_beam_data = None;
+    let _page = egui_kittest::Harness::builder().build_ui(|ui| {
+        crate::guided::results::results_step(ui, &mut s);
+        let (a, b) = samples(ui);
+        assert!(a[0].is_nan() && b[0].is_nan());
+        assert_eq!(a[6], 0.);
+    });
+    drop(_page);
+    // Linked transmission keeps the normalized cube but loses the raw pair.
+    let r = Arc::make_mut(
+        s.pixel_fit_result
+            .as_mut()
+            .unwrap()
+            .report
+            .as_mut()
+            .unwrap(),
+    );
+    Arc::make_mut(&mut r.provenance).settings.path = nereids_analysis::FitPath::Transmission;
+    r.counts = None;
+    r.predicted.fill(0.4);
+    r.residuals.values.fill(Some(0.2));
+    r.residuals.values[0] = None;
+    let page = egui_kittest::Harness::builder().build_ui(|ui| {
+        crate::guided::results::results_step(ui, &mut s);
+        let (a, _) = samples(ui);
+        assert!(a[0].is_nan() && (a[6] - 0.6).abs() < 1e-12 && curve(ui));
+    });
+    drop(page);
+    s.pixel_fit_result.as_mut().unwrap().report = None;
+    s.results_tab = 1;
+    let page = egui_kittest::Harness::builder()
+        .build_ui(|ui| crate::guided::results::results_step(ui, &mut s));
+    page.get_by_label("Residuals unavailable for this fit.");
+}
+fn curve(ui: &egui::Ui) -> bool {
+    ui.data(|d| d.get_temp::<(f64, usize, bool)>(egui::Id::new("spectrum grid")))
+        .unwrap()
+        .2
+}
+fn samples(ui: &egui::Ui) -> (Vec<f64>, Vec<f64>) {
+    ui.data(|d| d.get_temp(egui::Id::new("samples"))).unwrap()
 }

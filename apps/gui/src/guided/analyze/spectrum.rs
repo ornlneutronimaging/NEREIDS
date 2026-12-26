@@ -249,54 +249,87 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             return;
         }
     };
-    if let Some(warning) = &data.region_warning {
+    let pooled = report.filter(|r| {
+        !show_counts
+            && data.counts.is_none()
+            && matches!(r.selection, Target::Region(_))
+            && r.provenance.exposure.is_some()
+    });
+    if pooled.is_none()
+        && let Some(warning) = &data.region_warning
+    {
         crate::guided::warning_label(ui, warning);
     }
-    let (measured, counts_scale) = if show_counts
-        && let Some([sample, open]) = data
-            .counts
-            .as_ref()
-            .filter(|_| !results || observed.is_none())
-    {
+    let (measured, counts_scale) = if let (Some(f), Some(r)) = (observed, report) {
+        let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
+        let mut beam = f.scaled_open.clone();
+        // Masked bins in a report hold placeholders, including both arms of a pair.
+        let raw = data.counts.as_ref().filter(|[a, b]| {
+            r.residuals.values.iter().enumerate().all(|(i, v)| {
+                v.is_none()
+                    || (a.get(i) == sample.get(i)
+                        && b.get(i).copied() == f.open.get(i).map(|&n| n as f64))
+            })
+        });
+        let ratio = r.provenance.exposure.map(|e| e.ratio());
+        for (i, (a, b)) in sample.iter_mut().zip(&mut beam).enumerate() {
+            if r.residuals.values.get(i).is_none_or(Option::is_none) {
+                *a = raw.and_then(|v| v[0].get(i)).copied().unwrap_or(f64::NAN);
+                *b = raw
+                    .and_then(|v| v[1].get(i))
+                    .zip(ratio)
+                    .map_or(f64::NAN, |(x, k)| x * k);
+            }
+        }
+        (sample, beam)
+    } else if show_counts && let Some([sample, open]) = data.counts {
         (
-            sample.clone(),
-            nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
-        )
-    } else if show_counts && let Some(f) = observed {
-        (
-            f.sample.iter().map(|&v| v as f64).collect(),
-            f.scaled_open.clone(),
+            sample,
+            nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
         )
     } else if show_counts {
         ui.label(q::RELOAD_COUNTS);
         return;
+    } else if let Some(r) = pooled {
+        // A mean of pixel ratios cannot stand in for a ratio of pooled counts.
+        let values: Vec<_> = r
+            .predicted
+            .iter()
+            .zip(&r.residuals.values)
+            .map(|(p, v)| v.map_or(f64::NAN, |d| p + d))
+            .collect();
+        if !values.iter().any(|x| x.is_finite()) {
+            ui.label("Stored region observations unavailable.");
+            return;
+        }
+        (values, vec![])
     } else {
         (data.plot_values(), vec![])
     };
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("samples"),
+            (measured.clone(), counts_scale.clone()),
+        )
+    });
     let measured_points: PlotPoints = x_values
         .iter()
-        .zip(measured.iter().copied())
-        .filter(|(x, _)| x.is_finite())
-        .map(|(&x, y)| [x, y])
+        .zip(&measured)
+        .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
         .collect();
     let measured_points = Points::new(q::Series::Measured.name(), measured_points)
         .radius(1.4_f32)
         .color(palette.measured);
 
-    let ob_line = if show_counts && counts_scale.len() >= n_plot {
-        let pts: PlotPoints = (0..n_plot)
-            .filter(|&i| x_values[i].is_finite())
-            .map(|i| [x_values[i], counts_scale[i]])
-            .collect();
-        Some(
-            Line::new(q::Series::Beam.name(), pts)
-                .color(palette.beam)
-                .style(q::Series::Beam.style()),
-        )
-    } else {
-        None
-    };
+    let beam = design::build_fit_lines(
+        palette.beam,
+        &x_values[..n_plot],
+        &counts_scale,
+        1.0,
+        q::Series::Beam,
+    );
 
     let fitted = if show_counts {
         observed.map(|c| &c.expected_sample)
@@ -346,6 +379,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         &x_values[..n_plot],
         fitted.map_or(&[], Vec::as_slice),
         if show_counts { 1.8 } else { 1.25 },
+        q::Series::Fit,
     );
 
     #[cfg(test)]
@@ -423,7 +457,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     let view_id = ui.id().with("spectrum range");
     let previous = ui.data(|d| d.get_temp::<(Option<egui_plot::PlotBounds>, bool)>(view_id));
-    let mut full = previous == Some((limits, true));
+    let mut full = previous.is_some_and(|(_, full)| full);
     ui.horizontal_wrapped(|ui| {
         if limits.is_some()
             && ui
@@ -443,7 +477,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !fit_lines.is_empty() {
             design::key(ui, palette.fit, q::Series::Fit);
         }
-        if ob_line.is_some() {
+        if !beam.is_empty() {
             design::key(ui, palette.beam, q::Series::Beam);
         }
         if tof_marker_x.is_some() {
@@ -472,7 +506,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     }
                 }
                 plot_ui.points(measured_points);
-                if let Some(ob) = ob_line {
+                for ob in beam {
                     plot_ui.line(ob);
                 }
                 for fit in fit_lines {

@@ -71,7 +71,13 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                     if let Some(ref result) = selected_fit {
                         ui.add_space(8.0);
                         ui.separator();
-                        fitted_selection(ui, result);
+                        if state.pixel_fit_result.is_none()
+                            && let Some((y, x)) = state.display_pixel()
+                        {
+                            ui.strong(format!("Fitted · Pixel ({y}, {x})"));
+                        } else {
+                            fitted_selection(ui, result);
+                        }
                         ui.add_space(4.0);
                         fit_results_panel(ui, state, result);
                     }
@@ -394,15 +400,8 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     let label = state
                         .spatial_result
                         .as_ref()
-                        .and_then(|m| m.isotope_labels.get(i))
-                        .or_else(|| {
-                            state
-                                .isotope_entries
-                                .iter()
-                                .filter(|e| e.enabled)
-                                .nth(i)
-                                .map(|e| &e.symbol)
-                        });
+                        .filter(|_| state.inspecting_map() || state.pixel_fit_result.is_none())
+                        .and_then(|m| m.isotope_labels.get(i));
                     let err = result
                         .uncertainties
                         .as_ref()

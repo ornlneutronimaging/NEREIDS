@@ -349,9 +349,8 @@ fn solve_once<'a>(
             kernel: crate::CalibrationKernel::Moderator(m.clone()),
         };
         let keep = Some(output);
-        use crate::calibrate::fit_reference;
         let (_, _, result) =
-            fit_reference(data, &reference, config, keep, control, retry, &|| false)?;
+            crate::calibrate::fit_reference(data, &reference, config, keep, control, retry)?;
         return Ok(result.unwrap());
     }
     let resolved = initial_moderator(config, calibration)?;
