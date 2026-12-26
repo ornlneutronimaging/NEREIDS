@@ -10,6 +10,8 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
+After **Cancel**, wait for **Stopping** to disappear before starting the same job again.
+
 This version opens projects in format 2.1. For 1.0 or 2.0, open the original
 data and save a new project, or keep using the version that saved it.
 

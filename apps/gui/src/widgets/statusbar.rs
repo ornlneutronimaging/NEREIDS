@@ -26,7 +26,13 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                     .find(|n| n.severity == Severity::Error)
                     .or_else(|| state.notices.active.last())
                     .unwrap_or(&state.notices.latest);
-                let word = n.severity.label();
+                let word = if state.job.is_some() {
+                    "Running"
+                } else if !state.retiring.is_empty() {
+                    "Stopping"
+                } else {
+                    n.severity.label()
+                };
                 if ui
                     .add(egui::Label::new(word).sense(egui::Sense::click()))
                     .on_hover_text(&n.summary)
@@ -36,6 +42,12 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                 }
                 if let Some(job) = &state.job {
                     job.indicator(ui);
+                }
+                if state.job.is_some() && !state.retiring.is_empty() {
+                    ui.label("Stopping");
+                }
+                for job in &state.retiring {
+                    ui.label(crate::notice::operation_name(job.op));
                 }
                 if let Some(n) = state.notices.details.clone() {
                     let mut open = true;

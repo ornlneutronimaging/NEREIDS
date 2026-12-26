@@ -433,12 +433,27 @@ pub(super) fn parallel_control<'a>(
 /// Start from the dataset's time origin and flight path, holding any supplied calibration's
 /// pulse kernel constant and using its energy scale for bin selection.
 pub fn calibrate(
+    data: &Dataset,
+    target: &Selection,
+    reference: &Isotopes,
+    settings: &FitSettings,
+    prior: Option<&Calibration>,
+    progress: &Progress<'_>,
+) -> Result<CalibrationReport, AnalysisError> {
+    calibrate_with_cancel(data, target, reference, settings, prior, progress, &|| {
+        false
+    })
+}
+
+/// Also poll for cancellation while building trial detector responses for counts.
+pub fn calibrate_with_cancel(
     dataset: &Dataset,
     selection: &Selection,
     reference: &Isotopes,
     settings: &FitSettings,
     calibration: Option<&Calibration>,
     progress: &Progress<'_>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<CalibrationReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
@@ -503,7 +518,7 @@ pub fn calibrate(
             region_warning = data.region_warning;
             fit
         }
-        FitPath::Counts => counts::calibrate(&inputs, selection, &control)?,
+        FitPath::Counts => counts::calibrate(&inputs, selection, &control, stop)?,
     };
     counts::warn_floor(&mut inputs.provenance, stats.opaque_floor);
     let unweighted = inputs.unweighted();

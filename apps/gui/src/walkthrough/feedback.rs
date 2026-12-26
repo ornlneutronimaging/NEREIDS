@@ -505,8 +505,12 @@ fn responsive_file_jobs() {
     ready.recv().unwrap();
     gui.step();
     assert!(gui.state().state.job.is_some());
+    gui.get_by_label("Running");
+    assert!(crate::jobs::cancel(&mut gui.state_mut().state));
+    gui.run_steps(2);
+    gui.get_by_label_contains("Stopping");
+    assert!(gui.query_by_label("✓ Ready").is_none());
     let s = &mut gui.state_mut().state;
-    assert!(crate::jobs::cancel(s));
     crate::jobs::start(s, Nexus, |_| panic!("Duplicate reader"));
     assert!(s.job.is_none() && s.notices.latest.summary.contains("still stopping"));
     gui.run_steps(2);

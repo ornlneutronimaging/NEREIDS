@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Cancel interrupts long Moderator trial responses. The desktop shows when
+  a job is running or stopping.
 - The desktop shows both geometry values when it clears a reference calibration
   and reports region changes alongside other fit changes.
 - Desktop results keep the fitted pixel or region with its curve and estimates

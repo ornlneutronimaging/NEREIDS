@@ -228,6 +228,7 @@ impl Resolution {
                 fraction,
                 pre_origin_limit,
                 compact,
+                &|| false,
             );
         }
         let mut panels = split_times(
@@ -310,6 +311,7 @@ impl Resolution {
             fraction,
             pre_origin_limit,
             compact,
+            &|| false,
         )
     }
 }
@@ -335,6 +337,7 @@ impl DetectorQuadrature {
         max_pre_origin_fraction: f64,
         pre_origin_limit: f64,
         compact: bool,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, ResolutionError> {
         let scale = EnergyScale::nominal(resolution.flight_path_m());
         if grid.nodes()[0] <= scale.light_time_us()
@@ -365,7 +368,7 @@ impl DetectorQuadrature {
                     left.checked_sub(kernel_at(t).bin_range(t, edges).len())
                 });
                 if fits.is_none() {
-                    let mut entries = grid.nodes().iter().flat_map(|&t| {
+                    let mut entries = grid.nodes().iter().take_while(|_| !stop()).flat_map(|&t| {
                         let kernel = kernel_at(t);
                         kernel.bin_range(t, edges).filter(move |&i| {
                             kernel.probability(edges[i] - t, edges[i + 1] - t) > 0.
@@ -384,6 +387,9 @@ impl DetectorQuadrature {
                 .try_reserve_exact(grid.nodes().len())
                 .map_err(|_| ResolutionError::GridRange)?;
             for (&t, &w) in grid.nodes().iter().zip(grid.weights()) {
+                if moderator && stop() {
+                    return Err(ResolutionError::Cancelled);
+                }
                 let variable;
                 let kernel = match &constant {
                     Some(k) => k,
@@ -662,6 +668,20 @@ impl DetectorQuadrature {
         edges: &[f64],
         shift: f64,
     ) -> Result<Self, ResolutionError> {
+        self.translated_response_with_cancel(resolution, edges, shift, &|| false)
+    }
+
+    /// Poll for cancellation during long trial response scans.
+    pub fn translated_response_with_cancel(
+        &self,
+        resolution: &Resolution,
+        edges: &[f64],
+        shift: f64,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Self, ResolutionError> {
+        if stop() {
+            return Err(ResolutionError::Cancelled);
+        }
         let light = EnergyScale::nominal(resolution.flight_path_m()).light_time_us();
         if edges.len() < 2
             || edges.iter().any(|&e| !e.is_finite() || e <= light)
@@ -699,6 +719,7 @@ impl DetectorQuadrature {
                 bound,
                 self.pre_origin_limit,
                 true,
+                stop,
             )?;
             q.omitted = Some(layout.clone());
             return Ok(q);
@@ -719,6 +740,7 @@ impl DetectorQuadrature {
                 .max_pre_origin_fraction,
             self.pre_origin_limit,
             self.pulse.is_some(),
+            stop,
         )
     }
 }

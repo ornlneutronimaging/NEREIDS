@@ -32,6 +32,8 @@ pub use tabulated::TabulatedResolution;
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum ResolutionError {
+    #[error("Detector response cancelled")]
+    Cancelled,
     #[error(transparent)]
     FlightGrid(#[from] GridError),
     #[error("energies must be finite, positive and strictly increasing")]

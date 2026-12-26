@@ -159,13 +159,15 @@ pub(crate) fn calibrate_pixel(
         .ok_or_else(crate::notice::operation::missing_reference_pixel)?;
     let mut p = Panel::new(state)?;
     p.settings.reference = Some(state.reference_for(&p.settings));
-    let r = nereids_analysis::calibrate(
+    let progress = &state.progress;
+    let r = nereids_analysis::calibrate_with_cancel(
         &p.dataset,
         &Target::Pixel(y, x),
         &p.isotopes,
         &p.settings,
         p.calibration.as_ref(),
-        &|done, total, _| state.progress.update(done, total),
+        &|done, total, _| progress.update(done, total),
+        &|| progress.stopped(),
     )?;
     Ok((
         nereids_analysis::calibration::load(r.calibration.clone())?,

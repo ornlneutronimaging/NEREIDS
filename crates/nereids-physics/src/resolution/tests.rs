@@ -360,9 +360,18 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         };
         let wide =
             Resolution::IkedaCarpenter(Arc::new(IkedaCarpenter::new(params, 25., &g).unwrap()));
-        let grid = FlightTimeGrid::on_boundaries(edges.clone(), 4).unwrap();
+        let grid = || FlightTimeGrid::on_boundaries(edges.clone(), 4).unwrap();
+        let polls = std::cell::Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            polls.get() > 2
+        };
         assert!(matches!(
-            DetectorQuadrature::on_grid(&wide, &edges, grid, None, 0., 1e-6, true),
+            DetectorQuadrature::on_grid(&wide, &edges, grid(), None, 0., 1e-6, false, &stop),
+            Err(ResolutionError::Cancelled)
+        ));
+        assert!(matches!(
+            DetectorQuadrature::on_grid(&wide, &edges, grid(), None, 0., 1e-6, true, &|| false),
             Err(ResolutionError::ResponseSize{needed,limit}) if needed>limit
         ));
     }
@@ -403,7 +412,10 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
                 FlightTimeGrid::on_boundaries(vec![10., 121., 127.9, 185., 295., 480.], 8).unwrap();
             let input: Vec<_> = grid.nodes().iter().map(|t| t.cos()).collect();
             let q =
-                DetectorQuadrature::on_grid(&pulse, &edges, grid, None, 0., 1e-6, compact).unwrap();
+                DetectorQuadrature::on_grid(&pulse, &edges, grid, None, 0., 1e-6, compact, &|| {
+                    false
+                })
+                .unwrap();
             assert_eq!(q.response.is_empty(), compact);
             q.integrate(&input).unwrap()
         };
@@ -472,7 +484,8 @@ fn check_moderator_bins(nested: bool) {
             8,
         )
         .unwrap();
-        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true).unwrap();
+        let q = DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, true, &|| false)
+            .unwrap();
         let mass = *q
             .integrate(&vec![1.; q.grid.nodes().len()])
             .unwrap()
@@ -560,7 +573,8 @@ fn folded_moderator_quadrature_between_references() {
                 FlightTimeGrid::on_boundaries(vec![100., 127.7, 127.9, 128.4, 170.], 8).unwrap();
             let input: Vec<_> = grid.nodes().iter().map(|t| 1. + 0.8 * t.cos()).collect();
             let q =
-                DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, compact).unwrap();
+                DetectorQuadrature::on_grid(&res, &edges, grid, None, 0., 1e-6, compact, &|| false)
+                    .unwrap();
             assert_eq!(q.response.is_empty(), compact);
             q.integrate(&input).unwrap()
         };

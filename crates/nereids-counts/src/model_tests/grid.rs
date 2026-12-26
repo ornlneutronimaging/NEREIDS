@@ -233,9 +233,17 @@ pub(super) fn moderator_zero_weight_nodes() {
     assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
     let layout = crate::model::Prepared::new(&d, &base, &cfg, 0).unwrap();
     let inputs = |cal: &Calibration| {
-        let prepared =
-            crate::model::Prepared::with_stencil(&d, cal, &cfg, 0, None, None, Some(&layout))
-                .unwrap();
+        let prepared = crate::model::Prepared::with_stencil(
+            &d,
+            cal,
+            &cfg,
+            0,
+            None,
+            None,
+            Some(&layout),
+            &|| false,
+        )
+        .unwrap();
         assert_eq!(layout.first_bins, prepared.first_bins);
         let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
         let p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();

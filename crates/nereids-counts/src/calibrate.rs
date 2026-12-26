@@ -89,6 +89,7 @@ impl Reference {
 struct CalibrationModel<'a> {
     level: usize,
     workers: usize,
+    stop: &'a (dyn Fn() -> bool + Sync),
     data: &'a CountsData,
     config: &'a CountsConfig,
     plans: Vec<GroupPlan<'a>>,
@@ -114,6 +115,7 @@ impl CalibrationModel<'_> {
                 Some(&self.plans),
                 Some(&self.sources),
                 self.layout.get().map(Arc::as_ref),
+                self.stop,
             )?;
             let prepared = Arc::new(prepared);
             if matches!(c.resolution, Resolution::IkedaCarpenter(_)) {
@@ -435,19 +437,16 @@ pub fn calibrate_counts(
     reference: &Reference,
     config: &CountsConfig,
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
-    calibrate_counts_with_control(
-        data,
-        reference,
-        config,
-        &FitControl::new(config.max_iterations),
-    )
+    let control = FitControl::new(config.max_iterations);
+    crate::calibrate_counts_with_control(data, reference, config, &control)
 }
 
-pub fn calibrate_counts_with_control(
+pub fn calibrate_counts_with_cancel(
     data: &CountsData,
     reference: &Reference,
     config: &CountsConfig,
     control: &FitControl,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics), CountsError> {
     data.validate()?;
     let mut config = config.with_rates(data)?;
@@ -462,7 +461,7 @@ pub fn calibrate_counts_with_control(
             "reference densities require a fixed value or finite tolerance",
         ));
     }
-    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, None)?;
+    let (cal, stats, _) = fit_reference(data, reference, &config, None, control, None, stop)?;
     Ok((cal, stats))
 }
 
@@ -473,6 +472,7 @@ pub(crate) fn fit_reference(
     output: Option<Output>,
     control: &FitControl,
     retry: Option<(&CountsFit, f64)>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics, Option<CountsFit>), CountsError> {
     let mut geometry = reference.geometry();
     for (i, p) in geometry.iter_mut().enumerate() {
@@ -506,6 +506,7 @@ pub(crate) fn fit_reference(
     let sources = sources_at(level)?;
     let mut model = CalibrationModel {
         level,
+        stop,
         workers: calibration_workers(
             control.threads,
             data.open.len(),
@@ -747,6 +748,7 @@ pub(crate) fn moderator_columns(
     let model = CalibrationModel {
         level,
         workers: 3,
+        stop: &|| false,
         data,
         config,
         reference,
@@ -785,6 +787,7 @@ pub(crate) fn moderator_columns(
                 Some(&model.plans),
                 Some(&model.sources),
                 Some(&base.prepared),
+                &|| false,
             )
             .unwrap();
             let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();

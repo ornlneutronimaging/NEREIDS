@@ -80,13 +80,13 @@ impl<'a> Prepared<'a> {
 
     pub(crate) fn with_plans(
         data: &CountsData,
-        calibration: &Calibration,
+        cal: &Calibration,
         config: &'a CountsConfig,
         level: usize,
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
     ) -> Result<Self, CountsError> {
-        Self::with_stencil(data, calibration, config, level, shared, sources, None)
+        Self::with_stencil(data, cal, config, level, shared, sources, None, &|| false)
     }
 
     pub(crate) fn with_stencil(
@@ -97,6 +97,7 @@ impl<'a> Prepared<'a> {
         shared: Option<&[GroupPlan<'a>]>,
         sources: Option<&Sources>,
         layout: Option<&Self>,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, CountsError> {
         data.validate()?;
         let scale = calibration.energy_scale;
@@ -228,10 +229,11 @@ impl<'a> Prepared<'a> {
         let mut minimum_energy_ev = f64::INFINITY;
         for (start, end) in runs {
             let quadrature = if let Some(base) = layout {
-                base.quadratures[quadratures.len()].translated_response(
+                base.quadratures[quadratures.len()].translated_response_with_cancel(
                     &calibration.resolution,
                     &edges[start..=end],
                     edges[start] - base.edges[start],
+                    stop,
                 )?
             } else {
                 calibration.resolution.stencil_response(

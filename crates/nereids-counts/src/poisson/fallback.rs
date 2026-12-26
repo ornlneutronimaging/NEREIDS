@@ -71,6 +71,11 @@ impl Scoring {
                                 }
                                 evaluate(mu)
                             }
+                            Err(
+                                e @ PoissonError::Model(CountsError::Resolution(
+                                    ResolutionError::Cancelled,
+                                )),
+                            ) => return Err(e),
                             Err(e @ PoissonError::Model(CountsError::PreOriginLimit(_)))
                                 if !stationary =>
                             {

@@ -2,7 +2,7 @@ use crate::run::Inputs;
 use crate::*;
 use nereids_counts::{
     ActiveBound, Calibration, CalibrationKernel, CountsConfig, CountsData, CountsError, CountsFit,
-    CountsGroup, FitControl, Parameter, Reference, calibrate_counts_with_control,
+    CountsGroup, FitControl, Parameter, Reference, calibrate_counts_with_cancel,
     fit_counts_with_control, visit_counts_pixels,
 };
 use nereids_physics::calibration::CalibrationStatistics;
@@ -453,6 +453,7 @@ pub(super) fn calibrate(
     input: &Inputs<'_>,
     selection: &Selection,
     control: &FitControl,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Calibration, CalibrationStatistics), AnalysisError> {
     let c = input.counts_calibration()?;
     let mut config = config(input)?;
@@ -500,8 +501,14 @@ pub(super) fn calibrate(
         flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
         kernel,
     };
-    calibrate_counts_with_control(&region(input, selection)?, &reference, &config, control)
-        .map_err(error)
+    calibrate_counts_with_cancel(
+        &region(input, selection)?,
+        &reference,
+        &config,
+        control,
+        stop,
+    )
+    .map_err(error)
 }
 
 pub(super) fn map(
