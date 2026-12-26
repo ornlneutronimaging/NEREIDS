@@ -636,6 +636,21 @@ fn draw_pixel_marker(
         rect.left() + frac_x * rect.width(),
         rect.top() + frac_y * rect.height(),
     );
+    let pitch = (rect.width() / width as f32).min(rect.height() / height as f32);
+    if pitch < 20. {
+        let r = (pitch * 0.4).max(1.);
+        painter.circle_stroke(
+            center,
+            r,
+            egui::Stroke::new(2.0_f32, crate::theme::OVERLAY[0]),
+        );
+        painter.circle_stroke(
+            center,
+            r,
+            egui::Stroke::new(0.8_f32, crate::theme::OVERLAY[1]),
+        );
+        return;
+    }
     let r = 4.0;
     for stroke in [
         egui::Stroke::new(4.0_f32, crate::theme::OVERLAY[0]),
@@ -699,4 +714,25 @@ pub(crate) fn pixel_word(color: Option<(u8, u8, u8)>) -> &'static str {
         Some(UNFITTED) => "Unfitted",
         Some(_) => "Failed",
     }
+}
+
+#[cfg(test)]
+pub(crate) fn check_small_marker() {
+    let _view = egui_kittest::Harness::builder().build_ui(|ui| {
+        let painter = ui.ctx().debug_painter();
+        let size = egui::Vec2::splat(256.);
+        draw_pixel_marker(
+            &painter,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, size),
+            (256, 256),
+            128,
+            128,
+        );
+        let mut bounds = egui::Rect::NOTHING;
+        painter.for_each_shape(|s| bounds = bounds.union(s.shape.visual_bounding_rect()));
+        assert!(
+            bounds.is_positive() && bounds.width() <= 4. && bounds.height() <= 4.,
+            "{bounds:?}"
+        );
+    });
 }

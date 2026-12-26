@@ -186,6 +186,7 @@ fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
 
 #[test]
 fn fits_embedded_project_in_both_panels() {
+    crate::widgets::image_view::check_small_marker();
     let temp = tempfile::tempdir().unwrap();
     let (mut app, tx) = embedded_panels(temp.path());
     check_plot_grid(crate::jobs::snapshot(&app.state)(), &tx);

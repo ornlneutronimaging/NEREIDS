@@ -140,7 +140,9 @@ When both results are available, use **View** to switch between **Single fit**
 and **Map**. Select an isotope in **Map** to inspect its density. In the gallery simulation,
 Fe-56 averages about 0.00025 atoms/barn on the left and 0.00065 on the right.
 Choose **Fit status** and select a pixel to read its status. **Summary**
-reports convergence across the detector.
+reports convergence across the detector. **Loading spectrum…** means the
+selected pixel’s report is being prepared. The status bar names the step
+that needs attention, which may concern an earlier fit.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
 

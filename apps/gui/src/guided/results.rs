@@ -134,8 +134,6 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
 fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
     use crate::notice::Operation::Inspect;
     if state.inspecting_map()
-        && state.job.is_none()
-        && !state.paused.contains(&Inspect)
         && let Some((y, x)) = state.display_pixel()
         && state
             .spatial_result
@@ -143,13 +141,25 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
             .is_some_and(|m| m.report.is_some() && m.has_fit((y, x)))
         && analyze::map_pixel(state, y, x).is_none()
     {
-        crate::jobs::start(state, Inspect, move |s| {
-            if let Err(e) = analyze::run::inspect(s, y, x) {
-                s.notices.analysis(Inspect, e);
-            } else {
-                s.notices.info("Pixel ready".into());
-            }
+        if state.paused.contains(&Inspect) {
+            ui.label("Select the pixel again to retry inspection.");
+            return;
+        }
+        if state.job.is_none() {
+            crate::jobs::start(state, Inspect, move |s| {
+                if let Err(e) = analyze::run::inspect(s, y, x) {
+                    s.notices.analysis(Inspect, e);
+                } else {
+                    s.notices.info("Pixel ready".into());
+                }
+            });
+        }
+        ui.label(if state.job.as_ref().is_some_and(|j| j.op == Inspect) {
+            "Loading spectrum…"
+        } else {
+            "Waiting to load spectrum…"
         });
+        return;
     }
     if state.results_tab == 1 {
         let report = state

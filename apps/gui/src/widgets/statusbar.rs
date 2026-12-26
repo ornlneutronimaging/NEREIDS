@@ -40,6 +40,14 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, state: &mut AppState, rss_bytes: u64
                 {
                     state.notices.details = state.notices.details.is_none().then(|| n.clone());
                 }
+                if n.severity == Severity::Warning
+                    && state.job.is_none()
+                    && state.retiring.is_empty()
+                {
+                    ui.add(
+                        egui::Label::new(format!("{} · {}", n.step.label(), n.summary)).truncate(),
+                    );
+                }
                 if let Some(job) = &state.job {
                     job.indicator(ui);
                 }

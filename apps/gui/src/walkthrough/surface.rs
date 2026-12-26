@@ -275,3 +275,35 @@ pub(crate) fn window(mut s: crate::state::AppState) {
         }
     }
 }
+
+pub(super) fn loading(gui: &mut Gui) {
+    let s = &mut gui.state_mut().state;
+    s.notices.source = GuidedStep::Analyze;
+    s.notices.warn(
+        "Regions changed since this fit.",
+        String::new(),
+        crate::notice::Action::Fit,
+    );
+    s.map_cursor = Some((0, 1));
+    let view = Harness::builder().build_ui(|ui| crate::guided::results::results_step(ui, s));
+    let pending = view.query_by_label("Loading spectrum…").is_some();
+    let missing = view
+        .query_by_label("No fit report for this pixel.")
+        .is_some();
+    drop(view);
+    feedback::settle(gui);
+    gui.run_steps(2);
+    let reason = gui
+        .query_by_label_contains("Analyze · Regions changed since this fit.")
+        .is_some();
+    assert!(
+        pending && !missing && reason,
+        "loading {pending}, missing {missing}, reason {reason}"
+    );
+    let s = &mut gui.state_mut().state;
+    s.notices
+        .clear_where(|n| n.action == Some(crate::notice::Action::Fit));
+    s.map_cursor = Some((0, 0));
+    gui.run_steps(2);
+    feedback::settle(gui);
+}

@@ -656,6 +656,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(state.pixel_fit_result.is_none());
     assert_eq!(state.display_pixel(), Some((0, 0)));
     let label = state.spatial_result.as_ref().unwrap().isotope_labels[0].clone();
+    surface::loading(&mut gui);
     press(&mut gui, &label);
     assert_eq!(gui.state().state.display_pixel(), Some((0, 1)));
     gui.get_by_label("Pixel (0, 1) · Fitted");
