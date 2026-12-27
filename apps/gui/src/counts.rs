@@ -13,7 +13,6 @@ pub(crate) fn controls(ui: &mut egui::Ui, state: &mut AppState) {
     if crate::transmission::background_controls(ui, &mut state.counts_settings.background) {
         state.settings_changed();
     }
-    exposure_control(ui, state);
 }
 
 pub(crate) fn exposure_control(ui: &mut egui::Ui, state: &mut AppState) {
