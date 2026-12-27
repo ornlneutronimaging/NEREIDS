@@ -133,6 +133,27 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn reference_help(gui: &mut Gui) {
+    let label = "Calibrate from a reference sample";
+    gui.get_by_label(label).click_accesskit();
+    gui.run_steps(10);
+    for width in [1440., 1280.] {
+        gui.set_size(egui::vec2(width, 1100.));
+        gui.run_steps(3);
+        gui.get_by_label_contains("A thermometer measures");
+        for node in gui.query_all(By::new().role(Role::Label)) {
+            assert!(
+                node.rect().right() <= width,
+                "{} {:?}",
+                access::name(&node),
+                node.rect()
+            );
+        }
+    }
+    gui.get_by_label(label).click_accesskit();
+    gui.run_steps(10);
+}
+
 pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
     use crate::state::{AppState, ResolutionMode, SaveDataMode};
     step(gui, GuidedStep::Configure);

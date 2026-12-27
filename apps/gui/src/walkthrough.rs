@@ -403,6 +403,7 @@ fn configured_single_and_natural_group() {
         empty_number(&gui, label);
     }
     configure(&mut gui);
+    configuration::reference_help(&mut gui);
     gui.set_size(egui::vec2(1024., 700.));
     activate(&mut gui, Role::CheckBox, "Expert");
     access::walk(&mut gui);
