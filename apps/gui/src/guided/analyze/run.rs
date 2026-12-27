@@ -83,6 +83,9 @@ pub(crate) fn inspect(
     y: usize,
     x: usize,
 ) -> Result<(), nereids_analysis::AnalysisError> {
+    if state.progress.stopped() {
+        return Err(nereids_analysis::AnalysisError::Cancelled);
+    }
     let map = state
         .spatial_result
         .as_ref()
@@ -101,7 +104,9 @@ pub(crate) fn inspect(
         let isotopes = crate::panel_settings::isotopes(state, &map.provenance.settings)?;
         Arc::new((data, isotopes))
     };
-    let report = nereids_analysis::predict_pixel(&inputs.0, &inputs.1, map, y, x)?;
+    let report = nereids_analysis::predict_pixel(&inputs.0, &inputs.1, map, y, x, &|| {
+        state.progress.stopped()
+    })?;
     *state.map_pixel_cache.get_mut() = Some((Arc::downgrade(map), (y, x), Arc::new(report)));
     Ok(())
 }
@@ -323,6 +328,9 @@ pub(crate) fn execute(
                 panel.calibration.as_ref(),
                 control,
             )?;
+            if state.progress.stopped() {
+                return Err(nereids_analysis::AnalysisError::Cancelled);
+            }
             let message = nereids_analysis::map_failure(&report);
             let (mut map, counts) = crate::fit_display::MapDisplay::from_report(Arc::new(report));
             let detail = format!("{} of {} pixels converged", map.n_converged, map.n_total);

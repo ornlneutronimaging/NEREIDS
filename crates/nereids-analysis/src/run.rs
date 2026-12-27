@@ -597,26 +597,16 @@ pub fn map_with_region<'a>(
     out.status_counts.insert("unvisited".into(), unvisited);
     Ok((out, region))
 }
-pub fn predict_pixel(
-    dataset: &Dataset,
-    isotopes: &Isotopes,
-    map: &MapReport,
-    row: usize,
-    column: usize,
-) -> Result<FitReport, AnalysisError> {
-    predict_pixel_with_exclusions(Some(dataset), isotopes, map, row, column, None, None)
-}
-
-pub fn predict_pixel_with_exclusions(
+pub(super) fn replay(
     dataset: Option<&Dataset>,
     isotopes: &Isotopes,
     map: &MapReport,
-    row: usize,
-    column: usize,
+    p: (usize, usize),
     excluded: Option<&[bool]>,
     missing: Option<&[bool]>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<FitReport, AnalysisError> {
-    let p = (row, column);
+    let (row, column) = p;
     let estimates = map
         .pixel(row, column)
         .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
@@ -788,9 +778,9 @@ pub fn predict_pixel_with_exclusions(
     }
     match provenance.settings.path {
         FitPath::Transmission => {
-            transmission::replay(&inputs, map, &mut report, observed, missing)?
+            transmission::replay(&inputs, map, &mut report, observed, missing, stop)?
         }
-        FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
+        FitPath::Counts => counts::replay(&inputs, &mut report, observed, stop)?,
     }
     Ok(report)
 }

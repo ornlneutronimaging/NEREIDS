@@ -67,15 +67,6 @@ impl<'a> Prepared<'a> {
                 .collect::<Result<_, _>>()?,
         ))
     }
-    pub(crate) fn new(
-        data: &CountsData,
-        calibration: &Calibration,
-        config: &'a CountsConfig,
-        level: usize,
-    ) -> Result<Self, CountsError> {
-        Self::with_plans(data, calibration, config, level, None, None)
-    }
-
     pub(crate) fn with_plans(
         data: &CountsData,
         cal: &Calibration,
@@ -354,7 +345,14 @@ impl<'a> CountsModel<'a> {
         calibration: &Calibration,
         config: &'a CountsConfig,
     ) -> Result<Self, CountsError> {
-        let prepared = Arc::new(Prepared::new(data, calibration, config, 0)?);
+        let prepared = Arc::new(Prepared::with_plans(
+            data,
+            calibration,
+            config,
+            0,
+            None,
+            None,
+        )?);
         Self::for_region(data, config, prepared, &|| false)
     }
 

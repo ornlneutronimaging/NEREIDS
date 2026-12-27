@@ -390,6 +390,7 @@ pub(super) fn replay(
     input: &Inputs<'_>,
     report: &mut FitReport,
     observed: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<(), AnalysisError> {
     let mut data = if observed {
         region(input, &report.selection)?
@@ -424,6 +425,7 @@ pub(super) fn replay(
         &config,
         report.grid.level,
         &parameters,
+        stop,
     )
     .map_err(error)?;
     if !observed {

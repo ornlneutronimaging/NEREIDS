@@ -298,6 +298,7 @@ pub(super) fn replay(
     report: &mut FitReport,
     observed: bool,
     missing: Option<&[bool]>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), AnalysisError> {
     let measured = observed
         .then(|| dataset::masked_spectrum(input.dataset, &report.selection, Some(&input.excluded)))
@@ -371,9 +372,15 @@ pub(super) fn replay(
         .map(|(i, &global)| global || input.excluded[i] || data.sigma[i] == f64::INFINITY)
         .collect::<Vec<_>>();
     let minimum;
-    (report.predicted, minimum) =
-        replay_with_support(&data, &config, report.grid.level, &domain, &parameters)
-            .map_err(|e| fit_failure(input, e))?;
+    (report.predicted, minimum) = replay_with_support(
+        &data,
+        &config,
+        report.grid.level,
+        &domain,
+        &parameters,
+        stop,
+    )
+    .map_err(|e| fit_failure(input, e))?;
     report.provenance = crate::report::with_support(&report.provenance, minimum);
     let Some(data) = measured else {
         return Ok(());

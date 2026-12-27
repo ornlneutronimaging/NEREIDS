@@ -251,6 +251,7 @@ fn map(gui: &mut Gui, cancel: bool) {
         feedback::settle(gui);
         let state = &gui.state().state;
         assert!(state.spatial_result.is_none());
+        assert!(state.paused.contains(&crate::notice::Operation::Inspect));
         assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
         launch_map(gui);
         press(gui, "Cancel");

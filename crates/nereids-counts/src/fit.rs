@@ -498,6 +498,7 @@ pub fn replay_counts_at_level(
     config: &CountsConfig,
     level: usize,
     parameters: &[f64],
+    stop: &dyn Fn() -> bool,
 ) -> Result<crate::CountPrediction, CountsError> {
     data.validate()?;
     if level > 3 {
@@ -505,13 +506,16 @@ pub fn replay_counts_at_level(
     }
     let weighted = config.with_rates(data)?;
     let config = &weighted;
-    let coarse = Prepared::new(data, calibration, config, 0)?;
+    let prepare = |level, plans| {
+        Prepared::with_stencil(data, calibration, config, level, plans, None, None, stop)
+    };
+    let coarse = prepare(0, None)?;
     let prepared = if level == 0 {
         coarse
     } else {
-        Prepared::with_plans(data, calibration, config, level, Some(&coarse.plans), None)?
+        prepare(level, Some(&coarse.plans))?
     };
-    let model = CountsModel::for_region(data, config, Arc::new(prepared), &|| false)?;
+    let model = CountsModel::for_region(data, config, Arc::new(prepared), stop)?;
     if parameters.len() != model.parameters.len() {
         return Err(CountsError::InvalidInput("invalid fitted parameter count"));
     }

@@ -235,7 +235,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         .iter()
         .sum::<f64>();
     assert!(receives(&probe) > 0. && mass < cfg.pre_origin_limit);
-    let layout = crate::model::Prepared::new(&d, &base, &cfg, 0).unwrap();
+    let layout = crate::model::Prepared::with_plans(&d, &base, &cfg, 0, None, None).unwrap();
     let inputs = |cal: &Calibration| {
         let prepared = crate::model::Prepared::with_stencil(
             &d,
