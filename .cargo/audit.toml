@@ -2,9 +2,9 @@
 # Every ignore needs a reason and a revisit condition. Vulnerabilities that are
 # fixable in our tree are bumped (see Dependabot / cargo update), not ignored.
 [advisories]
-# Only the Linux desktop uses zbus 5.13.2, for screen readers and Open log folder.
-# A malformed message from another local program can break that connection
-# until restart. Fits and project files do not use it.
-# Recheck before 0.4.0. Upgrade and remove this exception as soon as
-# accesskit_unix, atspi and opener allow zbus 6.9.0 or newer.
+# Only the Linux desktop uses zbus 5.13.2. A local message with an unknown
+# header field can stop screen reader access until restart. Open log folder
+# connects anew on each click and may open the folder without selecting the log.
+# Fits and files do not use zbus. Recheck before 0.4.0. Remove this exception
+# when neither resolved dependency tree (eframe or opener) contains affected zbus.
 ignore = ["RUSTSEC-2026-0724"]
