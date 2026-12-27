@@ -512,11 +512,13 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
 }
 
 pub(crate) fn geometry(g: nereids_analysis::Geometry) -> String {
-    let value = |v: Option<f64>, unit| v.map_or_else(|| "unset".into(), |x| format!("{x} {unit}"));
+    let value = |v: Option<f64>, q: crate::quantity::Quantity| {
+        v.map_or_else(|| "unset".into(), |x| q.with_unit(x))
+    };
     format!(
         "flight path {}, time origin {}",
-        value(g.flight_path_m, "m"),
-        value(g.time_zero_us, "µs")
+        value(g.flight_path_m, crate::quantity::PATH),
+        value(g.time_zero_us, crate::quantity::ORIGIN)
     )
 }
 
