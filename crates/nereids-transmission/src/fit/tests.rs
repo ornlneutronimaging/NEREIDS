@@ -5,6 +5,7 @@ use crate::{Instrument, detectability::*};
 use Parameter::{Fixed, Free};
 use nereids_core::types::Isotope;
 use nereids_endf::resonance::{LGroup, Resonance, ResonanceFormalism, ResonanceRange};
+use nereids_physics::resolution::Resolution;
 
 fn material(points: Vec<(f64, f64)>) -> ResonanceData {
     crate::fixture::iron(55.42, points)
@@ -502,6 +503,7 @@ fn sample_thermometry(draws: usize, mut check: impl FnMut(TransmissionFit, [f64;
 
 #[test]
 fn noisy_thermometry_termination() {
+    observations::cancel_temperature_retry();
     observations::resolved_bin_jacobian();
     sample_thermometry(1, |fit, _| {
         assert_eq!(fit.termination, Termination::Statistical);

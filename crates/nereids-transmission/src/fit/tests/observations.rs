@@ -753,3 +753,42 @@ fn point_gap() {
         single.parameters[0].value
     );
 }
+
+pub(super) fn cancel_temperature_retry() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let m = resonance();
+    let groups = [vec![(&m, 1.)]];
+    let mut cfg = TransmissionConfig::new(&groups, thermometry());
+    cfg.layout.temperature_k = Free {
+        start: 100.,
+        lower: 100.,
+        upper: 600.,
+    };
+    cfg.layout.time_zero_us = Free {
+        start: 0.,
+        lower: -1.,
+        upper: 1.,
+    };
+    let t: Vec<_> = (0..11)
+        .map(|i| EnergyScale::nominal(25.).tof_us(9.9 + 0.02 * f64::from(i)))
+        .collect();
+    let mut d = spectrum(&t, &[], &[0.001; 11]);
+    let model = Prepared::at_level(&d, &cfg, 0, None, None, &Default::default()).unwrap();
+    let y = model.evaluate(&model.start, false).unwrap();
+    d.transmission = &y;
+    let stop = AtomicBool::new(false);
+    let control = FitControl {
+        progress: &|_, cost, _| {
+            // Only the restart at room temperature leaves the exact cold fit.
+            stop.store(cost > 1., Relaxed);
+            false
+        },
+        stop: &|| stop.load(Relaxed),
+        ..FitControl::new(20)
+    };
+    let result = fit_transmission_with_control(&d, &cfg, &control);
+    assert!(matches!(
+        result,
+        Err(TransmissionError::Model(ModelError::Resolution(Cancelled)))
+    ));
+}

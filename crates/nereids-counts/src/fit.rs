@@ -3,6 +3,7 @@ use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::sensitivity::{self, Output};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
 use nereids_core::solver::{FitControl, TEMPERATURE_GAIN, temperature_restart};
+use nereids_physics::resolution::ResolutionError::Cancelled;
 use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
@@ -315,6 +316,7 @@ fn solve<'a>(
         {
             Ok(other)
         }
+        Err(e @ CountsError::Resolution(Cancelled)) => Err(e),
         Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
         _ => Ok(fit),
     }
@@ -355,8 +357,13 @@ fn solve_once<'a>(
     }
     let resolved = initial_moderator(config, calibration)?;
     let calibration = resolved.as_ref().unwrap_or(calibration);
+    let stop = control.stop;
+    let prepare = |level, plans: Option<&[_]>| {
+        Prepared::with_stencil(data, calibration, config, level, plans, None, None, stop)
+            .map(Arc::new)
+    };
     if levels.is_empty() {
-        levels.push(Arc::new(Prepared::new(data, calibration, config, 0)?));
+        levels.push(prepare(0, None)?);
     }
     let first = CountsModel::for_region(data, config, levels[0].clone())?;
     crate::profile::check(data, &first.parameters, config)?;
@@ -391,14 +398,7 @@ fn solve_once<'a>(
         })?;
         offset = fit.iterations;
         if levels.len() == level + 1 {
-            levels.push(Arc::new(Prepared::with_plans(
-                data,
-                calibration,
-                config,
-                level + 1,
-                Some(&levels[0].plans),
-                None,
-            )?));
+            levels.push(prepare(level + 1, Some(&levels[0].plans))?);
         }
         let fine = CountsModel::for_region(data, config, levels[level + 1].clone())?;
         let shift = grid_shift(&model, &fine, observed, &fit, data.exposure_ratio)?;
