@@ -658,15 +658,15 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
             targets,
         });
         let view = Harness::builder().build_ui(|ui| {
-            crate::guided::analyze::results::fit_results_panel(
-                ui,
-                &s,
-                s.pixel_fit_result.as_ref().unwrap(),
-            )
+            ui.set_width(420.);
+            let result = s.pixel_fit_result.as_ref().unwrap();
+            crate::guided::analyze::results::fit_results_panel(ui, &s, result)
         });
         if robust.is_some() {
             view.get_by_label_contains("Poisson SE 0.012 × 10^-4");
             view.get_by_label_contains("Robust SE 0.0234 × 10^-4");
+            assert!(view.output().shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(t) if t.galley.text().contains("Robust SE") && t.galley.rows.len() == 3)));
         } else {
             view.get_by_label("Value ± Poisson SE");
             view.get_by_label("Effective bins 9.0");
