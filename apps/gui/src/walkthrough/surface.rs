@@ -291,6 +291,121 @@ pub(crate) fn window(mut s: crate::state::AppState) {
     view.get_by_label("Fit window");
 }
 
+pub(super) fn loading(gui: &mut Gui) {
+    use crate::notice::Operation::Inspect;
+    let s = &mut gui.state_mut().state;
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
+    s.map_cursor = Some((0, 1));
+    s.paused.insert(Inspect);
+    for tab in [1, 0, 0] {
+        s.results_tab = tab;
+        let retry = s.paused.contains(&Inspect);
+        let view = Harness::builder().build_ui(|ui| {
+            crate::guided::results::results_step(ui, s);
+            if tab == 0 {
+                assert!(!curve(ui) && samples(ui).0[0].is_finite());
+            }
+        });
+        view.get_by_label_contains("Pixel (0, 1)");
+        view.get_by_label(if retry {
+            "Select the pixel again to retry inspection."
+        } else {
+            "Loading spectrum…"
+        });
+        if tab == 0 {
+            view.get_by_label("Current data only.");
+        } else {
+            assert!(view.query_by_label("Current data only.").is_none());
+        }
+        assert!(
+            view.query_by_label("No fit report for this pixel.")
+                .is_none()
+        );
+        drop(view);
+        if tab == 0 {
+            s.paused.remove(&Inspect);
+        }
+    }
+    feedback::settle(gui);
+    gui.run_steps(3);
+    gui.get_by_label_contains("· Regions changed since this fit.");
+    let s = &mut gui.state_mut().state;
+    let view = Harness::builder().build_ui(|ui| {
+        crate::guided::results::results_step(ui, s);
+        assert!(curve(ui));
+    });
+    drop(view);
+    s.rois.pop();
+    s.map_cursor = Some((0, 0));
+    gui.run_steps(2);
+    feedback::settle(gui);
+}
+
+pub(super) fn off_page_refit(gui: &mut Gui) {
+    use crate::guided::analyze::{Selection, run};
+    let s = &mut gui.state_mut().state;
+    s.notices = Default::default();
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 2,
+    });
+    gui.run_steps(2);
+    let warning = "Analyze · Regions changed since this fit.";
+    gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Configure);
+    let s = &gui.state().state;
+    assert!(s.calibration.is_none() && s.pixel_fit_result.is_none());
+    let path = s.geometry.flight_path_m.unwrap();
+    number(gui, "Flight path", path + 1.);
+    assert_eq!(crate::edits::stale(&gui.state().state), Some("Flight path"));
+    gui.get_by_label_contains("Analyze · Flight path changed since this fit.");
+    number(gui, "Flight path", path);
+    gui.get_by_label_contains(warning);
+    step(gui, GuidedStep::Analyze);
+    let s = &mut gui.state_mut().state;
+    run(s, Selection::Map);
+    assert!(s.is_fitting);
+    s.guided_step = GuidedStep::Configure;
+    feedback::settle(gui);
+    gui.run_steps(2);
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Configure);
+    assert_eq!(crate::edits::stale(&gui.state().state), None);
+    assert!(gui.query_by_label_contains(warning).is_none());
+}
+
+pub(super) fn refit_warning(gui: &mut Gui) {
+    use crate::{edits, guided::analyze::Selection};
+    let s = &mut gui.state_mut().state;
+    s.rois.push(crate::state::RoiSelection {
+        y_start: 0,
+        y_end: 1,
+        x_start: 0,
+        x_end: 1,
+    });
+    s.guided_step = GuidedStep::Analyze;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    press(gui, "Fit again");
+    gui.run_steps(3);
+    assert!(gui.query_by_label_contains("Analyze · Free-gas").is_none());
+    let s = &mut gui.state_mut().state;
+    assert!(s.target == Selection::Map);
+    s.guided_step = GuidedStep::Analyze;
+    s.target = Selection::Pixel;
+    edits::banner(s);
+    s.guided_step = GuidedStep::Results;
+    gui.run_steps(3);
+    gui.get_by_label_contains("Analyze · Free-gas");
+    gui.state_mut().state.target = Selection::Map;
+}
 pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     use crate::state::{GuidedStep::*, SaveDataMode};
     use egui_kittest::kittest::Queryable;

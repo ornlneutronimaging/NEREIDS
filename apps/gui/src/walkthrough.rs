@@ -656,6 +656,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert!(state.pixel_fit_result.is_none());
     assert_eq!(state.display_pixel(), Some((0, 0)));
     let label = state.spatial_result.as_ref().unwrap().isotope_labels[0].clone();
+    surface::loading(&mut gui);
     press(&mut gui, &label);
     assert_eq!(gui.state().state.display_pixel(), Some((0, 1)));
     gui.get_by_label("Pixel (0, 1) · Fitted");
@@ -664,6 +665,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     assert_eq!(state.display_pixel(), Some((0, 1)));
     assert!(state.selected_roi.is_none());
     assert!(crate::guided::analyze::selected_pixel_fit_result_for_overlay(state, 0, 1).is_some());
+    surface::off_page_refit(&mut gui);
     step(&mut gui, GuidedStep::Results);
     tools::density_exports(&mut gui, &dir);
 }
@@ -779,7 +781,7 @@ fn calibration_edit(gui: &mut Gui) {
         .notices
         .active
         .iter()
-        .find(|n| n.action == Some(crate::notice::Action::Fit))
+        .find(|n| matches!(n.action, Some(crate::notice::Action::Fit(_))))
         .unwrap()
         .summary
         .clone();

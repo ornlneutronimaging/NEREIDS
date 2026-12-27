@@ -770,8 +770,7 @@ fn undo_and_stale_results() {
     s.rois.clear();
     s.geometry.flight_path_m = Some(flight + 1.);
     *s.temperature_k.as_mut().unwrap() += 1.;
-    gui.run_steps(3);
-    press(gui, "Fit again");
+    surface::refit_warning(gui);
     assert_eq!(edits::stale(&gui.state().state), None);
     assert!(gui.state().state.target == Selection::Map);
     calibration_edit(gui);
