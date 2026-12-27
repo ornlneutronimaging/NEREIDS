@@ -701,6 +701,10 @@ pub(crate) fn endf_fetch_worker(
     warnings
 }
 
+mod pattern;
+pub(crate) use pattern::Pattern;
+#[cfg(test)]
+pub(crate) use pattern::check_patterns;
 mod spectrum;
 pub(crate) use spectrum::*;
 pub(crate) fn fetch_label(status: EndfStatus, enabled: bool) -> &'static str {

@@ -356,11 +356,10 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 plot_ui.points(line);
 
                 if let Some(x) = tof_marker_x {
-                    plot_ui.vline(
-                        VLine::new(q::Series::Bin.name(), x)
-                            .color(palette.time_bin)
-                            .style(q::Series::Bin.style()),
-                    );
+                    plot_ui.add(design::Pattern(
+                        VLine::new(q::Series::Bin.name(), x).color(palette.time_bin),
+                        q::Series::Bin.style(),
+                    ));
                 }
 
                 if state.show_resonance_dips

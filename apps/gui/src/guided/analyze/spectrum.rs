@@ -537,18 +537,17 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 }
                 plot_ui.points(measured_points);
                 for ob in beam {
-                    plot_ui.line(ob);
+                    plot_ui.add(ob);
                 }
                 for fit in fit_lines {
-                    plot_ui.line(fit);
+                    plot_ui.add(fit);
                 }
 
                 if let Some(xv) = tof_marker_x {
-                    plot_ui.vline(
-                        VLine::new(q::Series::Bin.name(), xv)
-                            .color(palette.time_bin)
-                            .style(q::Series::Bin.style()),
-                    );
+                    plot_ui.add(design::Pattern(
+                        VLine::new(q::Series::Bin.name(), xv).color(palette.time_bin),
+                        q::Series::Bin.style(),
+                    ));
                 }
 
                 if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
@@ -556,16 +555,14 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 {
                     let style = q::Series::Minimum.style();
                     let colour = palette.fg2;
-                    plot_ui.vline(
-                        VLine::new(q::Series::Minimum.name(), min_ev)
-                            .color(colour)
-                            .style(style),
-                    );
-                    plot_ui.vline(
-                        VLine::new(q::Series::Maximum.name(), max_ev)
-                            .color(colour)
-                            .style(style),
-                    );
+                    plot_ui.add(design::Pattern(
+                        VLine::new(q::Series::Minimum.name(), min_ev).color(colour),
+                        style,
+                    ));
+                    plot_ui.add(design::Pattern(
+                        VLine::new(q::Series::Maximum.name(), max_ev).color(colour),
+                        style,
+                    ));
                 }
             })
     });
