@@ -365,7 +365,7 @@ fn solve_once<'a>(
     if levels.is_empty() {
         levels.push(prepare(0, None)?);
     }
-    let first = CountsModel::for_region(data, config, levels[0].clone())?;
+    let first = CountsModel::for_region(data, config, levels[0].clone(), stop)?;
     crate::profile::check(data, &first.parameters, config)?;
     let mut start = first.fit_start();
     let bounds: Vec<_> = first
@@ -382,7 +382,7 @@ fn solve_once<'a>(
     }
     let observed = &data.observed();
     let (model, fit, max_grid_shift) = loop {
-        let model = CountsModel::for_region(data, config, levels[level].clone())?;
+        let model = CountsModel::for_region(data, config, levels[level].clone(), stop)?;
         let fit = fit_poisson(&model, observed, &start, &bounds, control, offset).map_err(|e| {
             let mut error = named_error(e, data, level, || counts_parameter_names(config, data));
             if matches!(
@@ -400,7 +400,7 @@ fn solve_once<'a>(
         if levels.len() == level + 1 {
             levels.push(prepare(level + 1, Some(&levels[0].plans))?);
         }
-        let fine = CountsModel::for_region(data, config, levels[level + 1].clone())?;
+        let fine = CountsModel::for_region(data, config, levels[level + 1].clone(), stop)?;
         let shift = grid_shift(&model, &fine, observed, &fit, data.exposure_ratio)?;
         let pinned = shift.is_none() && bounds.iter().any(|(lo, hi)| lo < hi);
         if !(level == 0 && pinned) && shift.is_none_or(|s| s <= 0.1) {
@@ -511,7 +511,7 @@ pub fn replay_counts_at_level(
     } else {
         Prepared::with_plans(data, calibration, config, level, Some(&coarse.plans), None)?
     };
-    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    let model = CountsModel::for_region(data, config, Arc::new(prepared), &|| false)?;
     if parameters.len() != model.parameters.len() {
         return Err(CountsError::InvalidInput("invalid fitted parameter count"));
     }

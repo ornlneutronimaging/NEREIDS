@@ -249,7 +249,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         )
         .unwrap();
         assert_eq!(layout.first_bins, prepared.first_bins);
-        let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared)).unwrap();
+        let model = CountsModel::for_region(&d, &cfg, Arc::new(prepared), &|| false).unwrap();
         let p: Vec<_> = model.parameters.iter().map(|x| x.initial).collect();
         model.predict(&p)
     };
@@ -673,6 +673,19 @@ pub(super) fn cancel_temperature_retry() {
     let means = predict_counts_at_level(&d, &cal, &cfg, &[100_000.; 12], 0).unwrap();
     d.sample = means[12..].iter().map(|y| y.round() as u64).collect();
     cfg.temperature.upper = 600.;
+    cfg.temperature.initial = 300.;
+    let builds = || crate::model::SPECTRUM_BUILDS.get();
+    let before = builds();
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    let control = FitControl {
+        stop: &|| builds() > before + 1 && polls.fetch_add(1, Relaxed) >= 1,
+        ..FitControl::new(30)
+    };
+    let result = fit_counts_with_control(&d, &cal, &cfg, &control);
+    assert!(matches!(result, Err(CountsError::Resolution(Cancelled))));
+    assert_eq!(polls.load(Relaxed), 2);
+    assert_eq!(builds(), before + 2);
+    cfg.temperature.initial = 100.;
     pulse.shape[3].lower = 0.;
     pulse.shape[3].upper = 1.;
     cfg.moderator = Some(pulse);
