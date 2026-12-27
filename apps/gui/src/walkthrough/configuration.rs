@@ -348,7 +348,7 @@ pub(super) fn moderator_refit(
     // The flat fixture cannot move the pulse. Give the previous calibration
     // a distinct storage rate so reusing its kernel would fail the test.
     let s = page.state_mut();
-    let prior = &mut s.calibration_report.as_mut().unwrap().calibration;
+    let prior = &mut std::sync::Arc::make_mut(s.calibration_report.as_mut().unwrap()).calibration;
     let nereids_analysis::SavedResolution::Moderator { beta, .. } = &mut prior.resolution else {
         panic!()
     };

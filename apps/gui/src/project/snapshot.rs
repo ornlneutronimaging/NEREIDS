@@ -72,7 +72,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
                 .and_then(|f| f.report.clone()),
             map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
             map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
-            calibration: state.calibration_report.clone(),
+            calibration: state.calibration_report.as_deref().cloned(),
         },
         unweighted: state.unweighted,
         transmission,
@@ -260,7 +260,7 @@ pub(crate) struct Settings {
     baseline: bool,
     iterations: usize,
     geometry: nereids_analysis::Geometry,
-    calibration: Option<nereids_core::records::SavedCalibration>,
+    calibration: Option<crate::project_calibration::Input>,
     pulse: (bool, ResolutionMode),
     library: nereids_io::endf::EndfLibrary,
     isotopes: Vec<u8>,
@@ -290,7 +290,10 @@ pub(crate) fn settings(s: &AppState) -> Settings {
         baseline: s.baseline_enabled,
         iterations: s.counts_max_iterations,
         geometry: s.acquisition_geometry(),
-        calibration: s.calibration.as_ref().map(crate::project_calibration::save),
+        calibration: s
+            .calibration
+            .clone()
+            .map(crate::project_calibration::Input::Live),
         pulse: (s.resolution_enabled, s.resolution_mode.clone()),
         library: s.endf_library,
         // Session serialization includes disabled rows and skips cached evaluations.

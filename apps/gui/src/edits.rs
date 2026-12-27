@@ -185,7 +185,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Inputs {
     geometry: Geometry,
-    calibration: Option<nereids_core::records::SavedCalibration>,
+    calibration: Option<crate::project_calibration::Input>,
     library: String,
     detected_count: usize,
     pulse: Option<PulseInput>,
@@ -216,7 +216,10 @@ impl Inputs {
         };
         Self {
             geometry: s.fit_geometry(),
-            calibration: s.calibration.as_ref().map(crate::project_calibration::save),
+            calibration: s
+                .calibration
+                .clone()
+                .map(crate::project_calibration::Input::Live),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
@@ -681,7 +684,12 @@ pub(crate) fn restored(
             }
             inputs.detected_count = p.detected_count;
             inputs.axis = p.axis.clone();
-            inputs.calibration = p.calibration.clone();
+            if p.calibration != s.calibration.as_ref().map(crate::project_calibration::save) {
+                inputs.calibration = p
+                    .calibration
+                    .clone()
+                    .map(crate::project_calibration::Input::Recorded);
+            }
             if changed {
                 inputs.geometry = p.geometry;
                 if settings.is_none_or(|s| !same_fit_settings(&p.settings, s)) {
