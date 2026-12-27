@@ -2733,9 +2733,12 @@ dependencies = [
  "nereids-io",
  "nereids-physics",
  "nereids-transmission",
+ "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
  "opener",
  "rand 0.9.4",
  "rand_distr",
+ "raw-window-handle",
  "rfd",
  "rustix 1.1.6",
  "serde",
@@ -2747,6 +2750,7 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
