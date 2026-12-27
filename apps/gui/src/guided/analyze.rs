@@ -386,6 +386,7 @@ fn fit_controls(ui: &mut egui::Ui, state: &mut AppState) {
         });
         if counts {
             ui.horizontal_wrapped(|ui| crate::counts::controls(ui, state));
+            crate::counts::exposure_control(ui, state);
         } else {
             crate::transmission::controls(ui, state);
         }

@@ -10,6 +10,12 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
+If you have unsaved work or a running job, closing the window or choosing
+**Quit** on a Mac opens **Close project?** Choose **Cancel** to keep working.
+If the question interrupts logout or shutdown, start it again after closing
+NEREIDS. Save before logging out on Linux, where the desktop may end the
+session without asking applications to close.
+
 The solver checks for **Cancel** between iterations, during Moderator response
 construction and while sampling cached transmission sources. Wait for **Stopping**
 to disappear before starting the same job again.

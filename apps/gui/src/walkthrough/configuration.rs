@@ -133,6 +133,60 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn preview_round_trip(gui: &mut Gui) {
+    let scans = |s: &crate::state::AppState| s.preview_spectrum.borrow().as_ref().unwrap().scans;
+    step(gui, GuidedStep::Normalize);
+    let warm = scans(&gui.state().state);
+    press(gui, "Continue to Analyze");
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Analyze);
+    press(gui, "Previous step");
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Normalize);
+    assert_eq!(scans(&gui.state().state), warm);
+    step(gui, GuidedStep::Analyze);
+}
+
+pub(super) fn check_help(gui: &mut Gui) {
+    use crate::theme::TextSize;
+    let state = &gui.state().state;
+    let original = state.egui_ctx.as_ref().unwrap().content_rect().size();
+    let setup = state.guided_step == GuidedStep::Configure;
+    let label = "Calibrate from a reference sample";
+    if setup {
+        gui.get_by_label(label).click_accesskit();
+        gui.run_steps(10);
+    }
+    for size in [TextSize::Default, TextSize::Large] {
+        gui.state_mut().state.display.size = size;
+        for width in [1024., 1280., 1440.] {
+            gui.set_size(egui::vec2(width, 1100.));
+            gui.run_steps(3);
+            if setup {
+                gui.get_by_label_contains("A thermometer measures");
+                for node in gui.query_all(By::new().role(Role::Label)) {
+                    assert!(
+                        node.rect().right() <= width,
+                        "{} {:?}",
+                        access::name(&node),
+                        node.rect()
+                    );
+                }
+            } else {
+                let hint = gui.get_by_label("Sample / open beam").rect();
+                assert!(
+                    hint.width() > 100. && hint.height() < 30. && hint.right() <= width,
+                    "{width} {size:?} {hint:?}"
+                );
+            }
+        }
+    }
+    gui.state_mut().state.display.size = TextSize::Default;
+    gui.set_size(original);
+    if setup {
+        gui.get_by_label(label).click_accesskit();
+    }
+    gui.run_steps(10);
+}
+
 pub(super) fn pulse_edit(gui: &mut Gui, file: &std::path::Path) {
     use crate::state::{AppState, ResolutionMode, SaveDataMode};
     step(gui, GuidedStep::Configure);
