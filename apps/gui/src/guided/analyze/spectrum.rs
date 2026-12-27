@@ -234,7 +234,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     if single && report.is_none() {
         ui.label("Current data only. The stored fit uses a different grid.");
     }
-    let live = || crate::guided::normalize::preview_spectrum(state, selection.clone());
+    use crate::guided::normalize::{Preview, preview_spectrum};
+    let live = || preview_spectrum(state, Preview::Analysis, selection.clone());
     let (measured, counts_scale) = if results && let (Some(f), Some(r)) = (observed, report) {
         let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
         let mut beam = f.scaled_open.clone();

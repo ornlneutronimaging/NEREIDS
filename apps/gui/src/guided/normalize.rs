@@ -189,10 +189,18 @@ pub(crate) struct PreviewSpectrum {
     energies: Option<Vec<f64>>,
     normalize: Option<CachedSpectrum>,
     analysis: Option<CachedSpectrum>,
+    #[cfg(test)]
+    pub(crate) scans: usize,
+}
+
+pub(crate) enum Preview {
+    Normalize,
+    Analysis,
 }
 
 pub(crate) fn preview_spectrum(
     state: &AppState,
+    preview: Preview,
     selection: Selection,
 ) -> Result<Arc<SpectrumData>, String> {
     let norm = state.normalized.as_ref().ok_or("Load normalized data.")?;
@@ -243,13 +251,14 @@ pub(crate) fn preview_spectrum(
                 .flatten(),
             normalize: None,
             analysis: None,
+            #[cfg(test)]
+            scans: 0,
         });
     }
     let cache = cache.as_mut().unwrap();
-    let slot = if state.guided_step == crate::state::GuidedStep::Normalize {
-        &mut cache.normalize
-    } else {
-        &mut cache.analysis
+    let slot = match preview {
+        Preview::Normalize => &mut cache.normalize,
+        Preview::Analysis => &mut cache.analysis,
     };
     if let Some(c) = slot
         && c.selection == selection
@@ -257,6 +266,10 @@ pub(crate) fn preview_spectrum(
         return c.data.clone();
     }
     *slot = None;
+    #[cfg(test)]
+    {
+        cache.scans += 1;
+    }
     let data = super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
     *slot = Some(CachedSpectrum {
         selection,
@@ -330,7 +343,7 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             x_end: w,
         }])
     };
-    let spectrum = match preview_spectrum(state, selection) {
+    let spectrum = match preview_spectrum(state, Preview::Normalize, selection) {
         Ok(s) => s.plot_values(),
         Err(e) => {
             ui.label(e);

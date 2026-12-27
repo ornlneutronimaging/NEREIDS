@@ -360,6 +360,7 @@ fn fits_embedded_project_in_both_panels() {
     let preview = |s: &crate::state::AppState| {
         crate::guided::normalize::preview_spectrum(
             s,
+            crate::guided::normalize::Preview::Analysis,
             crate::guided::analyze::run::selected_region(s),
         )
         .unwrap()
