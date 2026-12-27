@@ -233,7 +233,7 @@ pub(crate) fn calibrate_reference(
     ))
 }
 
-pub(super) fn selected_region(state: &AppState) -> Target {
+pub(crate) fn selected_region(state: &AppState) -> Target {
     Target::Region(
         state
             .rois
@@ -246,13 +246,6 @@ pub(super) fn selected_region(state: &AppState) -> Target {
             })
             .collect(),
     )
-}
-
-pub(crate) fn region_data(
-    state: &AppState,
-    norm: &NormalizedData,
-) -> Result<nereids_analysis::SpectrumData, String> {
-    display_spectrum(state, norm, selected_region(state))
 }
 
 fn paired(state: &AppState) -> bool {
@@ -525,11 +518,15 @@ mod tests {
 
     #[test]
     fn region_excludes_empty_bins() {
-        let norm = NormalizedData {
+        let norm = Arc::new(NormalizedData {
             transmission: ndarray::arr3(&[[[0., 1.]], [[1., 1.]]]).into(),
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[1., 0.]]]).into(),
+        });
+        let region = |s: &AppState| {
+            crate::guided::normalize::preview_spectrum(s, selected_region(s)).unwrap()
         };
         let mut state = AppState {
+            normalized: Some(norm.clone()),
             energies: Some(vec![1., 2.]),
             ..Default::default()
         };
@@ -541,38 +538,44 @@ mod tests {
                 y_end: 1,
             })
             .to_vec();
-        let nereids_analysis::SpectrumData {
-            values: t,
-            uncertainty: s,
-            missing,
-            ..
-        } = region_data(&state, &norm).unwrap();
-        let plotted = super::super::spectrum::region_transmission(&state, &norm).unwrap();
+        let saved = region(&state);
+        let plotted = saved.plot_values();
+        assert!(Arc::ptr_eq(&saved, &region(&state)));
         assert_eq!(plotted[0], 0.5);
         assert!(plotted[1].is_nan());
         state.dead_pixels = Some(ndarray::arr2(&[[true, false]]));
-        assert_eq!(
-            super::super::spectrum::region_transmission(&state, &norm).unwrap()[0],
-            1.
-        );
-        assert_eq!(missing, [false, true]);
-        assert_eq!(t[0], 0.5);
-        assert!((s[0] - 5_f64.sqrt() / 2.).abs() < 1e-14);
+        assert_eq!(region(&state).plot_values()[0], 1.);
+        assert_eq!(saved.missing, [false, true]);
+        assert!((saved.uncertainty[0] - 5_f64.sqrt() / 2.).abs() < 1e-14);
+        state.dead_pixels.as_mut().unwrap()[[0, 0]] = false;
+        assert_eq!(region(&state).values[0], 0.5);
+        let second = state.rois.pop().unwrap();
+        assert_eq!(region(&state).values[0], 0.);
+        state.rois.push(second);
+        assert_eq!(region(&state).values[0], 0.5);
+        state.normalized = Some(Arc::new(NormalizedData {
+            transmission: ndarray::arr3(&[[[0., 0.6]], [[1., 1.]]]).into(),
+            uncertainty: norm.uncertainty.clone(),
+        }));
+        assert_eq!(region(&state).values[0], 0.3);
         check_energy_calibration(&norm);
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
         state.proton_charge_sample = Some(2.);
         state.proton_charge_ob = Some(1.);
         state.dead_pixels = None;
-        let nereids_analysis::SpectrumData {
-            values: t,
-            uncertainty: s,
-            missing,
-            ..
-        } = region_data(&state, &norm).unwrap();
-        assert_eq!(missing, [false, true]);
+        let pooled = region(&state);
+        let (t, s) = (&pooled.values, &pooled.uncertainty);
+        assert_eq!(pooled.missing, [false, true]);
         assert!((t[0] - 5. / 12.).abs() < 1e-14);
         assert!((s[0] - t[0] * (1_f64 / 10. + 1. / 12.).sqrt()).abs() < 1e-14);
+
+        state.proton_charge_sample = Some(1.);
+        assert_eq!(region(&state).values[0], 10. / 12.);
+        Arc::make_mut(state.sample_data.as_mut().unwrap())[[0, 0, 0]] = 3.;
+        assert_eq!(region(&state).values[0], 1.);
+        Arc::make_mut(state.open_beam_data.as_mut().unwrap())[[0, 0, 0]] = 5.;
+        assert_eq!(region(&state).values[0], 12. / 15.);
 
         let cube = Arc::new(ndarray::Array3::from_shape_fn((6, 1, 5), |(i, _, x)| {
             (10 + i * x) as f64

@@ -436,11 +436,21 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     crate::jobs::wait(&mut s);
     s.set_counts_charge_ratio_override(Some(2.));
     crate::guided::normalize::normalize_data(&mut s);
-    for (step, beam) in [(Results, 100.), (Analyze, 200.)] {
+    use FitInput::{NormalizedTransmission, RawCounts};
+    for (step, input, value, beam) in [
+        (Results, RawCounts, 50., Some(100.)),
+        (Analyze, RawCounts, 50., Some(200.)),
+        (Analyze, NormalizedTransmission, 0.25, None),
+        (Analyze, RawCounts, 50., Some(200.)),
+    ] {
+        s.fit_input = input;
         s.guided_step = step;
         let _page = egui_kittest::Harness::builder().build_ui(|ui| {
             crate::guided::guided_content(ui, &mut s);
-            assert_eq!(samples(ui).1[7], beam);
+            let (a, b) = samples(ui);
+            assert_eq!(a[7], value);
+            assert_eq!(b.get(7).copied(), beam);
+            assert!(s.preview_spectrum.borrow().is_some());
         });
     }
     s.set_counts_charge_ratio_override(Some(1.));
@@ -625,14 +635,8 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     s.map_cursor = None;
     assert_eq!(crate::edits::refit_label(&s), "Refit region");
     for (bins, robust) in [(12., Some(0.00000234)), (9., None)] {
-        let report = std::sync::Arc::make_mut(
-            s.pixel_fit_result
-                .as_mut()
-                .unwrap()
-                .report
-                .as_mut()
-                .unwrap(),
-        );
+        let result = s.pixel_fit_result.as_mut().unwrap();
+        let report = std::sync::Arc::make_mut(result.report.as_mut().unwrap());
         let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
         let e = &mut report.estimates[0];
         e.value = 0.000321;
@@ -654,15 +658,15 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
             targets,
         });
         let view = Harness::builder().build_ui(|ui| {
-            crate::guided::analyze::results::fit_results_panel(
-                ui,
-                &s,
-                s.pixel_fit_result.as_ref().unwrap(),
-            )
+            ui.set_width(420.);
+            let result = s.pixel_fit_result.as_ref().unwrap();
+            crate::guided::analyze::results::fit_results_panel(ui, &s, result)
         });
         if robust.is_some() {
             view.get_by_label_contains("Poisson SE 0.012 × 10^-4");
             view.get_by_label_contains("Robust SE 0.0234 × 10^-4");
+            assert!(view.output().shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(t) if t.galley.text().contains("Robust SE") && t.galley.rows.len() == 3)));
         } else {
             view.get_by_label("Value ± Poisson SE");
             view.get_by_label("Effective bins 9.0");

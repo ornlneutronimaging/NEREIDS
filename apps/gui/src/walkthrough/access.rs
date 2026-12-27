@@ -5,6 +5,7 @@ use egui::accesskit::Action;
 
 pub(super) fn contracts() {
     crate::theme::contrast();
+    crate::widgets::design::check_patterns();
     let cff = "title: Example\ndate-released: 2026-01-01\nversion: 2.1\nauthors:\n  - name: Team\ndoi: 10.1000/release";
     let concept = format!(
         "{cff}\nidentifiers:\n  - type: doi\n    description: Concept DOI\n    value: 10.1000/project"
@@ -623,7 +624,10 @@ fn rendered_names() {
                 .label(&format!("Fe-56 · {word}")),
         );
     }
-    for (selected, word) in [(None, "No region selected"), (Some(0), "Region 1 selected")] {
+    for (selected, word) in [
+        (None, "Calibration uses all drawn regions."),
+        (Some(0), "Region 1 selected"),
+    ] {
         let mut h = Harness::builder().build_ui(move |ui| {
             let roi = RoiSelection {
                 y_start: 0,

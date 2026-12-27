@@ -476,6 +476,9 @@ fn job_fixture() -> (Gui, tempfile::TempDir) {
 
 #[test]
 fn responsive_jobs() {
+    let mut notices = crate::notice::Notices::default();
+    notices.analysis(Calibrate, nereids_analysis::AnalysisError::Cancelled);
+    assert!(notices.latest.severity == crate::notice::Severity::Info);
     super::check_job_wake();
     let (mut gui, dir) = job_fixture();
     jobs(&mut gui, dir.path(), None, ANALYSIS_JOBS);

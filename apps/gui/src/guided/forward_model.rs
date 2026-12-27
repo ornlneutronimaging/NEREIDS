@@ -309,11 +309,10 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                         .collect();
                     let (color, role) = symbol.style(&ctx);
 
-                    plot_ui.line(
-                        Line::new(role.name(), points)
-                            .color(color)
-                            .style(role.style()),
-                    );
+                    plot_ui.add(design::Pattern(
+                        Line::new(role.name(), points).color(color),
+                        role.style(),
+                    ));
                 }
             })
     });

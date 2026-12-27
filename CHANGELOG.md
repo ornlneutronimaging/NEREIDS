@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Analyze and Results reuse the pooled region spectrum when redrawing.
+- Narrowing the fit window or zooming in could freeze the desktop while
+  drawing dashed or dotted curves far outside the plot.
 - Desktop reference calibration uses the drawn regions, falling back to the
   selected pixel only when no region is drawn. It holds the entered Moderator
   shape unless **Also fit the pulse shape** is selected.
