@@ -357,8 +357,19 @@ fn fits_embedded_project_in_both_panels() {
         crate::state::SaveDataMode::Embedded,
     );
     crate::jobs::wait(state);
+    let preview = |s: &crate::state::AppState| {
+        crate::guided::normalize::preview_spectrum(
+            s,
+            crate::guided::normalize::Preview::Analysis,
+            crate::guided::analyze::run::selected_region(s),
+        )
+        .unwrap()
+    };
+    let saved = preview(state);
     crate::project::load_project_from_path(state, &regional);
     crate::jobs::wait(state);
+    assert!(state.preview_spectrum.borrow().is_none());
+    assert!(!std::sync::Arc::ptr_eq(&saved, &preview(state)));
     assert_eq!(state.project_file_path.as_ref(), Some(&regional));
     assert_eq!(state.pixel_changed, Ok(false));
     assert_eq!(state.selected_roi, Some(0));

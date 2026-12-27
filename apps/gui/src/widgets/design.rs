@@ -84,7 +84,7 @@ pub(crate) fn field(
             ui.label(unit);
         }
         if !hint.is_empty() {
-            ui.weak(hint);
+            ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
         }
         #[cfg(test)]
         crate::walkthrough::surface::record_field(ui.ctx(), l.rect, r.rect);
