@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On macOS, Quit now asks before discarding unsaved work or interrupting a
+  job. Windows also asks when a session is ending.
 - **Cancel** no longer waits for a detector response or further trial steps of the counts solver.
 - Analyze and Results reuse the pooled region spectrum when redrawing.
 - Narrowing the fit window or zooming in could freeze the desktop while

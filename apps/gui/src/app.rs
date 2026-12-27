@@ -104,6 +104,11 @@ impl NereidsApp {
 }
 
 impl eframe::App for NereidsApp {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        // eframe can skip ui while the window is minimized or covered.
+        crate::edits::close_requested(ctx, &mut self.state);
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(handle) = self.state.save_join_handle.take() {
             let _ = handle.join();
@@ -196,7 +201,10 @@ impl eframe::App for NereidsApp {
                     .filter(|_| ctx.text_edit_focused())
             });
         crate::edits::after(&mut self.state, before, editing);
+        crate::edits::close_requested(&ctx, &mut self.state);
         crate::edits::prompts(&ctx, &mut self.state);
+        #[cfg(any(target_os = "macos", windows))]
+        crate::quit::GUARDED.set(crate::edits::needs_confirmation(&self.state));
         crate::notice::log_view(&ctx, &mut self.state);
         let s = &self.state;
         let dialog = help.is_some()

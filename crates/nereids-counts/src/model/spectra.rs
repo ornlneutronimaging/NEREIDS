@@ -1,4 +1,5 @@
 use super::*;
+use nereids_physics::resolution::ResolutionError::Cancelled;
 
 pub(super) fn spectra(
     plans: &[GroupPlan<'_>],
@@ -7,6 +8,7 @@ pub(super) fn spectra(
     fixed: bool,
     quadratures: &[DetectorQuadrature],
     sources: Option<&Sources>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Spectra, CountsError> {
     let project = |values: Vec<f64>| -> Result<Vec<f64>, CountsError> {
         if let [q] = quadratures {
@@ -27,6 +29,9 @@ pub(super) fn spectra(
         for (i, (plan, fraction)) in group.iter().enumerate() {
             if let Some(sources) = sources {
                 for (j, &e) in energies.iter().enumerate() {
+                    if stop() {
+                        return Err(Cancelled.into());
+                    }
                     let [s, d] = sources[k][i].at(e)?;
                     value[j] += fraction * s;
                     slope[j] += fraction * d;
@@ -36,12 +41,15 @@ pub(super) fn spectra(
             #[cfg(test)]
             SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
             if fixed && temp == 0. {
-                for (v, xs) in value.iter_mut().zip(plan.evaluate(energies)?) {
-                    *v += fraction * xs.total;
+                for (v, &e) in value.iter_mut().zip(energies) {
+                    if stop() {
+                        return Err(Cancelled.into());
+                    }
+                    *v += fraction * plan.evaluate_one(e)?.total;
                 }
                 continue;
             }
-            let xs = doppler::broaden(plan, energies, temp)?;
+            let xs = doppler::broaden_with_stop(plan, energies, temp, stop)?.ok_or(Cancelled)?;
             for j in 0..energies.len() {
                 value[j] += fraction * xs.sigma[j].total;
                 slope[j] += fraction * xs.dsigma_dt[j].total;

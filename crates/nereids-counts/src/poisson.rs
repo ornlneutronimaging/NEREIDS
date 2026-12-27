@@ -686,6 +686,9 @@ pub(crate) fn fit_poisson(
             fit.termination = Some(crate::CountsTermination::Roundoff);
             return Ok(fit);
         }
+        if (control.stop)() {
+            return Err(CANCELLED);
+        }
         return if no_progress {
             Err(PoissonError::NoProgress(fit))
         } else {

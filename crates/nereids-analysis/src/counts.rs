@@ -193,7 +193,11 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
     })
 }
 
-fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, AnalysisError> {
+fn region(
+    input: &Inputs<'_>,
+    selection: &Selection,
+    stop: &dyn Fn() -> bool,
+) -> Result<CountsData, AnalysisError> {
     let Measurement::Counts {
         exposure,
         sample,
@@ -207,15 +211,20 @@ fn region(input: &Inputs<'_>, selection: &Selection) -> Result<CountsData, Analy
     let edges = input.edges.as_ref().ok_or_else(|| {
         AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
     })?;
-    if sample.dim() != open_beam.dim() {
-        return Err(AnalysisError::Input(
-            "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-        ));
-    }
+    dataset::check_pair(sample, open_beam)?;
     let pixels = dataset::selected_pixels(input.dataset, selection)?;
+    let pool = |cube| {
+        dataset::pool(
+            cube,
+            &pixels,
+            &input.excluded,
+            stop,
+            nereids_io::reduce::pool_counts_masked,
+        )
+    };
     Ok(CountsData {
-        sample: nereids_io::reduce::pool_counts_masked(sample.view(), &pixels, &input.excluded)?,
-        open: nereids_io::reduce::pool_counts_masked(open_beam.view(), &pixels, &input.excluded)?,
+        sample: pool(sample)?,
+        open: pool(open_beam)?,
         bin_edges_us: edges.clone().into(),
         exposure_ratio: exposure.ratio(),
         excluded: Some(input.excluded.clone().into()),
@@ -390,9 +399,10 @@ pub(super) fn replay(
     input: &Inputs<'_>,
     report: &mut FitReport,
     observed: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<(), AnalysisError> {
     let mut data = if observed {
-        region(input, &report.selection)?
+        region(input, &report.selection, stop)?
     } else {
         let edges = input
             .edges
@@ -424,6 +434,7 @@ pub(super) fn replay(
         &config,
         report.grid.level,
         &parameters,
+        stop,
     )
     .map_err(error)?;
     if !observed {
@@ -442,7 +453,7 @@ pub(super) fn fit(
     selection: &Selection,
     control: &FitControl,
 ) -> Result<FitReport, AnalysisError> {
-    let data = region(input, selection)?;
+    let data = region(input, selection, control.stop)?;
     let config = config(input)?;
     let f = fit_counts_with_control(&data, &input.counts_calibration()?, &config, control)
         .map_err(error)?;
@@ -500,8 +511,13 @@ pub(super) fn calibrate(
         flight_path_m: parameter(input.settings.flight_path_m.unwrap()),
         kernel,
     };
-    calibrate_counts_with_control(&region(input, selection)?, &reference, &config, control)
-        .map_err(error)
+    calibrate_counts_with_control(
+        &region(input, selection, control.stop)?,
+        &reference,
+        &config,
+        control,
+    )
+    .map_err(error)
 }
 
 pub(super) fn map(
@@ -514,7 +530,10 @@ pub(super) fn map(
     let mut config = config(input)?;
     let total = coords.len();
     if !config.uniform_flux && config.incident_flux.is_none() {
-        let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
+        let Measurement::Counts {
+            sample, open_beam, ..
+        } = &input.dataset.measurement
+        else {
             return Err(AnalysisError::Input(
                 "Supply sample and open-beam counts.".into(),
             ));
@@ -522,17 +541,29 @@ pub(super) fn map(
         let edges = input.edges.as_ref().ok_or_else(|| {
             AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
         })?;
+        dataset::check_pair(sample, open_beam)?;
         let pool = |pixels: &[(usize, usize)]| {
-            nereids_io::reduce::pool_counts_masked(open_beam.view(), pixels, &input.excluded)
+            dataset::pool(
+                open_beam,
+                pixels,
+                &input.excluded,
+                progress.stop,
+                nereids_io::reduce::pool_counts_masked,
+            )
         };
         let open = match pool(coords) {
             Ok(open) => open,
+            Err(AnalysisError::Cancelled) => return Err(AnalysisError::Cancelled),
             Err(_) => {
                 let valid: Vec<_> = coords
                     .iter()
                     .copied()
+                    .take_while(|_| !(progress.stop)())
                     .filter(|p| pool(std::slice::from_ref(p)).is_ok())
                     .collect();
+                if (progress.stop)() {
+                    return Err(AnalysisError::Cancelled);
+                }
                 if valid.is_empty() {
                     for &p in coords {
                         crate::report::store_pixel(
@@ -542,6 +573,9 @@ pub(super) fn map(
                                 "Supply usable integer open-beam counts.".into(),
                             )),
                         );
+                        if (progress.stop)() {
+                            return Err(AnalysisError::Cancelled);
+                        }
                     }
                     return Ok(());
                 }
@@ -573,7 +607,7 @@ pub(super) fn map(
         &|i, n| progress(i, n, None),
         |i| {
             let (y, x) = coords[i];
-            region(input, &Selection::Pixel(y, x))
+            region(input, &Selection::Pixel(y, x), control.stop)
         },
         |i, result| {
             if i == 0 {
@@ -604,7 +638,7 @@ pub(super) fn predict(
     level: usize,
 ) -> Result<(Vec<f64>, f64), AnalysisError> {
     nereids_counts::predict_counts_with_support(
-        &region(input, selection)?,
+        &region(input, selection, &|| false)?,
         &input.counts_calibration()?,
         &config(input)?,
         beam,

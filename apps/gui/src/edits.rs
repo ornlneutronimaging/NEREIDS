@@ -47,14 +47,25 @@ pub(crate) fn replace(s: &mut AppState, action: String, run: impl FnOnce(&mut Ap
     );
 }
 
+pub(crate) fn needs_confirmation(s: &AppState) -> bool {
+    !s.allow_close && (s.unsaved || s.job.is_some() || matches!(s.confirm, Some(Confirm::Close)))
+}
+
+pub(crate) fn close_requested(ctx: &egui::Context, s: &mut AppState) {
+    if ctx.input(|i| i.viewport().close_requested()) && needs_confirmation(s) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if !s.close_after_save {
+            s.confirm = Some(Confirm::Close);
+        }
+    }
+}
+
 pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
-    }
-    if ctx.input(|i| i.viewport().close_requested()) && (s.unsaved || s.job.is_some()) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        s.confirm = Some(Confirm::Close);
     }
     if s.close_after_save
         && !s.is_saving

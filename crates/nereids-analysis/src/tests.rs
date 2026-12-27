@@ -504,7 +504,7 @@ fn embedded_project_matches_library_calls() {
     }
     let unweighted_map = map(&unit, &mask, &isotopes, t, None, &no_progress).unwrap();
     let replay = |data: &Dataset| {
-        predict_pixel(data, &isotopes, &unweighted_map, 0, 0)
+        predict_pixel(data, &isotopes, &unweighted_map, 0, 0, &|| false)
             .unwrap()
             .standardized_residuals
             .unwrap()
@@ -519,7 +519,13 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(replay(&unit), reference);
     for (d, config, single) in [(&ratios, t, &tf), (&d, c, &cf)] {
         let mut m = map(d, &mask, &isotopes, config, None, &no_progress).unwrap();
-        let pixel = predict_pixel(d, &isotopes, &m, 0, 0).unwrap();
+        let polls = std::sync::atomic::AtomicUsize::new(0);
+        let stop = || polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1;
+        assert!(matches!(
+            predict_pixel(d, &isotopes, &m, 0, 0, &stop),
+            Err(AnalysisError::Cancelled)
+        ));
+        let pixel = predict_pixel(d, &isotopes, &m, 0, 0, &|| false).unwrap();
         match config.path {
             FitPath::Transmission => {
                 assert_eq!(pixel.predicted, direct_t_pixel.predicted);
@@ -549,7 +555,7 @@ fn embedded_project_matches_library_calls() {
         assert_eq!(pixel.estimates[0].value, single.estimates[0].value);
         project.reports.map = Some(Arc::new(m.clone()));
         Arc::make_mut(&mut m.provenance).settings.instrument = None;
-        let legacy = predict_pixel(d, &isotopes, &m, 0, 0).unwrap();
+        let legacy = predict_pixel(d, &isotopes, &m, 0, 0, &|| false).unwrap();
         assert_eq!(legacy.predicted, pixel.predicted);
         assert!(legacy.provenance.settings.instrument.is_none());
     }
@@ -618,7 +624,7 @@ fn embedded_project_matches_library_calls() {
         &no_progress,
     )
     .unwrap();
-    let pixel = predict_pixel(&masked, &isotopes, &mapped, 0, 0).unwrap();
+    let pixel = predict_pixel(&masked, &isotopes, &mapped, 0, 0, &|| false).unwrap();
     assert!(pixel.predicted[1].is_nan());
     assert_eq!(
         pixel
@@ -719,7 +725,7 @@ fn embedded_project_matches_library_calls() {
         limited.max_iterations = 0;
         let mask = Array2::from_elem((1, 1), true);
         let report = map(d, &mask, &isotopes, &limited, None, &no_progress).unwrap();
-        let expected = predict_pixel(d, &isotopes, &report, 0, 0).unwrap_err();
+        let expected = predict_pixel(d, &isotopes, &report, 0, 0, &|| false).unwrap_err();
         assert!(matches!(&expected, AnalysisError::Convergence { last, .. }
             if last.iterations == 0 && !last.parameters.is_empty()
                 && last.parameters.len() == last.active_bounds.len()));
@@ -728,11 +734,11 @@ fn embedded_project_matches_library_calls() {
         project.reports.map = saved_map;
         let reopened = load_project(&path).unwrap().reports.map.unwrap();
         assert_eq!(
-            predict_pixel(d, &isotopes, &reopened, 0, 0).unwrap_err(),
+            predict_pixel(d, &isotopes, &reopened, 0, 0, &|| false).unwrap_err(),
             expected
         );
     }
-    let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4).unwrap_err();
+    let failed = predict_pixel(&tiled, &isotopes, &partial, 0, 4, &|| false).unwrap_err();
     assert!(
         matches!(&failed, AnalysisError::Io(message) if message.to_string().contains("nonnegative integer counts"))
     );
@@ -741,7 +747,7 @@ fn embedded_project_matches_library_calls() {
     project.reports.map = fitted;
     let reopened = load_project(&path).unwrap().reports.map.unwrap();
     assert_eq!(
-        predict_pixel(&tiled, &isotopes, &reopened, 0, 4).unwrap_err(),
+        predict_pixel(&tiled, &isotopes, &reopened, 0, 4, &|| false).unwrap_err(),
         failed
     );
     save_project(&path, &project).unwrap();
@@ -764,7 +770,7 @@ fn embedded_project_matches_library_calls() {
     assert_eq!(calibration.degrees_of_freedom, 15);
     assert!(matches!(calibration.statistic, Statistic::ChiSquare(12.)));
     let restored = saved.reports.map.unwrap();
-    let pixel = predict_pixel(&d, &isotopes, &restored, 0, 0).unwrap();
+    let pixel = predict_pixel(&d, &isotopes, &restored, 0, 0, &|| false).unwrap();
     assert_eq!(pixel.predicted, cf.predicted);
     assert_eq!(
         pixel.estimates[0].standard_error,

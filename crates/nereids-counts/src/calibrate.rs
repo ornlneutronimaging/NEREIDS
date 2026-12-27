@@ -123,7 +123,8 @@ impl CalibrationModel<'_> {
             }
             *cache = Some((key.to_vec(), prepared));
         }
-        CountsModel::for_region(self.data, self.config, cache.as_ref().unwrap().1.clone())
+        let prepared = cache.as_ref().unwrap().1.clone();
+        CountsModel::for_region(self.data, self.config, prepared, self.stop)
     }
 
     fn predict(&self, p: &[f64]) -> Result<Vec<f64>, CountsError> {
@@ -240,11 +241,8 @@ impl CalibrationModel<'_> {
             loop {
                 let prediction = if is_shape {
                     self.reference.calibration(v).and_then(|c| {
-                        self.prepare(p)?.predict_shape(
-                            &p[self.geometry.len()..],
-                            &c.resolution,
-                            self.stop,
-                        )
+                        self.prepare(p)?
+                            .predict_shape(&p[self.geometry.len()..], &c.resolution)
                     })
                 } else {
                     self.predict(v)
@@ -415,7 +413,7 @@ pub fn predict_counts_with_support(
         Some(&plans),
         Some(&sources),
     )?;
-    let model = CountsModel::for_region(data, config, Arc::new(prepared))?;
+    let model = CountsModel::for_region(data, config, Arc::new(prepared), &|| false)?;
     let (mut open, sample): (Vec<_>, Vec<_>) = model
         .prediction_pairs(&model.fit_start(), Some(beam))?
         .iter()
@@ -791,7 +789,8 @@ pub(crate) fn moderator_columns(
                 &|| false,
             )
             .unwrap();
-            let rebuilt = CountsModel::for_region(data, config, Arc::new(prepared)).unwrap();
+            let rebuilt =
+                CountsModel::for_region(data, config, Arc::new(prepared), &|| false).unwrap();
             rebuilt.expected(&probe[8..]).unwrap()
         })
     });

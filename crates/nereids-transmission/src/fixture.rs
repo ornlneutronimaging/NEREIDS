@@ -40,3 +40,8 @@ pub(crate) fn layout(density: f64, reference_ev: f64) -> Layout {
         instrument: Instrument::Gaussian([Fixed(0.); 3]),
     }
 }
+
+thread_local! {
+    pub(crate) static CANCEL_SENT: std::cell::Cell<Option<std::sync::mpsc::Sender<()>>> =
+        const { std::cell::Cell::new(None) };
+}
