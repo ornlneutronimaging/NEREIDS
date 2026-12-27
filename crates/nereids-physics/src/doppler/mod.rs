@@ -89,6 +89,16 @@ pub fn broaden(
     energies: &[f64],
     temperature_k: f64,
 ) -> Result<Broadened, CrossSectionError> {
+    Ok(broaden_with_stop(plan, energies, temperature_k, &|| false)?.unwrap())
+}
+
+/// As [`broaden`], returning `None` if a stop is requested between energies.
+pub fn broaden_with_stop(
+    plan: &CrossSectionPlan<'_>,
+    energies: &[f64],
+    temperature_k: f64,
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<Broadened>, CrossSectionError> {
     let u = doppler_width(1., plan.material.awr, temperature_k)? / 2.;
     let mut table = plan
         .doppler
@@ -101,6 +111,9 @@ pub fn broaden(
     let mut sigma = Vec::with_capacity(energies.len());
     let mut dsigma_dt = Vec::with_capacity(energies.len());
     for &energy in energies {
+        if stop() {
+            return Ok(None);
+        }
         if !energy.is_finite() || energy <= 0. {
             return Err(CrossSectionError::InvalidEnergy(energy));
         }
@@ -124,7 +137,7 @@ pub fn broaden(
         sigma.push(value);
         dsigma_dt.push(slope);
     }
-    Ok(Broadened { sigma, dsigma_dt })
+    Ok(Some(Broadened { sigma, dsigma_dt }))
 }
 
 fn node_error(mut err: CrossSectionError, energy: f64, temperature: f64) -> CrossSectionError {

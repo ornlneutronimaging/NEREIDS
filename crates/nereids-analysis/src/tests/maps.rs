@@ -11,6 +11,57 @@ pub(super) fn parallel_maps(
     let mut exclusions = ndarray::Array3::from_elem(d.shape(), false);
     exclusions[[1, 0, 2]] = true;
     let excluded = (settings.path == FitPath::Transmission).then_some(&exclusions);
+    // Stop during preparation, before any pixel (including the bad one) is visited.
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    let mut pooled = settings.clone();
+    pooled.uniform_flux = false;
+    let cancelled = map(
+        d,
+        &selected,
+        isotopes,
+        &pooled,
+        None,
+        RunControl {
+            progress: &|_, _, _| panic!("pixel fits started after cancellation"),
+            stop: &|| polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(cancelled.status_counts["unvisited"], 8);
+    let mut bad = d.clone();
+    let after_failure = if let Measurement::Counts { open_beam, .. } = &mut bad.measurement {
+        Arc::make_mut(open_beam)[[0, 0, 4]] = -1.;
+        let mut mismatched = d.clone();
+        let Measurement::Counts { open_beam, .. } = &mut mismatched.measurement else {
+            unreachable!()
+        };
+        *open_beam = Arc::new(ndarray::Array3::ones((65, 1, 9)));
+        assert!(matches!(
+            map(&mismatched, mask, isotopes, &pooled, None, &|_, _, _| false),
+            Err(AnalysisError::Input(e)) if e.to_string().contains("same dimensions")
+        ));
+        3
+    } else {
+        2
+    };
+    let only_bad = Array2::from_shape_fn(mask.dim(), |p| p == (0, 4));
+    polls.store(0, std::sync::atomic::Ordering::Relaxed);
+    let cancelled = map(
+        &bad,
+        &only_bad,
+        isotopes,
+        &pooled,
+        None,
+        RunControl {
+            progress: &|_, _, _| panic!("no usable pixels"),
+            stop: &|| polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= after_failure,
+        },
+    )
+    .unwrap();
+    assert!(!cancelled.complete);
+    assert_eq!(cancelled.status_counts["unvisited"], 1);
+    assert_eq!(cancelled.status_counts["masked"], 8);
+    assert!(cancelled.failure_messages.is_empty() && cancelled.solver_failures.is_empty());
     let run = |threads, stop| {
         let mut settings = settings.clone();
         settings.threads = Some(threads);

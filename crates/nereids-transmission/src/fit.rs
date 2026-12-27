@@ -465,14 +465,14 @@ fn checked_fit<'a>(
     domain_excluded: Option<&[bool]>,
     control: &FitControl,
 ) -> Result<TransmissionFit, TransmissionError> {
-    let mut coarse = levels.lock().unwrap()[0].clone();
+    let mut coarse = crate::lock(levels, control.stop)?[0].clone();
     coarse.validate(data)?;
     let mut start = coarse.start.clone();
     let mut level = 0;
     let mut offset = 0;
     loop {
         let fine = {
-            let mut levels = levels.lock().unwrap();
+            let mut levels = crate::lock(levels, control.stop)?;
             if levels.len() == level + 1 {
                 let next = Prepared::at_level(
                     data,
@@ -588,7 +588,7 @@ fn fit_cached<'a>(
         ..*data
     };
     {
-        let mut levels = levels.lock().unwrap();
+        let mut levels = crate::lock(levels, control.stop)?;
         if levels.is_empty() {
             levels.push(Arc::new(Prepared::at_level(
                 data,

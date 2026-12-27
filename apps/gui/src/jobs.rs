@@ -716,6 +716,7 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     s.notices.clear_refusals(op);
     interrupted(s, Some(op));
     s.notices.info(if op == Map {
+        s.paused.insert(Inspect);
         crate::state::MAP_CANCELLED.into()
     } else {
         format!("{} cancelled", crate::notice::operation_name(op))

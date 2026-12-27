@@ -36,12 +36,41 @@ mod transmission;
 pub use report::*;
 pub use run::{
     FlightPathReason, Isotopes, Progress, calibrate, fit, flight_path_reason, has_broadening, map,
-    map_with_region, predict_bins, predict_pixel, predict_pixel_with_exclusions,
-    requires_flight_path,
+    map_with_region, predict_bins, requires_flight_path,
 };
 pub use transmission::{detectability, predict};
 
 use nereids_physics::resolution::Resolution;
+
+pub fn predict_pixel(
+    dataset: &Dataset,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<FitReport, AnalysisError> {
+    let p = (row, column);
+    let result = run::replay(Some(dataset), isotopes, map, p, None, None, stop);
+    if stop() {
+        Err(AnalysisError::Cancelled)
+    } else {
+        result
+    }
+}
+
+pub fn predict_pixel_with_exclusions(
+    dataset: Option<&Dataset>,
+    isotopes: &Isotopes,
+    map: &MapReport,
+    row: usize,
+    column: usize,
+    excluded: Option<&[bool]>,
+    missing: Option<&[bool]>,
+) -> Result<FitReport, AnalysisError> {
+    let p = (row, column);
+    run::replay(dataset, isotopes, map, p, excluded, missing, &|| false)
+}
 
 pub enum InstrumentResponse {
     NoBroadening,

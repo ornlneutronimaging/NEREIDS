@@ -38,20 +38,9 @@ pub enum ModelError {
     #[error("Cannot evaluate the derivative for {0} within its bounds.")]
     DifferenceStep(String),
     #[error("{0}")]
-    CrossSection(CrossSectionError),
+    CrossSection(#[from] CrossSectionError),
     #[error("{0}")]
-    Resolution(ResolutionError),
-}
-
-impl From<CrossSectionError> for ModelError {
-    fn from(e: CrossSectionError) -> Self {
-        Self::CrossSection(e)
-    }
-}
-impl From<ResolutionError> for ModelError {
-    fn from(e: ResolutionError) -> Self {
-        Self::Resolution(e)
-    }
+    Resolution(#[from] ResolutionError),
 }
 
 impl ModelError {
@@ -388,7 +377,7 @@ impl<'a> TransmissionModel<'a> {
                 .any(|c| matches!(c.role, Role::TimeZero | Role::FlightPath));
         let fixed_temperature = matches!(result.layout.temperature_k, Parameter::Fixed(_));
         let geometry = if fixed_geometry && !fixed_temperature {
-            let mut grids = cache.grids.lock().unwrap();
+            let mut grids = crate::lock(&cache.grids, result.stop)?;
             if grids.len() == segment {
                 grids.push(Arc::new(result.geometry(&v, None, &[])?));
             }
@@ -552,7 +541,7 @@ impl<'a> TransmissionModel<'a> {
             Sampling::Bins(b) => &b.source_energies,
             other => other.energies(),
         };
-        let mut sources = fixed.unwrap_or(&self.sources).lock().unwrap();
+        let mut sources = crate::lock(fixed.unwrap_or(&self.sources), self.stop)?;
         // Each energy can add one panel. Leave the per-spectrum panel limit to a single segment.
         if fixed.is_some()
             && let Some((_, s)) = &*sources
@@ -581,7 +570,7 @@ impl<'a> TransmissionModel<'a> {
                     let measured =
                         matches!(&g.sampling, Sampling::Points(grid, _) if grid.is_identity());
                     for (j, &energy) in energies.iter().enumerate() {
-                        if j % 128 == 0 && (self.stop)() {
+                        if (self.stop)() {
                             return Err(ResolutionError::Cancelled.into());
                         }
                         let [value, slope] = if measured {
@@ -597,13 +586,17 @@ impl<'a> TransmissionModel<'a> {
                 {
                     #[cfg(test)]
                     SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
-                    for (s, xs) in sigma.iter_mut().zip(plan.evaluate(energies)?) {
-                        *s += f * xs.total;
+                    for (s, &e) in sigma.iter_mut().zip(energies) {
+                        if (self.stop)() {
+                            return Err(ResolutionError::Cancelled.into());
+                        }
+                        *s += f * plan.evaluate_one(e)?.total;
                     }
                 } else {
                     #[cfg(test)]
                     SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
-                    let x = doppler::broaden(plan, energies, v.temperature)?;
+                    let x = doppler::broaden_with_stop(plan, energies, v.temperature, self.stop)?
+                        .ok_or(ResolutionError::Cancelled)?;
                     for i in 0..energies.len() {
                         sigma[i] += f * x.sigma[i].total;
                         dt[i] += f * x.dsigma_dt[i].total;
@@ -652,7 +645,7 @@ impl<'a> TransmissionModel<'a> {
         let xs = if let Some(xs) = &self.fixed_xs {
             xs
         } else if self.fixed_geometry.is_some() {
-            let mut cache = self.cached_xs.lock().unwrap();
+            let mut cache = crate::lock(&self.cached_xs, self.stop)?;
             if cache.as_ref().is_none_or(|(t, _)| *t != v.temperature) {
                 *cache = Some((v.temperature, Arc::new(self.cross_sections(g, &v, None)?)));
             }

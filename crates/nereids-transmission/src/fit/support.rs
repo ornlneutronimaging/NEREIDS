@@ -18,7 +18,7 @@ pub fn predict_at_level(
     domain_excluded: &[bool],
     parameters: &[f64],
 ) -> Result<Vec<f64>, TransmissionError> {
-    Ok(replay_with_support(data, config, level, domain_excluded, parameters)?.0)
+    Ok(replay_with_support(data, config, level, domain_excluded, parameters, &|| false)?.0)
 }
 
 pub fn replay_with_support(
@@ -27,20 +27,15 @@ pub fn replay_with_support(
     level: usize,
     domain_excluded: &[bool],
     parameters: &[f64],
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(Vec<f64>, f64), TransmissionError> {
     let n = data.times_us.len();
     if level > 5 || data.sigma.len() != n || data.excluded.is_some_and(|m| m.len() != n) {
         return Err(TransmissionError::InvalidInput);
     }
+    let cache = controlled_levels(stop);
     let prepare = |level, previous| {
-        Prepared::at_level(
-            data,
-            config,
-            level,
-            Some(domain_excluded),
-            previous,
-            &Default::default(),
-        )
+        Prepared::at_level(data, config, level, Some(domain_excluded), previous, &cache)
     };
     let first = prepare(0, None)?;
     if parameters.len() != first.start.len() {
