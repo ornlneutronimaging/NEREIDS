@@ -331,6 +331,10 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         |i| {
             let cancel = (progress.cancel)(i, count);
             cancelled.store(cancel, Ordering::Relaxed);
+            #[cfg(test)]
+            if cancel && let Some(sent) = crate::fixture::CANCEL_SENT.take() {
+                sent.send(()).unwrap();
+            }
             cancel
         },
         |i, (previous, exceptional, slot): &mut (Vec<bool>, Mutex<_>, Option<usize>), local| {

@@ -11,6 +11,23 @@ pub(super) fn parallel_maps(
     let mut exclusions = ndarray::Array3::from_elem(d.shape(), false);
     exclusions[[1, 0, 2]] = true;
     let excluded = (settings.path == FitPath::Transmission).then_some(&exclusions);
+    // Stop during preparation, before any pixel (including the bad one) is visited.
+    let polls = std::sync::atomic::AtomicUsize::new(0);
+    let mut pooled = settings.clone();
+    pooled.uniform_flux = false;
+    let cancelled = map(
+        d,
+        &selected,
+        isotopes,
+        &pooled,
+        None,
+        RunControl {
+            progress: &|_, _, _| panic!("pixel fits started after cancellation"),
+            stop: &|| polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(cancelled.status_counts["unvisited"], 8);
     let run = |threads, stop| {
         let mut settings = settings.clone();
         settings.threads = Some(threads);

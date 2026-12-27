@@ -410,7 +410,7 @@ pub fn fit<'a>(
         match settings.path {
             FitPath::Transmission => transmission::fit(
                 &inputs,
-                &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+                &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded), stop)
                     .map_err(|e| transmission::at_bin(&inputs, e))?,
                 &control,
             ),
@@ -511,7 +511,7 @@ fn calibrate_reference(
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded), stop)
                 .map_err(|e| transmission::at_bin(&inputs, e))?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             let low = report::spectrum_low(&inputs, &data);

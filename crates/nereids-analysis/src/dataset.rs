@@ -104,13 +104,14 @@ fn selected(
 }
 
 pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData, AnalysisError> {
-    masked_spectrum(dataset, selection, None)
+    masked_spectrum(dataset, selection, None, &|| false)
 }
 
 pub(crate) fn masked_spectrum(
     dataset: &Dataset,
     selection: &Selection,
     excluded: Option<&[bool]>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<SpectrumData, AnalysisError> {
     match &dataset.measurement {
         Measurement::Transmission {
@@ -123,6 +124,7 @@ pub(crate) fn masked_spectrum(
             values,
             uncertainty.supplied(),
             excluded,
+            stop,
         ),
         Measurement::Counts {
             sample,
@@ -163,7 +165,7 @@ pub fn normalized_spectrum(
     values: &Array3<f64>,
     uncertainty: Option<&Array3<f64>>,
 ) -> Result<SpectrumData, AnalysisError> {
-    transmission_spectrum(axis, mask, selection, values, uncertainty, None)
+    transmission_spectrum(axis, mask, selection, values, uncertainty, None, &|| false)
 }
 
 fn transmission_spectrum(
@@ -173,6 +175,7 @@ fn transmission_spectrum(
     values: &Array3<f64>,
     supplied: Option<&Array3<f64>>,
     excluded: Option<&[bool]>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<SpectrumData, AnalysisError> {
     let pixels = selected(axis, values.dim(), mask, selection)?;
     let unit = ndarray::arr0(1.);
@@ -185,8 +188,15 @@ fn transmission_spectrum(
             ));
         }
     };
-    let (mut means, mut errors, missing, support) =
-        reduce::region_spectrum(values.view(), weights, pixels.iter().copied(), excluded)?;
+    let (mut means, mut errors, missing, support) = reduce::region_spectrum(
+        values.view(),
+        weights,
+        pixels.iter().copied().take_while(|_| !stop()),
+        excluded,
+    )?;
+    if stop() {
+        return Err(AnalysisError::Cancelled);
+    }
     for ((v, e), &absent) in means.iter_mut().zip(&mut errors).zip(&missing) {
         if absent {
             *v = if excluded.is_some() { 0. } else { f64::NAN };
@@ -361,13 +371,14 @@ pub(crate) fn pooled_region(
 
 pub(super) fn check_map_pixels(
     input: &crate::run::Inputs<'_>,
-    values: &Array3<f64>,
-    sigma: Option<&Array3<f64>>,
+    data: (&Array3<f64>, Option<&Array3<f64>>),
+    stop: &dyn Fn() -> bool,
     valid: &mut Vec<(usize, usize)>,
     out: &mut crate::MapReport,
     omitted: impl Fn(usize, (usize, usize)) -> bool,
     all_missing: &mut [bool],
 ) -> (usize, usize, bool) {
+    let (values, sigma) = data;
     let selected = input.settings.region_nuisance.as_ref().map(|r| &r.included);
     let mut absent = 0;
     let mut shared_absent = 0;
@@ -375,6 +386,9 @@ pub(super) fn check_map_pixels(
     let mut used = vec![false; all_missing.len()];
     all_missing.fill(true);
     valid.retain(|&p| {
+        if stop() {
+            return false;
+        }
         let mut support = reduce::TransmissionSupport::default();
         for (i, &skip) in input.excluded.iter().enumerate() {
             let at = [i, p.0, p.1];

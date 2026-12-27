@@ -301,7 +301,14 @@ pub(super) fn replay(
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), AnalysisError> {
     let measured = observed
-        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, Some(&input.excluded)))
+        .then(|| {
+            dataset::masked_spectrum(
+                input.dataset,
+                &report.selection,
+                Some(&input.excluded),
+                stop,
+            )
+        })
         .transpose()?;
     let groups = groups(input)?;
     let mut layout = layout(input, &[])?;
@@ -489,8 +496,18 @@ pub(super) fn map(
                 ));
             }
             use dataset::check_map_pixels;
-            (absent, shared_absent, shared_data) =
-                check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
+            (absent, shared_absent, shared_data) = check_map_pixels(
+                input,
+                (values, sigma),
+                progress.stop,
+                &mut valid,
+                out,
+                omitted,
+                &mut missing,
+            );
+            if (progress.stop)() {
+                return Err(AnalysisError::Cancelled);
+            }
         }
         Measurement::Counts {
             sample, open_beam, ..
@@ -592,9 +609,13 @@ pub(super) fn map(
                     *flag |= cube[[j, y, x]];
                 }
             }
-            let data =
-                dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), Some(&flags))
-                    .map_err(|_| TransmissionError::InvalidInput)?;
+            let data = dataset::masked_spectrum(
+                input.dataset,
+                &Selection::Pixel(y, x),
+                Some(&flags),
+                control.stop,
+            )
+            .map_err(|_| TransmissionError::InvalidInput)?;
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {

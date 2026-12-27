@@ -44,16 +44,19 @@ pub(super) fn stop_shared_spectrum() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let collector = std::thread::current().id();
     let polls = AtomicUsize::new(0);
-    let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (sent, received) = std::sync::mpsc::channel();
+    let received = std::sync::Mutex::new(received);
+    let timeout = std::time::Duration::from_secs(1);
     let control = FitControl {
         threads: Some(2),
         stop: &|| {
-            if std::thread::current().id() != collector
-                && SPECTRUM_BUILDS.get() > 0
-                && polls.fetch_add(1, Relaxed) == 0
-            {
-                tx.send(()).unwrap();
-                std::thread::yield_now();
+            if std::thread::current().id() != collector && SPECTRUM_BUILDS.get() > 0 {
+                if polls.load(Relaxed) == 0 {
+                    tx.send(()).unwrap();
+                    received.lock().unwrap().recv_timeout(timeout).unwrap();
+                }
+                polls.fetch_add(1, Relaxed);
             }
             false
         },
@@ -64,7 +67,7 @@ pub(super) fn stop_shared_spectrum() {
     }
     // The first pixel is empty. Cancel only once the second is building a shared spectrum.
     let m = material(vec![(0.1, 1.), (100., 1.)]);
-    let n = 4096;
+    let n = 64;
     let mut sigma = vec![0.1; 2 * n];
     sigma[..n].fill(f64::INFINITY);
     let cube = TransmissionCube {
@@ -82,7 +85,8 @@ pub(super) fn stop_shared_spectrum() {
             if i == 0 {
                 return false;
             }
-            rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+            rx.recv_timeout(timeout).unwrap();
+            crate::fixture::CANCEL_SENT.set(Some(sent.clone()));
             true
         },
     };
