@@ -18,11 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Desktop reference calibration uses the drawn regions, falling back to the
   selected pixel only when no region is drawn. It holds the entered Moderator
   shape unless **Also fit the pulse shape** is selected.
+- If you click a pixel while regions are drawn, Analyze now says
+  “Calibration uses all drawn regions.”
 - Oversized Moderator trials can stop before evaluating millions of bin
   probabilities. The response size limit is unchanged.
-- The desktop labels both density errors and the refit target, records the
-  exposure ratio, identifies the build, flags missing time units and explains
-  how to resolve missing charges and pre-origin limits.
+- The desktop labels each density error and keeps it on one line.
+  It names the refit target, records the exposure ratio, identifies the build,
+  flags missing time units and explains how to resolve missing charges and
+  pre-origin limits.
 - The Python and MCP warning for a missing NeXus time-of-flight unit now reads
   “Time-of-flight axis unit missing. Read as nanoseconds.”
 - The desktop distinguishes a loading map spectrum from a missing report,
@@ -30,9 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Analyze and Results open spectra on the fit window in energy and time,
   with a button to show the full range.
 - Moderator response construction and transmission source sampling check
-  for cancellation. The desktop shows running and stopping jobs.
-- The desktop shows both geometry values when it clears a reference calibration
-  and reports region changes alongside other fit changes.
+  for cancellation. The desktop shows running and stopping jobs and logs
+  normal cancellations as information.
+- When an edit clears a reference calibration, the desktop rounds the flight
+  path and time origin in the notice to match the calibration summary.
+  It reports region changes alongside other fit changes.
 - Desktop results keep the fitted pixel or region with its curve and estimates
   after selection edits and project reloads.
 
