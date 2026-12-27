@@ -157,7 +157,7 @@ impl eframe::App for NereidsApp {
 
         let before = ctx
             .input(|i| !i.events.is_empty() || i.pointer.any_down())
-            .then(|| crate::edits::before(&self.state))
+            .then(|| crate::edits::before(&mut self.state))
             .flatten();
         guided::history_window(&ctx, &mut self.state);
         let mut content = ui.available_rect_before_wrap();

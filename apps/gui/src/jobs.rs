@@ -320,6 +320,7 @@ fn commit(
     if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
         w.select_estimator();
     }
+    let saved = (op == Save && !failed).then(|| Box::new(crate::project::settings(&w)));
     let notices = w.notices;
     let publish = !failed || partial;
     let update: Apply = if !publish {
@@ -466,17 +467,21 @@ fn commit(
                     if let Some(path) = s.project_file_path.clone() {
                         s.remember(path);
                     }
-                    s.unsaved = false;
+                    s.history.saved = saved.filter(|v| **v != crate::project::settings(s));
+                    s.unsaved = s.history.saved.is_some();
                     s.saved_bins = s.sample_data.as_ref().map_or(0, |a| a.shape()[0]);
                     if op == Save && s.close_after_save {
-                        s.allow_close = true;
+                        s.confirm = Some(crate::edits::Confirm::Close);
+                        s.close_after_save = false;
                     }
                 }
                 Pixel | Region | Map => {
-                    s.unsaved = true;
+                    crate::edits::data_changed(s);
                     crate::edits::finished(s, op);
                 }
-                Normalize | Calibrate | Pulse | Rebin | Uncertainty => s.unsaved = true,
+                Normalize | Calibrate | Pulse | Rebin | Uncertainty => {
+                    crate::edits::data_changed(s)
+                }
                 _ => {}
             }
             let loaded = matches!(op, Tiff | Nexus | Events | Beam | Axis | Open);

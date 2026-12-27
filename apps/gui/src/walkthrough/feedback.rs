@@ -486,6 +486,7 @@ fn responsive_jobs() {
 
 #[test]
 fn responsive_file_jobs() {
+    super::configuration::unsaved_project();
     let (mut gui, dir) = job_fixture();
     jobs(&mut gui, dir.path(), None, FILE_JOBS);
     let s = &mut gui.state_mut().state;

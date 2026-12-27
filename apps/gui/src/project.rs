@@ -3,7 +3,7 @@
 mod restore;
 mod snapshot;
 use restore::state_from_snapshot;
-pub(crate) use snapshot::snapshot_from_state;
+pub(crate) use snapshot::{Settings, settings, snapshot_from_state};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

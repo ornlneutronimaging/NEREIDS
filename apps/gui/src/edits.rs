@@ -63,6 +63,10 @@ pub(crate) fn close_requested(ctx: &egui::Context, s: &mut AppState) {
 }
 
 pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
+    if !s.unsaved && s.job.is_none() && matches!(s.confirm, Some(Confirm::Close)) {
+        s.confirm = None;
+        s.allow_close = true;
+    }
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
@@ -107,9 +111,15 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             }
             Confirm::Close => {
                 ui.heading("Close project?");
-                ui.label("Unsaved settings, regions and results will be lost.");
-                if s.job.is_some() {
-                    ui.label("Wait for the job to finish or cancel it first.");
+                if s.unsaved {
+                    ui.label("Unsaved settings, regions and results will be lost.");
+                }
+                if let Some(job) = &s.job {
+                    ui.label(if job.can_cancel() {
+                        "Wait for the job to finish or cancel it first."
+                    } else {
+                        "Wait for the file to finish writing."
+                    });
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
@@ -282,6 +292,7 @@ impl Inputs {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) saved: Option<Box<crate::project::Settings>>,
     undo: Vec<Change>,
     redo: Vec<Change>,
     editing: Option<egui::Id>,
@@ -339,7 +350,16 @@ fn push(s: &mut AppState, c: Change) {
     s.history.redo.clear();
 }
 
-pub(crate) fn before(s: &AppState) -> Option<(Inputs, Change)> {
+// Reverting settings cannot recover replaced arrays or results.
+pub(crate) fn data_changed(s: &mut AppState) {
+    s.history.saved = None;
+    s.unsaved = true;
+}
+
+pub(crate) fn before(s: &mut AppState) -> Option<(Inputs, Change)> {
+    if !s.unsaved {
+        s.history.saved = Some(Box::new(crate::project::settings(s)));
+    }
     (matches!(s.guided_step, GuidedStep::Configure | GuidedStep::Analyze) || s.periodic_table_open)
         .then(|| (Inputs::read(s), capture(s)))
 }
@@ -362,6 +382,12 @@ pub(crate) fn after(
             s.unsaved = true;
             s.history.dismissed = None;
             s.settings_changed();
+        }
+    }
+    if let Some(saved) = &s.history.saved {
+        s.unsaved = **saved != crate::project::settings(s);
+        if !s.unsaved {
+            s.history.saved = None;
         }
     }
 }
