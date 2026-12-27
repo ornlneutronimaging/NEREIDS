@@ -6,8 +6,7 @@ use nereids_core::solver::TEMPERATURE_GAIN;
 use nereids_core::units::EnergyScale;
 use nereids_endf::resonance::ResonanceData;
 use nereids_physics::calibration::{CalibrationStatistics, FitStatistic};
-#[cfg(test)]
-use nereids_physics::resolution::Resolution;
+use nereids_physics::resolution::ResolutionError::Cancelled;
 use std::sync::{Arc, Mutex};
 
 pub use crate::lm::{ActiveBound, Termination};
@@ -101,8 +100,6 @@ struct LineCoverage {
     at_point: bool,
     from_previous: bool,
 }
-
-use estimates::line_coverage;
 
 #[cfg(test)]
 thread_local! { static PREPARED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -201,7 +198,7 @@ impl<'a> Prepared<'a> {
             entries,
             start,
             bounds,
-            lines: line_coverage(times, edges, config),
+            lines: estimates::line_coverage(times, edges, config),
         })
     }
 
@@ -502,6 +499,9 @@ fn checked_fit<'a>(
                             && fit.chi_square - other.chi_square > TEMPERATURE_GAIN =>
                     {
                         return Ok(other);
+                    }
+                    Err(e @ TransmissionError::Model(ModelError::Resolution(Cancelled))) => {
+                        return Err(e);
                     }
                     Err(TransmissionError::IterationLimit(s)) if s.cancelled => {
                         return Err(TransmissionError::IterationLimit(s));
