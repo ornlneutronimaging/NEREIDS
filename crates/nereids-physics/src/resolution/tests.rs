@@ -319,9 +319,9 @@ fn narrow_line_between_detector_samples() {
         assert!((result[count / 2] - expected).abs() < 0.0005);
     }
 }
-
 #[test]
 fn negligible_storage_weight_keeps_finite_energy_bounds() {
+    folded_pulse::check_capacity();
     let g = SynthesisGrid {
         e_min_ev: 1.0,
         e_max_ev: 100.0,
