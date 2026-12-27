@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Cancel** no longer waits for a detector response or further trial steps of the counts solver.
 - Analyze and Results reuse the pooled region spectrum when redrawing.
 - Narrowing the fit window or zooming in could freeze the desktop while
   drawing dashed or dotted curves far outside the plot.
@@ -22,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The desktop labels both density errors and the refit target, records the
   exposure ratio, identifies the build, flags missing time units and explains
   how to resolve missing charges and pre-origin limits.
+- The Python and MCP warning for a missing NeXus time-of-flight unit now reads
+  “Time-of-flight axis unit missing. Read as nanoseconds.”
 - The desktop distinguishes a loading map spectrum from a missing report,
   scales the pixel marker and explains warnings in the status bar.
 - Analyze and Results open spectra on the fit window in energy and time,
@@ -87,6 +90,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   for predictions and `nereids.doppler_broaden(energies, data, temperature_k)`
   per isotope with resonance data. Rust replaces `nereids-fitting` and
   `nereids-pipeline` with `nereids-analysis`, `nereids-counts` and `nereids-transmission`.
+- Rust callers using `FitControl` struct literals must supply `stop`.
+  `DetectorQuadrature::translated_response`, `Resolution::stencil_response`
+  and `Resolution::stencil_quadrature` take a stop check as their last argument.
+  Use `&|| false` if cancellation is unnecessary. Pass `(level, order)` as a
+  pair to `stencil_quadrature`.
+  `nereids_analysis::calibrate` accepts the previous calibration as
+  `nereids_analysis::calibration::Prior` or, as before, `Option<&Calibration>`.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
   `residual_variance` for transmission. Counts use `half_deviance` and
   `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.
