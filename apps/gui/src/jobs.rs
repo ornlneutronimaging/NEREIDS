@@ -499,7 +499,7 @@ fn commit(
                 }
             }
             if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
-                s.preview_spectrum = None;
+                s.preview_spectrum.take();
             }
         }
         if notices.active.is_empty() {

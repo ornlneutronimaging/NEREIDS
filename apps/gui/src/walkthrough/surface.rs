@@ -436,11 +436,21 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     crate::jobs::wait(&mut s);
     s.set_counts_charge_ratio_override(Some(2.));
     crate::guided::normalize::normalize_data(&mut s);
-    for (step, beam) in [(Results, 100.), (Analyze, 200.)] {
+    use FitInput::{NormalizedTransmission, RawCounts};
+    for (step, input, value, beam) in [
+        (Results, RawCounts, 50., Some(100.)),
+        (Analyze, RawCounts, 50., Some(200.)),
+        (Analyze, NormalizedTransmission, 0.25, None),
+        (Analyze, RawCounts, 50., Some(200.)),
+    ] {
+        s.fit_input = input;
         s.guided_step = step;
         let _page = egui_kittest::Harness::builder().build_ui(|ui| {
             crate::guided::guided_content(ui, &mut s);
-            assert_eq!(samples(ui).1[7], beam);
+            let (a, b) = samples(ui);
+            assert_eq!(a[7], value);
+            assert_eq!(b.get(7).copied(), beam);
+            assert!(s.preview_spectrum.borrow().is_some());
         });
     }
     s.set_counts_charge_ratio_override(Some(1.));
@@ -625,14 +635,8 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     s.map_cursor = None;
     assert_eq!(crate::edits::refit_label(&s), "Refit region");
     for (bins, robust) in [(12., Some(0.00000234)), (9., None)] {
-        let report = std::sync::Arc::make_mut(
-            s.pixel_fit_result
-                .as_mut()
-                .unwrap()
-                .report
-                .as_mut()
-                .unwrap(),
-        );
+        let result = s.pixel_fit_result.as_mut().unwrap();
+        let report = std::sync::Arc::make_mut(result.report.as_mut().unwrap());
         let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
         let e = &mut report.estimates[0];
         e.value = 0.000321;
