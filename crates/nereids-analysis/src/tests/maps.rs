@@ -28,6 +28,40 @@ pub(super) fn parallel_maps(
     )
     .unwrap();
     assert_eq!(cancelled.status_counts["unvisited"], 8);
+    let mut bad = d.clone();
+    let after_failure = if let Measurement::Counts { open_beam, .. } = &mut bad.measurement {
+        Arc::make_mut(open_beam)[[0, 0, 4]] = -1.;
+        let mut mismatched = d.clone();
+        let Measurement::Counts { open_beam, .. } = &mut mismatched.measurement else {
+            unreachable!()
+        };
+        *open_beam = Arc::new(ndarray::Array3::ones((65, 1, 9)));
+        assert!(matches!(
+            map(&mismatched, mask, isotopes, &pooled, None, &|_, _, _| false),
+            Err(AnalysisError::Input(e)) if e.to_string().contains("same dimensions")
+        ));
+        3
+    } else {
+        2
+    };
+    let only_bad = Array2::from_shape_fn(mask.dim(), |p| p == (0, 4));
+    polls.store(0, std::sync::atomic::Ordering::Relaxed);
+    let cancelled = map(
+        &bad,
+        &only_bad,
+        isotopes,
+        &pooled,
+        None,
+        RunControl {
+            progress: &|_, _, _| panic!("no usable pixels"),
+            stop: &|| polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= after_failure,
+        },
+    )
+    .unwrap();
+    assert!(!cancelled.complete);
+    assert_eq!(cancelled.status_counts["unvisited"], 1);
+    assert_eq!(cancelled.status_counts["masked"], 8);
+    assert!(cancelled.failure_messages.is_empty() && cancelled.solver_failures.is_empty());
     let run = |threads, stop| {
         let mut settings = settings.clone();
         settings.threads = Some(threads);

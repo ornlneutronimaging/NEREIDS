@@ -579,19 +579,25 @@ pub fn map_with_region<'a>(
         if coords.is_empty() {
             Arc::make_mut(&mut inputs.provenance).warnings.clear();
         }
-        let out = partial.insert(crate::report::empty_map(&inputs, &coords));
+        let out = crate::report::empty_map(&inputs, &coords);
+        let (out, inputs, coords) = partial.insert((out, inputs, coords));
         match settings.path {
             _ if coords.is_empty() || (run.stop)() => Ok(()),
             FitPath::Transmission => {
-                transmission::map(&inputs, &coords, run, out, excluded).map(|r| region = r)
+                transmission::map(inputs, coords, run, out, excluded).map(|r| region = r)
             }
-            FitPath::Counts => counts::map(&inputs, &coords, run, out),
+            FitPath::Counts => counts::map(inputs, coords, run, out),
         }
     });
-    if !matches!(result, Err(AnalysisError::Cancelled)) {
+    let cancelled = matches!(result, Err(AnalysisError::Cancelled));
+    if !cancelled {
         result?;
     }
-    let mut out = partial.ok_or(AnalysisError::Cancelled)?;
+    let (mut out, inputs, coords) = partial.ok_or(AnalysisError::Cancelled)?;
+    if cancelled && out.threads_used == Some(0) {
+        out = crate::report::empty_map(&inputs, &coords);
+        region = RegionalFit::default();
+    }
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);

@@ -193,30 +193,6 @@ pub(super) fn config(input: &Inputs<'_>) -> Result<CountsConfig, AnalysisError> 
     })
 }
 
-fn pool(
-    cube: &ndarray::Array3<f64>,
-    pixels: &[(usize, usize)],
-    excluded: &[bool],
-    stop: &dyn Fn() -> bool,
-) -> Result<Vec<u64>, AnalysisError> {
-    use nereids_io::reduce::pool_counts_masked;
-    if pixels.len() == 1 {
-        return Ok(pool_counts_masked(cube.view(), pixels, excluded)?);
-    }
-    let mut counts = Vec::with_capacity(cube.dim().0);
-    for block in cube.axis_chunks_iter(ndarray::Axis(0), 64) {
-        if stop() {
-            return Err(AnalysisError::Cancelled);
-        }
-        counts.extend(pool_counts_masked(
-            block,
-            pixels,
-            &excluded[counts.len()..],
-        )?);
-    }
-    Ok(counts)
-}
-
 fn region(
     input: &Inputs<'_>,
     selection: &Selection,
@@ -235,15 +211,20 @@ fn region(
     let edges = input.edges.as_ref().ok_or_else(|| {
         AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
     })?;
-    if sample.dim() != open_beam.dim() {
-        return Err(AnalysisError::Input(
-            "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-        ));
-    }
+    dataset::check_pair(sample, open_beam)?;
     let pixels = dataset::selected_pixels(input.dataset, selection)?;
+    let pool = |cube| {
+        dataset::pool(
+            cube,
+            &pixels,
+            &input.excluded,
+            stop,
+            nereids_io::reduce::pool_counts_masked,
+        )
+    };
     Ok(CountsData {
-        sample: pool(sample, &pixels, &input.excluded, stop)?,
-        open: pool(open_beam, &pixels, &input.excluded, stop)?,
+        sample: pool(sample)?,
+        open: pool(open_beam)?,
         bin_edges_us: edges.clone().into(),
         exposure_ratio: exposure.ratio(),
         excluded: Some(input.excluded.clone().into()),
@@ -549,7 +530,10 @@ pub(super) fn map(
     let mut config = config(input)?;
     let total = coords.len();
     if !config.uniform_flux && config.incident_flux.is_none() {
-        let Measurement::Counts { open_beam, .. } = &input.dataset.measurement else {
+        let Measurement::Counts {
+            sample, open_beam, ..
+        } = &input.dataset.measurement
+        else {
             return Err(AnalysisError::Input(
                 "Supply sample and open-beam counts.".into(),
             ));
@@ -557,8 +541,16 @@ pub(super) fn map(
         let edges = input.edges.as_ref().ok_or_else(|| {
             AnalysisError::Input("Supply measured detector time-bin edges in microseconds.".into())
         })?;
-        let pool =
-            |pixels: &[(usize, usize)]| pool(open_beam, pixels, &input.excluded, progress.stop);
+        dataset::check_pair(sample, open_beam)?;
+        let pool = |pixels: &[(usize, usize)]| {
+            dataset::pool(
+                open_beam,
+                pixels,
+                &input.excluded,
+                progress.stop,
+                nereids_io::reduce::pool_counts_masked,
+            )
+        };
         let open = match pool(coords) {
             Ok(open) => open,
             Err(AnalysisError::Cancelled) => return Err(AnalysisError::Cancelled),
@@ -581,6 +573,9 @@ pub(super) fn map(
                                 "Supply usable integer open-beam counts.".into(),
                             )),
                         );
+                        if (progress.stop)() {
+                            return Err(AnalysisError::Cancelled);
+                        }
                     }
                     return Ok(());
                 }

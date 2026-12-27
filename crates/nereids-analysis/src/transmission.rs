@@ -512,16 +512,15 @@ pub(super) fn map(
         Measurement::Counts {
             sample, open_beam, ..
         } => {
-            if sample.dim() != open_beam.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-                ));
-            }
+            dataset::check_pair(sample, open_beam)?;
             for (i, frame) in sample
                 .outer_iter()
                 .enumerate()
                 .chain(open_beam.outer_iter().enumerate())
             {
+                if (progress.stop)() {
+                    return Err(AnalysisError::Cancelled);
+                }
                 valid.retain(|&p| {
                     if !input.excluded[i]
                         && !omitted(i, p)
@@ -535,6 +534,9 @@ pub(super) fn map(
             }
             for (i, (missing, frame)) in missing.iter_mut().zip(open_beam.outer_iter()).enumerate()
             {
+                if (progress.stop)() {
+                    return Err(AnalysisError::Cancelled);
+                }
                 *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
             }
         }
@@ -579,7 +581,7 @@ pub(super) fn map(
             temperature: r.temperature,
         }
     });
-    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded)?;
+    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded, progress.stop)?;
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
     let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);

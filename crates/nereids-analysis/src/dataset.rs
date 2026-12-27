@@ -107,6 +107,46 @@ pub fn spectrum(dataset: &Dataset, selection: &Selection) -> Result<SpectrumData
     masked_spectrum(dataset, selection, None, &|| false)
 }
 
+pub(super) fn check_pair(
+    sample: &Array3<f64>,
+    open_beam: &Array3<f64>,
+) -> Result<(), AnalysisError> {
+    if sample.dim() != open_beam.dim() {
+        return Err(AnalysisError::Input(
+            "Supply paired sample and open-beam cubes with the same dimensions.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn pool<T>(
+    cube: &Array3<f64>,
+    pixels: &[(usize, usize)],
+    excluded: &[bool],
+    stop: &dyn Fn() -> bool,
+    reduce: impl Fn(
+        ndarray::ArrayView3<'_, f64>,
+        &[(usize, usize)],
+        &[bool],
+    ) -> Result<Vec<T>, nereids_io::error::IoError>,
+) -> Result<Vec<T>, AnalysisError> {
+    if pixels.len() == 1 {
+        return Ok(reduce(cube.view(), pixels, excluded)?);
+    }
+    let mut counts = Vec::with_capacity(cube.dim().0);
+    for block in cube.axis_chunks_iter(ndarray::Axis(0), 64) {
+        if stop() {
+            return Err(AnalysisError::Cancelled);
+        }
+        counts.extend(reduce(
+            block,
+            pixels,
+            excluded.get(counts.len()..).unwrap_or_default(),
+        )?);
+    }
+    Ok(counts)
+}
+
 pub(crate) fn masked_spectrum(
     dataset: &Dataset,
     selection: &Selection,
@@ -133,16 +173,10 @@ pub(crate) fn masked_spectrum(
             ..
         } => {
             let pixels = selected_pixels(dataset, selection)?;
-            if sample.dim() != open_beam.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-                ));
-            }
+            check_pair(sample, open_beam)?;
             let excluded = excluded.unwrap_or_default();
-            let arms = [
-                reduce::pool_signal_masked(sample.view(), &pixels, excluded)?,
-                reduce::pool_signal_masked(open_beam.view(), &pixels, excluded)?,
-            ];
+            let arm = |cube| pool(cube, &pixels, excluded, stop, reduce::pool_signal_masked);
+            let arms = [arm(sample)?, arm(open_beam)?];
             let (values, uncertainty, missing) = reduce::normalize_pooled(&arms, exposure.ratio())?;
             Ok(SpectrumData {
                 region_warning: None,
@@ -332,6 +366,7 @@ pub(crate) fn pooled_region(
     valid: &[(usize, usize)],
     included: Option<&[bool]>,
     omitted: Option<&Array3<bool>>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<Option<nereids_transmission::fit::RegionSpectrum>, AnalysisError> {
     let Measurement::Counts {
         sample,
@@ -348,6 +383,9 @@ pub(crate) fn pooled_region(
     let mut arms = [vec![0.; global.len()], vec![0.; global.len()]];
     let mut excluded = vec![true; global.len()];
     for (&(y, x), &selected) in valid.iter().zip(included) {
+        if stop() {
+            return Err(AnalysisError::Cancelled);
+        }
         if !selected {
             continue;
         }
