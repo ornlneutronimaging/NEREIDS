@@ -639,12 +639,14 @@ pub(super) fn replay_widths() {
     cfg.layout.instrument = Instrument::Moderator(Moderator::new(grid, shape));
     let times = [390., 400., 410.];
     let data = spectrum(&times, &[1.; 3], &[0.01; 3]);
-    let (values, _) = replay_with_support(&data, &cfg, 1, &[false; 3], &[0.70, 0.75]).unwrap();
+    let (values, _) =
+        replay_with_support(&data, &cfg, 1, &[false; 3], &[0.70, 0.75], &|| false).unwrap();
     for value in values {
         assert!((value - (-0.2f64).exp()).abs() < 1e-12);
     }
     for v in [-0.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let error = replay_with_support(&data, &cfg, 0, &[false; 3], &[v, 0.1]).unwrap_err();
+        let error =
+            replay_with_support(&data, &cfg, 0, &[false; 3], &[v, 0.1], &|| false).unwrap_err();
         assert_eq!(
             error.to_string(),
             if v < 0. {
@@ -654,7 +656,7 @@ pub(super) fn replay_widths() {
             }
         );
     }
-    replay_with_support(&data, &cfg, 0, &[false; 3], &[0., 0.]).unwrap();
+    replay_with_support(&data, &cfg, 0, &[false; 3], &[0., 0.], &|| false).unwrap();
 }
 
 pub(super) fn zero_point_width() {

@@ -104,7 +104,7 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         Some(&omitted),
     )
     .unwrap();
-    let replay = predict_pixel(&data, isotopes, &legacy, 0, 0).unwrap();
+    let replay = predict_pixel(&data, isotopes, &legacy, 0, 0, &|| false).unwrap();
     assert!(replay.predicted[2].is_nan());
     let fit = regional.fit.unwrap();
     let norm = fit
@@ -320,7 +320,7 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
     .unwrap();
     let mut mask = [false; 16];
     mask[0] = true;
-    let a = predict_pixel(d, isotopes, &counts, 0, 0).unwrap();
+    let a = predict_pixel(d, isotopes, &counts, 0, 0, &|| false).unwrap();
     let b =
         predict_pixel_with_exclusions(Some(d), isotopes, &counts, 0, 0, Some(&mask), None).unwrap();
     assert!(b.residuals.values[0].is_none());
@@ -367,7 +367,7 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
         &progress,
     )
     .unwrap();
-    let pixel = predict_pixel(&data, isotopes, &mapped, 0, 0).unwrap();
+    let pixel = predict_pixel(&data, isotopes, &mapped, 0, 0, &|| false).unwrap();
     let single = fit(
         &data,
         &Selection::Pixel(0, 0),

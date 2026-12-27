@@ -417,6 +417,7 @@ pub(crate) struct ResolutionCardResult {
 /// Edit a parametric or tabulated resolution for the selected panel.
 pub(crate) fn resolution_card(
     ui: &mut Ui,
+    blocked: Option<&str>,
     mut enabled: Option<bool>,
     mode: &mut ResolutionMode,
     flight_path_m: f64,
@@ -549,7 +550,7 @@ pub(crate) fn resolution_card(
             }
             ResolutionMode::Tabulated { path, data, .. } => {
                 ui.horizontal(|ui| {
-                    if ui.button("Load resolution file\u{2026}").clicked() {
+                    if crate::jobs::button(ui, "Load resolution file…", blocked).clicked() {
                         dialogs.pick_file(
                             crate::file_dialog::DialogIntent::ResolutionFile(target),
                             crate::file_dialog::DialogOptions {

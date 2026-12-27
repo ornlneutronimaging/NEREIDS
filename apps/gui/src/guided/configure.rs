@@ -1,3 +1,4 @@
+use crate::notice::Operation::Fetch;
 use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction};
@@ -198,8 +199,6 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(6.0);
 
-        let any_fetch_active =
-            state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
         crate::theme::enabled_ui(ui, !state.is_fetching_endf, |ui| {
             let add = |ui: &mut egui::Ui| {
                 if ui.button("Add Isotope...").clicked() {
@@ -214,11 +213,9 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_selected_z = None;
                     state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
-                crate::theme::enabled_ui(ui, !any_fetch_active, |ui| {
-                    if state.expert && ui.button("Load local ENDF file\u{2026}").clicked() {
-                        install_local_endf_dialog(state);
-                    }
-                });
+                if state.expert && Fetch.clicked(ui, state, "Load local ENDF file…") {
+                    install_local_endf_dialog(state);
+                }
             };
             if compact {
                 ui.menu_button("Add isotope or element ▾", add);
@@ -238,10 +235,10 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
         if has_pending
-            && state.paused.contains(&crate::notice::Operation::Fetch)
-            && ui.button("Retry nuclear data").clicked()
+            && state.paused.contains(&Fetch)
+            && Fetch.clicked(ui, state, "Retry nuclear data")
         {
-            state.paused.remove(&crate::notice::Operation::Fetch);
+            state.paused.remove(&Fetch);
         }
         if has_pending && !state.is_fetching_endf {
             fetch_endf_data(state);
@@ -259,8 +256,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
-            if ui.button("Retry failed").clicked() {
-                state.paused.remove(&crate::notice::Operation::Fetch);
+            if Fetch.clicked(ui, state, "Retry failed") {
+                state.paused.remove(&Fetch);
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
                         e.endf_status = EndfStatus::Pending;
@@ -281,6 +278,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     let res = design::resolution_card(
         ui,
+        crate::jobs::blocked(state, crate::notice::Operation::Pulse),
         (!state.response_missing()).then_some(state.resolution_enabled),
         &mut state.resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
@@ -513,7 +511,7 @@ pub(crate) fn install_local_endf(
             Ok(v) => v,
             Err(e) => {
                 state.notices.io(
-                    crate::notice::Operation::Fetch,
+                    Fetch,
                     crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
                 );
                 return;
@@ -524,10 +522,9 @@ pub(crate) fn install_local_endf(
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
-        state.notices.analysis(
-            crate::notice::Operation::Fetch,
-            crate::notice::operation::unselected_isotope(&label),
-        );
+        state
+            .notices
+            .analysis(Fetch, crate::notice::operation::unselected_isotope(&label));
         return;
     }
 
@@ -537,7 +534,7 @@ pub(crate) fn install_local_endf(
     let retriever = EndfRetriever::new();
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
         state.notices.io(
-            crate::notice::Operation::Fetch,
+            Fetch,
             crate::notice::operation::FileError::InstallEvaluation(format!("{label}: {e}")),
         );
         return;

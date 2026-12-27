@@ -21,8 +21,13 @@ pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
         |n| !matches!(n.action, Some(crate::notice::Action::ExportAs(kind, _)) if kind != format),
     );
     let exporting = state.results_tab == 3;
-    let disabled = if exporting && state.export_directory.is_none() {
-        Some("Choose an export folder.")
+    let disabled = if exporting {
+        crate::jobs::blocked(state, crate::notice::Operation::Export).or_else(|| {
+            state
+                .export_directory
+                .is_none()
+                .then_some("Choose an export folder.")
+        })
     } else {
         None
     };
@@ -145,7 +150,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
         && analyze::map_pixel(state, y, x).is_none()
     {
         let paused = state.paused.contains(&Inspect);
-        if !paused && state.job.is_none() {
+        if !paused && crate::jobs::blocked(state, Inspect).is_none() {
             crate::jobs::start(state, Inspect, move |s| {
                 if let Err(e) = analyze::run::inspect(s, y, x) {
                     s.notices.analysis(Inspect, e);
@@ -496,13 +501,14 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     if state.expert && !status {
+        let reason = crate::jobs::blocked(state, crate::notice::Operation::Export);
         result_widgets::tile_toolbelt(
             ui,
             i,
             label,
             &mut state.tile_display,
             &mut state.file_dialogs,
-            state.job.is_some(),
+            reason,
         );
     }
     for warning in &map.warnings {

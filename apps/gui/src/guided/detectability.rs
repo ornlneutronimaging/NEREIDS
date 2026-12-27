@@ -213,6 +213,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
 pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
+        crate::jobs::blocked(state, crate::notice::Operation::Pulse),
         state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
@@ -308,19 +309,23 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     ui.horizontal(|ui| {
-        let can_run = state.detect_resolution_enabled.is_some()
-            && tool_groups::detect_ready(state)
-            && state.job.is_none();
-
-        crate::theme::enabled_ui(ui, can_run, |ui| {
-            if design::btn_primary(ui, "Run Analysis").clicked() {
-                crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
+        use crate::notice::Operation::Detect;
+        let reason = crate::jobs::blocked(state, Detect).or_else(|| {
+            if state.detect_resolution_enabled.is_none() {
+                Some("Choose an instrument response to run.")
+            } else {
+                (!tool_groups::detect_ready(state))
+                    .then_some("Load nuclear data for the matrix and a trace isotope to run.")
             }
         });
-        if state.detect_resolution_enabled.is_none() {
-            ui.label("Choose an instrument response to run.");
-        } else if !can_run && state.job.is_none() {
-            ui.label("Load nuclear data for the matrix and a trace isotope to run.");
+        let button = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
+            design::btn_primary(ui, "Run Analysis")
+        });
+        if crate::jobs::hint(button.inner, reason).clicked() {
+            crate::jobs::start(state, Detect, run_detectability);
+        }
+        if let Some(text) = reason {
+            ui.label(text);
         }
     });
 
@@ -332,7 +337,10 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .detect_trace_entries
             .iter()
             .any(|t| t.endf_status == EndfStatus::Failed);
-    if has_failed && !state.is_fetching_detect_endf && ui.button("Retry failed").clicked() {
+    if has_failed
+        && !state.is_fetching_detect_endf
+        && crate::notice::Operation::Fetch.clicked(ui, state, "Retry failed")
+    {
         state.paused.remove(&crate::notice::Operation::Fetch);
         for e in &mut state.detect_matrix_entries {
             if e.endf_status == EndfStatus::Failed {

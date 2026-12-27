@@ -642,9 +642,12 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     for escape in [true, false] {
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let state = &mut gui.state_mut().state;
+        let (started, ready) = std::sync::mpsc::channel();
         crate::jobs::start(state, crate::notice::Operation::Map, move |_| {
+            started.send(()).unwrap();
             let _ = rx.recv_timeout(Duration::from_secs(1));
         });
+        ready.recv().unwrap();
         gui.step();
         if escape {
             shortcut(gui, egui::Modifiers::NONE, egui::Key::Escape);
@@ -653,17 +656,15 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
             gui.step();
         }
         assert!(!gui.state().state.is_fitting);
+        gui.run_steps(2);
+        super::configuration::map_disabled(gui, true);
         drop(tx);
         feedback::settle(gui);
         let state = &gui.state().state;
         assert_eq!(state.notices.latest.detail, "Spatial mapping cancelled.");
         assert!(state.job.is_none());
         assert!(state.progress.stopped());
-        assert!(
-            !gui.get(By::new().role(Role::Button).label("Fit map"))
-                .accesskit_node()
-                .is_disabled()
-        );
+        super::configuration::map_disabled(gui, false);
         let kept = state.spatial_result.as_ref().unwrap();
         assert_eq!(kept.n_converged, 2);
         assert!(std::sync::Arc::ptr_eq(

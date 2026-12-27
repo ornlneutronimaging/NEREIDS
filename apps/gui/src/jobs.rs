@@ -320,6 +320,7 @@ fn commit(
     if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
         w.select_estimator();
     }
+    let saved = (op == Save && !failed).then(|| Box::new(crate::project::settings(&w)));
     let notices = w.notices;
     let publish = !failed || partial;
     let update: Apply = if !publish {
@@ -466,17 +467,21 @@ fn commit(
                     if let Some(path) = s.project_file_path.clone() {
                         s.remember(path);
                     }
-                    s.unsaved = false;
+                    s.history.saved = saved.filter(|v| **v != crate::project::settings(s));
+                    s.unsaved = s.history.saved.is_some();
                     s.saved_bins = s.sample_data.as_ref().map_or(0, |a| a.shape()[0]);
                     if op == Save && s.close_after_save {
-                        s.allow_close = true;
+                        s.confirm = Some(crate::edits::Confirm::Close);
+                        s.close_after_save = false;
                     }
                 }
                 Pixel | Region | Map => {
-                    s.unsaved = true;
+                    crate::edits::data_changed(s);
                     crate::edits::finished(s, op);
                 }
-                Normalize | Calibrate | Pulse | Rebin | Uncertainty => s.unsaved = true,
+                Normalize | Calibrate | Pulse | Rebin | Uncertainty => {
+                    crate::edits::data_changed(s)
+                }
                 _ => {}
             }
             let loaded = matches!(op, Tiff | Nexus | Events | Beam | Axis | Open);
@@ -540,6 +545,36 @@ fn reap(s: &mut AppState) {
     });
 }
 
+fn stopping(s: &AppState, op: Operation) -> bool {
+    s.retiring.iter().any(|j| j.op == op)
+}
+
+pub(crate) fn blocked(s: &AppState, op: Operation) -> Option<&'static str> {
+    if s.job.is_some() {
+        Some("Wait for the running job to finish.")
+    } else {
+        stopping(s, op).then_some("Wait for this job to stop before restarting it.")
+    }
+}
+
+impl Operation {
+    pub(crate) fn clicked(self, ui: &mut egui::Ui, s: &AppState, label: &str) -> bool {
+        button(ui, label, blocked(s, self)).clicked()
+    }
+}
+
+pub(crate) fn button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> egui::Response {
+    let button = crate::theme::control(ui, reason.is_none(), egui::Button::new(label));
+    hint(button, reason)
+}
+
+pub(crate) fn hint(button: egui::Response, reason: Option<&str>) -> egui::Response {
+    match reason {
+        Some(text) => button.on_disabled_hover_text(text),
+        None => button,
+    }
+}
+
 pub(crate) fn start(
     s: &mut AppState,
     op: Operation,
@@ -549,7 +584,7 @@ pub(crate) fn start(
         return;
     }
     reap(s);
-    if s.retiring.iter().any(|j| j.op == op) {
+    if stopping(s, op) {
         s.notices.refuse(
             s.guided_step,
             Some(op),
@@ -686,6 +721,7 @@ pub(crate) fn cancel(s: &mut AppState) -> bool {
     s.notices.clear_refusals(op);
     interrupted(s, Some(op));
     s.notices.info(if op == Map {
+        s.paused.insert(Inspect);
         crate::state::MAP_CANCELLED.into()
     } else {
         format!("{} cancelled", crate::notice::operation_name(op))

@@ -10,6 +10,14 @@ Launch `nereids-gui` and choose **Open data**. To resume an analysis, use
 **Open project** or select a recent project. **Help** lists the keyboard
 shortcuts and lets you change text size, contrast, motion and theme.
 
+If you have unsaved work or a running job, closing the window or choosing
+**Quit** on a Mac opens **Close project?** Choose **Cancel** to keep working.
+If you edit the project while it is being saved, the window stays open so you
+can save the later changes too.
+If the question interrupts logout or shutdown, start it again after closing
+NEREIDS. Save before logging out on Linux, where the desktop may end the
+session without asking applications to close.
+
 The solver checks for **Cancel** between iterations, during Moderator response
 construction and while sampling cached transmission sources. Wait for **Stopping**
 to disappear before starting the same job again.
@@ -171,6 +179,7 @@ The status bar names the step and the reason for a warning.
 If you change an input, the previous result stays visible. Here the flight
 path changed. Choose **Refit pixel**, **Refit region** or **Refit map** to use
 the new settings, or undo the edit with Cmd/Ctrl + Z outside a text field.
+If you cleared the last region, draw one in Analyze to enable **Refit region**.
 Changing the pulse settings, calibrated
 flight path or time origin clears the calibration. Check the notice for both
 values. Restoring the pre-calibration settings can leave either value unset.

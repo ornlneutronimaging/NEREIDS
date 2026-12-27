@@ -47,14 +47,29 @@ pub(crate) fn replace(s: &mut AppState, action: String, run: impl FnOnce(&mut Ap
     );
 }
 
+pub(crate) fn needs_confirmation(s: &AppState) -> bool {
+    !s.allow_close && (s.unsaved || s.job.is_some() || matches!(s.confirm, Some(Confirm::Close)))
+}
+
+pub(crate) fn close_requested(ctx: &egui::Context, s: &mut AppState) {
+    if ctx.input(|i| i.viewport().close_requested()) && needs_confirmation(s) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        if !s.close_after_save {
+            s.confirm = Some(Confirm::Close);
+        }
+    }
+}
+
 pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
+    if !s.unsaved && s.job.is_none() && matches!(s.confirm, Some(Confirm::Close)) {
+        s.confirm = None;
+        s.allow_close = true;
+    }
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
-    }
-    if ctx.input(|i| i.viewport().close_requested()) && (s.unsaved || s.job.is_some()) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        s.confirm = Some(Confirm::Close);
     }
     if s.close_after_save
         && !s.is_saving
@@ -96,16 +111,25 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             }
             Confirm::Close => {
                 ui.heading("Close project?");
-                ui.label("Unsaved settings, regions and results will be lost.");
-                if s.job.is_some() {
-                    ui.label("Wait for the job to finish or cancel it first.");
+                let reason = crate::jobs::blocked(s, Operation::Save);
+                if s.unsaved {
+                    ui.label("Unsaved settings, regions and results will be lost.");
+                }
+                if let Some(job) = &s.job {
+                    ui.label(if job.can_cancel() {
+                        "Wait for the job to finish or cancel it first."
+                    } else {
+                        "Wait for the file to finish writing."
+                    });
+                } else if reason.is_some() {
+                    ui.label("Waiting for the cancelled save to finish.");
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
                 ui.horizontal(|ui| {
                     if crate::theme::enabled_ui(
                         ui,
-                        s.job.is_none() && crate::guided::can_save(s),
+                        reason.is_none() && crate::guided::can_save(s),
                         |ui| crate::widgets::design::btn_primary(ui, "Save"),
                     )
                     .inner
@@ -161,7 +185,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Inputs {
     geometry: Geometry,
-    calibration: Option<nereids_core::records::SavedCalibration>,
+    calibration: Option<crate::project_calibration::Input>,
     library: String,
     detected_count: usize,
     pulse: Option<PulseInput>,
@@ -192,7 +216,10 @@ impl Inputs {
         };
         Self {
             geometry: s.fit_geometry(),
-            calibration: s.calibration.as_ref().map(crate::project_calibration::save),
+            calibration: s
+                .calibration
+                .clone()
+                .map(crate::project_calibration::Input::Live),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
@@ -269,6 +296,7 @@ impl Inputs {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) saved: Option<Box<crate::project::Settings>>,
     undo: Vec<Change>,
     redo: Vec<Change>,
     editing: Option<egui::Id>,
@@ -326,7 +354,16 @@ fn push(s: &mut AppState, c: Change) {
     s.history.redo.clear();
 }
 
-pub(crate) fn before(s: &AppState) -> Option<(Inputs, Change)> {
+// Reverting settings cannot recover replaced arrays or results.
+pub(crate) fn data_changed(s: &mut AppState) {
+    s.history.saved = None;
+    s.unsaved = true;
+}
+
+pub(crate) fn before(s: &mut AppState) -> Option<(Inputs, Change)> {
+    if !s.unsaved {
+        s.history.saved = Some(Box::new(crate::project::settings(s)));
+    }
     (matches!(s.guided_step, GuidedStep::Configure | GuidedStep::Analyze) || s.periodic_table_open)
         .then(|| (Inputs::read(s), capture(s)))
 }
@@ -349,6 +386,12 @@ pub(crate) fn after(
             s.unsaved = true;
             s.history.dismissed = None;
             s.settings_changed();
+        }
+    }
+    if let Some(saved) = &s.history.saved {
+        s.unsaved = **saved != crate::project::settings(s);
+        if !s.unsaved {
+            s.history.saved = None;
         }
     }
 }
@@ -554,6 +597,14 @@ pub(crate) fn refit_label(s: &AppState) -> &'static str {
     }
 }
 
+pub(crate) fn refit_blocked(s: &AppState) -> Option<&'static str> {
+    match s.guided_step {
+        GuidedStep::ForwardModel => crate::jobs::blocked(s, Operation::Forward),
+        GuidedStep::Detectability => crate::jobs::blocked(s, Operation::Detect),
+        _ => crate::guided::analyze::fit_blocked(s, target(s)),
+    }
+}
+
 pub(crate) fn refit(s: &mut AppState) {
     if s.guided_step == GuidedStep::ForwardModel {
         s.paused.remove(&Operation::Forward);
@@ -633,7 +684,12 @@ pub(crate) fn restored(
             }
             inputs.detected_count = p.detected_count;
             inputs.axis = p.axis.clone();
-            inputs.calibration = p.calibration.clone();
+            if p.calibration != s.calibration.as_ref().map(crate::project_calibration::save) {
+                inputs.calibration = p
+                    .calibration
+                    .clone()
+                    .map(crate::project_calibration::Input::Recorded);
+            }
             if changed {
                 inputs.geometry = p.geometry;
                 if settings.is_none_or(|s| !same_fit_settings(&p.settings, s)) {

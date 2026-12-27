@@ -3,7 +3,53 @@ use crate::state::ThemePreference;
 use crate::theme::{TextSize, ThemeColors};
 use egui::accesskit::Action;
 
+fn quit_confirmation() {
+    let mut gui = start();
+    let close = |gui: &mut Gui, ask: bool| {
+        gui.input_mut()
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        gui.step();
+        assert_eq!(
+            gui.output().viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::CancelClose),
+            ask
+        );
+        #[cfg(any(target_os = "macos", windows))]
+        assert_eq!(crate::quit::GUARDED.get(), ask);
+    };
+    close(&mut gui, false);
+    gui.state_mut().state.guided_step = GuidedStep::Configure;
+    gui.state_mut().state.geometry.flight_path_m = Some(10.);
+    gui.run_steps(2);
+    gui.get(By::new().role(Role::SpinButton).label("Flight path"))
+        .click();
+    gui.run_steps(2);
+    assert!(!gui.state().state.unsaved);
+    gui.event(egui::Event::Paste("12".into()));
+    close(&mut gui, true);
+    assert_eq!(gui.state().state.geometry.flight_path_m, Some(12.));
+    close(&mut gui, true);
+    gui.get_by_label("Close project?");
+    press(&mut gui, "Cancel");
+    assert!(gui.state().state.unsaved && gui.state().state.confirm.is_none());
+    let s = &mut gui.state_mut().state;
+    s.unsaved = false;
+    s.pause_publish = true;
+    crate::jobs::start(s, crate::notice::Operation::Normalize, |_| {});
+    gui.step();
+    close(&mut gui, true);
+    gui.get_by_label("Wait for the job to finish or cancel it first.");
+    press(&mut gui, "Discard");
+    assert!(gui.state().state.allow_close && gui.state().state.job.is_none());
+}
+
 pub(super) fn contracts() {
+    quit_confirmation();
     crate::theme::contrast();
     crate::widgets::design::check_patterns();
     let cff = "title: Example\ndate-released: 2026-01-01\nversion: 2.1\nauthors:\n  - name: Team\ndoi: 10.1000/release";

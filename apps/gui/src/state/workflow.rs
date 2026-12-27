@@ -147,7 +147,7 @@ impl AppState {
         self.geometry.time_zero_us = Some(c.energy_scale.t0_us);
         self.geometry.flight_path_m = Some(c.energy_scale.flight_path_m);
         self.calibration = Some(c);
-        self.calibration_report = report;
+        self.calibration_report = report.map(Arc::new);
         self.calibration_source = Default::default();
         self.calibration_source.path = self.reference_source.as_ref().map(|(_, p)| p.clone());
         self.check_calibration_axis();

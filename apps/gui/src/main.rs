@@ -13,6 +13,8 @@ mod panel_settings;
 mod project;
 mod project_calibration;
 mod quantity;
+#[cfg(any(target_os = "macos", windows))]
+mod quit;
 mod state;
 mod telemetry;
 mod theme;
@@ -40,6 +42,8 @@ fn main() -> eframe::Result {
             egui_extras::install_image_loaders(&cc.egui_ctx);
 
             let mut app = app::NereidsApp::new(&cc.egui_ctx, cc.storage);
+            #[cfg(any(target_os = "macos", windows))]
+            quit::install(cc);
             app.state.notices.previous_crash(&logging::log_dir());
             if let Some(ref path) = project_arg {
                 project::load_project_from_path(&mut app.state, path);

@@ -39,6 +39,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                         state.open_beam_tof_axis = None;
                         state.load_error = false;
                         state.invalidate_results();
+                        crate::edits::data_changed(state);
                         state.log_provenance(
                             crate::state::ProvenanceEventKind::ConfigChanged,
                             "Rebin undone — reloading original data",
@@ -90,7 +91,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             crate::theme::enabled_ui(ui, can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked() {
+                if crate::notice::Operation::Rebin.clicked(ui, state, "Apply Rebinning") {
                     start(state);
                 }
             });

@@ -488,6 +488,7 @@ fn responsive_jobs() {
 fn responsive_file_jobs() {
     let (mut gui, dir) = job_fixture();
     jobs(&mut gui, dir.path(), None, FILE_JOBS);
+    super::configuration::save_questions();
     let s = &mut gui.state_mut().state;
     s.pause_publish = false;
     let (tx, rx) = std::sync::mpsc::channel();

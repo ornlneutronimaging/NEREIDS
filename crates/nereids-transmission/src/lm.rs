@@ -1,6 +1,6 @@
-use crate::model::ModelError;
+use crate::model::ModelError::{self, Resolution};
 use nereids_core::solver::FitControl;
-use nereids_physics::resolution::ResolutionError;
+use nereids_physics::resolution::{ResolutionError, ResolutionError::Cancelled};
 mod remaining;
 
 pub(crate) trait Model {
@@ -524,6 +524,7 @@ pub(crate) fn solve_controlled(
                 let linear = if next_cost < cost && enough && iterations < limit {
                     match problem.linearize(&parameters, &next).inspect_err(remember) {
                         Ok(jac) => Some(jac),
+                        Err(e @ LmError::Model(Resolution(Cancelled))) => return Err(e),
                         Err(LmError::Model(e)) if e.infeasible_pulse() => {
                             return Err(LmError::Model(e));
                         }
@@ -541,6 +542,10 @@ pub(crate) fn solve_controlled(
                     predicted,
                 })
             };
+        let optional = |parameters, predicted| match evaluate((parameters, predicted), false) {
+            Err(e @ LmError::Model(Resolution(Cancelled))) => Err(e),
+            other => Ok(other.ok()),
+        };
         let undamped = step(0.0);
         let singular = matches!(undamped, Err(LmError::SingularNormalMatrix));
         if let Ok((parameters_gn, predicted)) = undamped {
@@ -555,6 +560,7 @@ pub(crate) fn solve_controlled(
             if (statistical.is_some() || step_size)
                 && let Some(trial) = match evaluate((parameters_gn, predicted), false) {
                     Ok(t) => Some(t),
+                    Err(e @ LmError::Model(Resolution(Cancelled))) => return Err(e),
                     Err(e @ LmError::Model(_)) => {
                         trial_error = Some(e);
                         None
@@ -570,6 +576,9 @@ pub(crate) fn solve_controlled(
                             evaluate((p, 0.), false).ok()
                         })
                     });
+                if (control.stop)() {
+                    return Err(LmError::Model(Resolution(Cancelled)));
+                }
                 if let Some(termination) = stop {
                     for j in 0..start.len() {
                         if linear.scales[j] != 0. {
@@ -584,7 +593,7 @@ pub(crate) fn solve_controlled(
                                 -1.
                             };
                             probe[j] = (parameters[j] + sign * h).clamp(bounds[j].0, bounds[j].1);
-                            if let Ok(inward) = evaluate((probe, 0.), false)
+                            if let Some(inward) = optional(probe, 0.)?
                                 && inward.reduction > roundoff
                                 && inward.cost < cost
                             {
@@ -696,6 +705,7 @@ pub(crate) fn solve_controlled(
                     (damping * (1.0 - (2.0 * gain - 1.0).powi(3)).max(1.0 / 3.0)).max(f64::EPSILON);
                 growth = 2.0;
             }
+            Err(e @ LmError::Model(Resolution(Cancelled))) => return Err(e),
             rejected => {
                 // A descending damped step satisfies λ‖s‖² ≤ 2gᵀs, so its predicted gain is at most 4‖g‖²/λ.
                 let score_square: f64 = free.iter().map(|&j| linear.gradient[j].powi(2)).sum();
@@ -721,7 +731,7 @@ pub(crate) fn solve_controlled(
                             if trial_point == parameters {
                                 break;
                             }
-                            if let Ok(trial) = evaluate((trial_point.clone(), predicted), false)
+                            if let Some(trial) = optional(trial_point.clone(), predicted)?
                                 && trial.cost < cost
                                 && trial.reduction > roundoff
                             {
@@ -752,6 +762,9 @@ pub(crate) fn solve_controlled(
                         problem.retained(&linear, &last, bounds, &residuals, roundoff)
                     {
                         return Ok(fit);
+                    }
+                    if (control.stop)() {
+                        return Err(LmError::Model(Resolution(Cancelled)));
                     }
                     let insensitive = (0..parameters.len())
                         .filter(|&j| {

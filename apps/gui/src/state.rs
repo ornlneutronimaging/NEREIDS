@@ -101,7 +101,7 @@ pub(crate) struct AppState {
     pub(crate) calibration_source: CalibrationSource,
     pub(crate) reference_groups: Vec<nereids_analysis::FitGroup>,
     pub(crate) counts_max_iterations: usize,
-    pub(crate) calibration_report: Option<nereids_analysis::CalibrationReport>,
+    pub(crate) calibration_report: Option<Arc<nereids_analysis::CalibrationReport>>,
     pub(crate) calibration: Option<nereids_physics::calibration::Calibration>,
     pub(crate) normalization_reference_ev: Option<f64>,
     pub(crate) fit_temperature: bool,
