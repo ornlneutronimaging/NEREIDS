@@ -624,7 +624,10 @@ fn rendered_names() {
                 .label(&format!("Fe-56 · {word}")),
         );
     }
-    for (selected, word) in [(None, "No region selected"), (Some(0), "Region 1 selected")] {
+    for (selected, word) in [
+        (None, "Calibration uses all drawn regions."),
+        (Some(0), "Region 1 selected"),
+    ] {
         let mut h = Harness::builder().build_ui(move |ui| {
             let roi = RoiSelection {
                 y_start: 0,

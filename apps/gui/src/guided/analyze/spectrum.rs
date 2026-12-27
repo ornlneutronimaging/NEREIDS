@@ -60,14 +60,6 @@ pub(crate) fn selection_name(selection: &Target) -> String {
     }
 }
 
-#[cfg(test)]
-pub(super) fn region_transmission(
-    state: &AppState,
-    norm: &crate::state::NormalizedData,
-) -> Result<Vec<f64>, String> {
-    Ok(super::run::region_data(state, norm)?.plot_values())
-}
-
 pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let selection = active_spectrum_selection(state);
 
@@ -242,28 +234,27 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     if single && report.is_none() {
         ui.label("Current data only. The stored fit uses a different grid.");
     }
-    let live = || super::run::display_spectrum(state, norm, selection.clone());
+    let live = || crate::guided::normalize::preview_spectrum(state, selection.clone());
     let (measured, counts_scale) = if results && let (Some(f), Some(r)) = (observed, report) {
         let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
         let mut beam = f.scaled_open.clone();
         // Masked bins in a report hold placeholders, including both arms of a pair.
-        let raw = live().ok().and_then(|d| d.counts).filter(|[a, b]| {
-            r.residuals.values.iter().enumerate().all(|(i, v)| {
-                v.is_none()
-                    || (a.get(i) == sample.get(i)
-                        && b.get(i).copied() == f.open.get(i).map(|&n| n as f64))
-            })
-        });
+        let current = live().ok();
+        let raw = current
+            .as_ref()
+            .and_then(|d| d.counts.as_ref())
+            .filter(|[a, b]| {
+                r.residuals.values.iter().enumerate().all(|(i, v)| {
+                    v.is_none()
+                        || (a.get(i) == sample.get(i)
+                            && b.get(i).copied() == f.open.get(i).map(|&n| n as f64))
+                })
+            });
         let ratio = r.provenance.exposure.map(|e| e.ratio());
         for (i, (a, b)) in sample.iter_mut().zip(&mut beam).enumerate() {
             if r.residuals.values.get(i).is_none_or(Option::is_none) {
-                *a = raw
-                    .as_ref()
-                    .and_then(|v| v[0].get(i))
-                    .copied()
-                    .unwrap_or(f64::NAN);
+                *a = raw.and_then(|v| v[0].get(i)).copied().unwrap_or(f64::NAN);
                 *b = raw
-                    .as_ref()
                     .and_then(|v| v[1].get(i))
                     .zip(ratio)
                     .map_or(f64::NAN, |(x, k)| x * k);
@@ -292,13 +283,13 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             }
         };
         if show_counts {
-            let Some([sample, open]) = data.counts else {
+            let Some([sample, open]) = &data.counts else {
                 ui.label(q::RELOAD_COUNTS);
                 return;
             };
             (
-                sample,
-                nereids_analysis::scaled_open(&open, state.counts_charge_ratio()),
+                sample.clone(),
+                nereids_analysis::scaled_open(open, state.counts_charge_ratio()),
             )
         } else {
             if data.counts.is_none()

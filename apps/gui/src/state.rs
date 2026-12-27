@@ -63,7 +63,8 @@ pub(crate) struct AppState {
     pub(crate) open_beam_tof_axis: Option<Arc<Vec<f64>>>,
     pub(crate) preparation_error: Option<String>,
     pub(crate) normalized: Option<Arc<NormalizedData>>,
-    pub(crate) preview_spectrum: Option<crate::guided::normalize::PreviewSpectrum>,
+    pub(crate) preview_spectrum:
+        std::cell::RefCell<Option<crate::guided::normalize::PreviewSpectrum>>,
     /// Effective union of the declared and most recently detected pixel masks.
     pub(crate) dead_pixels: Option<Array2<bool>>,
     /// Dead-pixel mask declared by the input file.
@@ -451,7 +452,7 @@ impl AppState {
         &mut self,
         detected: Option<Array2<bool>>,
     ) -> Option<String> {
-        self.preview_spectrum = None;
+        self.preview_spectrum.take();
         self.detected_total = detected.as_ref().map(|m| m.iter().filter(|&&v| v).count());
         self.detected_dead_pixels = detected;
         let (declared, mismatch) = self.declared_pixels();
@@ -600,7 +601,7 @@ impl Default for AppState {
             open_beam_tof_axis: None,
             preparation_error: None,
             normalized: None,
-            preview_spectrum: None,
+            preview_spectrum: Default::default(),
             dead_pixels: None,
             file_dead_pixels: None,
             beam_dead_pixels: None,

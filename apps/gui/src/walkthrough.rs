@@ -734,8 +734,8 @@ fn calibration_edit(gui: &mut Gui) {
     s.apply_calibration(
         nereids_physics::calibration::Calibration::new(
             nereids_core::units::EnergyScale {
-                flight_path_m: 20.2,
-                t0_us: -1.5,
+                flight_path_m: 20.20000000000003,
+                t0_us: -1.50000000000001,
             },
             Resolution::Gaussian(GaussianParams::new(20.2, 0., 0., 0.).unwrap()),
         ),
@@ -762,8 +762,8 @@ fn calibration_edit(gui: &mut Gui) {
     );
     let s = &gui.state().state;
     assert!(s.calibration.is_some());
-    assert_eq!(s.geometry.flight_path_m, Some(20.2));
-    assert_eq!(s.geometry.time_zero_us, Some(-1.5));
+    assert_eq!(s.geometry.flight_path_m, Some(20.20000000000003));
+    assert_eq!(s.geometry.time_zero_us, Some(-1.50000000000001));
     assert_eq!(notice.summary, "Reference calibration cleared.");
     assert!(
         notice
