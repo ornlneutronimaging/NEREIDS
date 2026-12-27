@@ -143,12 +143,8 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     for step in [GuidedStep::Results, GuidedStep::Analyze].repeat(2) {
         s.guided_step = step;
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-        assert!(
-            !page
-                .get_by_label("Refit region")
-                .accesskit_node()
-                .is_disabled()
-        );
+        let refit = page.get_by_label("Refit region");
+        assert!(!refit.accesskit_node().is_disabled());
         drop(page);
         counts.push(s.preview_spectrum.borrow().as_ref().unwrap().scans);
     }
@@ -157,15 +153,12 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     for step in [GuidedStep::Analyze, GuidedStep::Results] {
         s.guided_step = step;
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-        for label in ["Refit region", "Fit region"] {
-            if step == GuidedStep::Analyze || label == "Refit region" {
-                assert!(
-                    page.get(By::new().role(Role::Button).label(label))
-                        .accesskit_node()
-                        .is_disabled(),
-                    "{label}"
-                );
-            }
+        let disabled = |label: &str| page.get_by_label(label).accesskit_node().is_disabled();
+        assert!(disabled("Refit region"));
+        if step == GuidedStep::Analyze {
+            assert!(disabled("Fit region"));
+        } else {
+            page.get_by_label("Shift-drag on the image to draw a region.");
         }
     }
     s.rois = original;
@@ -457,4 +450,23 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(edited));
     shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
+}
+
+pub(super) fn stopping_save() {
+    let mut gui = start();
+    let s = &mut gui.state_mut().state;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (started, ready) = std::sync::mpsc::channel();
+    crate::jobs::start(s, crate::notice::Operation::Save, move |_| {
+        started.send(()).unwrap();
+        let _ = rx.recv_timeout(Duration::from_secs(2));
+    });
+    ready.recv().unwrap();
+    assert!(crate::jobs::cancel(s));
+    s.unsaved = true;
+    s.confirm = Some(crate::edits::Confirm::Close);
+    gui.run_steps(3);
+    gui.get_by_label("Waiting for the cancelled save to finish.");
+    tx.send(()).unwrap();
+    feedback::settle(&mut gui);
 }

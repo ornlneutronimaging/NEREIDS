@@ -172,9 +172,7 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             .any(|e| e.enabled && e.endf_status == EndfStatus::Failed);
         if has_failed
             && !state.is_fetching_fm_endf
-            && crate::notice::Operation::Fetch
-                .button(ui, state, "Retry failed")
-                .clicked()
+            && crate::notice::Operation::Fetch.clicked(ui, state, "Retry failed")
         {
             state.paused.remove(&crate::notice::Operation::Fetch);
             for e in &mut state.fm_isotope_entries {

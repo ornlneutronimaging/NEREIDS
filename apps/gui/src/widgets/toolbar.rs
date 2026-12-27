@@ -49,10 +49,12 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::I
                     if crate::guided::can_save(state) {
                         let reason = crate::jobs::blocked(state, crate::notice::Operation::Save);
                         let busy = reason.is_some();
-                        if crate::theme::control(ui, !busy, egui::Button::new("Save").frame(!busy))
-                            .on_disabled_hover_text(reason.unwrap_or_default())
-                            .clicked()
-                        {
+                        let save = crate::theme::control(
+                            ui,
+                            !busy,
+                            egui::Button::new("Save").frame(!busy),
+                        );
+                        if crate::jobs::hint(save, reason).clicked() {
                             crate::project::save_project_dialog(state);
                         }
                         if busy {

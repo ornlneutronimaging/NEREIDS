@@ -420,10 +420,10 @@ pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
     let tip = "Use a uniform patch with stable gains and the same spectral shape in every pixel. \
                All rectangles share the panel’s bins and pixel mask.";
     let region = state.target == Selection::Region && !state.rois.is_empty();
+    let reason = crate::jobs::blocked(state, crate::notice::Operation::Correlate);
     if region
         && paired(state)
-        && crate::notice::Operation::Correlate
-            .button(ui, state, "Count correlations")
+        && crate::jobs::button(ui, "Count correlations", reason)
             .on_hover_text(tip)
             .clicked()
     {

@@ -553,14 +553,21 @@ pub(crate) fn blocked(s: &AppState, op: Operation) -> Option<&'static str> {
 }
 
 impl Operation {
-    pub(crate) fn button(self, ui: &mut egui::Ui, s: &AppState, label: &str) -> egui::Response {
-        button(ui, label, blocked(s, self))
+    pub(crate) fn clicked(self, ui: &mut egui::Ui, s: &AppState, label: &str) -> bool {
+        button(ui, label, blocked(s, self)).clicked()
     }
 }
 
 pub(crate) fn button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> egui::Response {
-    crate::theme::control(ui, reason.is_none(), egui::Button::new(label))
-        .on_disabled_hover_text(reason.unwrap_or_default())
+    let button = crate::theme::control(ui, reason.is_none(), egui::Button::new(label));
+    hint(button, reason)
+}
+
+pub(crate) fn hint(button: egui::Response, reason: Option<&str>) -> egui::Response {
+    match reason {
+        Some(text) => button.on_disabled_hover_text(text),
+        None => button,
+    }
 }
 
 pub(crate) fn start(

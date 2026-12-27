@@ -493,7 +493,7 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
         ui.label(q::RELOAD_COUNTS);
     }
     let reason = crate::jobs::blocked(state, crate::notice::Operation::Calibrate);
-    if crate::theme::control(
+    let button = crate::theme::control(
         ui,
         selection.is_ok()
             && reason.is_none()
@@ -501,10 +501,8 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
             && complete
             && !state.missing_pair(),
         egui::Button::new("Calibrate reference"),
-    )
-    .on_disabled_hover_text(reason.unwrap_or_default())
-    .clicked()
-    {
+    );
+    if crate::jobs::hint(button, reason).clicked() {
         crate::jobs::start(state, crate::notice::Operation::Calibrate, move |state| {
             if state.input_mode == InputMode::TransmissionTiff {
                 super::normalize::prepare_transmission(state);

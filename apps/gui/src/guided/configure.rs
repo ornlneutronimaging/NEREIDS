@@ -1,3 +1,4 @@
+use crate::notice::Operation::Fetch;
 use crate::quantity as q;
 use crate::state::{AppState, EndfStatus, FetchTarget, GuidedStep, PeriodicTableTarget};
 use crate::widgets::design::{self, ChipAction};
@@ -212,11 +213,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_selected_z = None;
                     state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
-                if state.expert
-                    && crate::notice::Operation::Fetch
-                        .button(ui, state, "Load local ENDF file…")
-                        .clicked()
-                {
+                if state.expert && Fetch.clicked(ui, state, "Load local ENDF file…") {
                     install_local_endf_dialog(state);
                 }
             };
@@ -238,12 +235,10 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                         .any(|m| m.endf_status == EndfStatus::Pending)
             });
         if has_pending
-            && state.paused.contains(&crate::notice::Operation::Fetch)
-            && crate::notice::Operation::Fetch
-                .button(ui, state, "Retry nuclear data")
-                .clicked()
+            && state.paused.contains(&Fetch)
+            && Fetch.clicked(ui, state, "Retry nuclear data")
         {
-            state.paused.remove(&crate::notice::Operation::Fetch);
+            state.paused.remove(&Fetch);
         }
         if has_pending && !state.is_fetching_endf {
             fetch_endf_data(state);
@@ -261,11 +256,8 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
-            if crate::notice::Operation::Fetch
-                .button(ui, state, "Retry failed")
-                .clicked()
-            {
-                state.paused.remove(&crate::notice::Operation::Fetch);
+            if Fetch.clicked(ui, state, "Retry failed") {
+                state.paused.remove(&Fetch);
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
                         e.endf_status = EndfStatus::Pending;
@@ -519,7 +511,7 @@ pub(crate) fn install_local_endf(
             Ok(v) => v,
             Err(e) => {
                 state.notices.io(
-                    crate::notice::Operation::Fetch,
+                    Fetch,
                     crate::notice::operation::FileError::LocalEvaluation(e.to_string()),
                 );
                 return;
@@ -530,10 +522,9 @@ pub(crate) fn install_local_endf(
     let label = format!("{}-{a}", isotope.element_symbol().unwrap_or("?"));
 
     if !isotope_in_selection(state, z, a) {
-        state.notices.analysis(
-            crate::notice::Operation::Fetch,
-            crate::notice::operation::unselected_isotope(&label),
-        );
+        state
+            .notices
+            .analysis(Fetch, crate::notice::operation::unselected_isotope(&label));
         return;
     }
 
@@ -543,7 +534,7 @@ pub(crate) fn install_local_endf(
     let retriever = EndfRetriever::new();
     if let Err(e) = retriever.install_endf_text(&isotope, library, &endf_text) {
         state.notices.io(
-            crate::notice::Operation::Fetch,
+            Fetch,
             crate::notice::operation::FileError::InstallEvaluation(format!("{label}: {e}")),
         );
         return;
