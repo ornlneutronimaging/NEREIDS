@@ -50,7 +50,6 @@ struct TickCandidate {
 }
 
 pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
-    ensure_selected_pixel(state);
     let label = match state.target {
         Selection::Pixel => "Fit pixel",
         Selection::Region => "Fit region",
@@ -215,7 +214,7 @@ pub(crate) fn run_selected(state: &mut AppState) {
     }
 }
 
-fn ensure_selected_pixel(state: &mut AppState) {
+pub(crate) fn ensure_selected_pixel(state: &mut AppState) {
     if state.selected_pixel.is_some() {
         return;
     }

@@ -39,7 +39,7 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
                         state.open_beam_tof_axis = None;
                         state.load_error = false;
                         state.invalidate_results();
-                        crate::edits::data_changed(state);
+                        state.unsaved = true;
                         state.log_provenance(
                             crate::state::ProvenanceEventKind::ConfigChanged,
                             "Rebin undone — reloading original data",

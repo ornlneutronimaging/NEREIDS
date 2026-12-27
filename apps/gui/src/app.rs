@@ -155,10 +155,21 @@ impl eframe::App for NereidsApp {
             );
         }
 
-        let before = ctx
-            .input(|i| !i.events.is_empty() || i.pointer.any_down())
-            .then(|| crate::edits::before(&mut self.state))
-            .flatten();
+        if self.state.guided_step == crate::state::GuidedStep::Analyze {
+            guided::analyze::ensure_selected_pixel(&mut self.state);
+        }
+        let input = ctx.input(|i| {
+            i.pointer.any_down()
+                || i.events.iter().any(|e| {
+                    !matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))
+                })
+        });
+        let before = input.then(|| crate::edits::before(&self.state)).flatten();
+        let s = &self.state;
+        let settings = (input
+            && (!s.unsaved || s.is_saving)
+            && (s.guided_step != crate::state::GuidedStep::Landing || s.periodic_table_open))
+            .then(|| crate::project::settings(s));
         guided::history_window(&ctx, &mut self.state);
         let mut content = ui.available_rect_before_wrap();
         content.max.y -= widgets::statusbar::height(ui);
@@ -201,6 +212,10 @@ impl eframe::App for NereidsApp {
                     .filter(|_| ctx.text_edit_focused())
             });
         crate::edits::after(&mut self.state, before, editing);
+        if settings.is_some_and(|v| v != crate::project::settings(&self.state)) {
+            self.state.unsaved = true;
+            self.state.history.edited_during_save |= self.state.is_saving;
+        }
         crate::edits::close_requested(&ctx, &mut self.state);
         crate::edits::prompts(&ctx, &mut self.state);
         #[cfg(any(target_os = "macos", windows))]

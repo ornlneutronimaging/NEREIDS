@@ -302,7 +302,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
                         )
                         .changed()
                     {
-                        crate::edits::data_changed(state);
+                        state.unsaved = true;
                         state.uncertainties = None;
                         state.uncertainty_is_estimated = false;
                         state.invalidate_fit_results();
