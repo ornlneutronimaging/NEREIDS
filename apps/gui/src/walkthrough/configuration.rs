@@ -143,12 +143,8 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     for step in [GuidedStep::Results, GuidedStep::Analyze].repeat(2) {
         s.guided_step = step;
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-        assert!(
-            !page
-                .get_by_label("Refit region")
-                .accesskit_node()
-                .is_disabled()
-        );
+        let refit = page.get_by_label("Refit region");
+        assert!(!refit.accesskit_node().is_disabled());
         drop(page);
         counts.push(s.preview_spectrum.borrow().as_ref().unwrap().scans);
     }
@@ -157,15 +153,12 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     for step in [GuidedStep::Analyze, GuidedStep::Results] {
         s.guided_step = step;
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-        for label in ["Refit region", "Fit region"] {
-            if step == GuidedStep::Analyze || label == "Refit region" {
-                assert!(
-                    page.get(By::new().role(Role::Button).label(label))
-                        .accesskit_node()
-                        .is_disabled(),
-                    "{label}"
-                );
-            }
+        let disabled = |label: &str| page.get_by_label(label).accesskit_node().is_disabled();
+        assert!(disabled("Refit region"));
+        if step == GuidedStep::Analyze {
+            assert!(disabled("Fit region"));
+        } else {
+            page.get_by_label("Shift-drag on the image to draw a region.");
         }
     }
     s.rois = original;
@@ -459,9 +452,23 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
 
-pub(super) fn unsaved_project() {
+fn hold_save(s: &mut crate::state::AppState, publishing: bool) -> std::sync::mpsc::Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (started, ready) = std::sync::mpsc::channel();
+    crate::jobs::start(s, crate::notice::Operation::Save, move |w| {
+        if publishing {
+            w.progress.publish().unwrap();
+        }
+        started.send(()).unwrap();
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    });
+    ready.recv().unwrap();
+    tx
+}
+
+pub(super) fn save_questions() {
     use crate::edits::{Confirm, needs_confirmation};
-    use crate::notice::Operation::Save;
+    stopping_save();
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
@@ -483,14 +490,7 @@ pub(super) fn unsaved_project() {
     let s = &mut gui.state_mut().state;
     assert_eq!(s.reference.temperature_k, Some(321.));
     assert!(needs_confirmation(s));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let (started, ready) = std::sync::mpsc::channel();
-    crate::jobs::start(s, Save, move |w| {
-        w.progress.publish().unwrap();
-        started.send(()).unwrap();
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    });
-    ready.recv().unwrap();
+    let tx = hold_save(s, true);
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Wait for the file to finish writing.");
@@ -506,10 +506,7 @@ pub(super) fn unsaved_project() {
     assert!(s.allow_close && s.confirm.is_none());
     s.allow_close = false;
     s.close_after_save = true;
-    let (tx, rx) = std::sync::mpsc::channel();
-    crate::jobs::start(s, Save, move |_| {
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    });
+    let tx = hold_save(s, false);
     s.periodic_table_open = true;
     s.periodic_table_selected_z = Some(26);
     s.periodic_table_selected_isotopes.push((26, 57));
@@ -580,4 +577,17 @@ fn check_settings(s: &mut crate::state::AppState) {
             x_end: 0
         }]
     );
+}
+
+fn stopping_save() {
+    let mut gui = start();
+    let s = &mut gui.state_mut().state;
+    let tx = hold_save(s, false);
+    assert!(crate::jobs::cancel(s));
+    s.unsaved = true;
+    s.confirm = Some(crate::edits::Confirm::Close);
+    gui.run_steps(3);
+    gui.get_by_label("Waiting for the cancelled save to finish.");
+    tx.send(()).unwrap();
+    feedback::settle(&mut gui);
 }

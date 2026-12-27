@@ -251,7 +251,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         if protected
             && kind != InputMode::Hdf5Event
             && (state.sample_path.is_some() || state.hdf5_path.is_some())
-            && Tiff.button(ui, state, "Reload files").clicked()
+            && Tiff.clicked(ui, state, "Reload files")
         {
             crate::edits::replace(state, "reload the selected files".into(), |s| {
                 crate::jobs::start(s, Tiff, tiff::reload)
@@ -333,7 +333,7 @@ pub(crate) fn load_step(ui: &mut egui::Ui, state: &mut AppState) {
         }
         let op = if tiff { Tiff } else { Nexus };
         let retry = state.load_error || state.paused.contains(&op);
-        if retry && op.button(ui, state, "Retry").clicked() {
+        if retry && op.clicked(ui, state, "Retry") {
             state.load_error = false;
             state.paused.remove(&op);
         }
@@ -437,7 +437,7 @@ fn show_loaded_info(ui: &mut egui::Ui, state: &mut AppState) {
         && state.input_mode != InputMode::Hdf5Event
         && !state.has_results()
         && state.normalized.is_none()
-        && Tiff.button(ui, state, "Reload files").clicked()
+        && Tiff.clicked(ui, state, "Reload files")
     {
         crate::edits::replace(state, "reload the selected files".into(), |s| {
             crate::jobs::start(s, Tiff, tiff::reload)

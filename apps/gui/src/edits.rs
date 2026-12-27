@@ -111,6 +111,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             }
             Confirm::Close => {
                 ui.heading("Close project?");
+                let reason = crate::jobs::blocked(s, Operation::Save);
                 if s.unsaved {
                     ui.label("Unsaved settings, regions and results will be lost.");
                 }
@@ -120,18 +121,18 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     } else {
                         "Wait for the file to finish writing."
                     });
+                } else if reason.is_some() {
+                    ui.label("Waiting for the cancelled save to finish.");
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
                 ui.horizontal(|ui| {
-                    let reason = crate::jobs::blocked(s, Operation::Save);
                     if crate::theme::enabled_ui(
                         ui,
                         reason.is_none() && crate::guided::can_save(s),
                         |ui| crate::widgets::design::btn_primary(ui, "Save"),
                     )
                     .inner
-                    .on_disabled_hover_text(reason.unwrap_or_default())
                     .clicked()
                     {
                         choice = 2;

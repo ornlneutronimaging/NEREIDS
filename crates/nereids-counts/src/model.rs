@@ -30,6 +30,7 @@ pub(crate) struct Prepared<'a> {
 }
 
 pub(crate) struct CountsModel<'a> {
+    stop: &'a dyn Fn() -> bool,
     data: &'a CountsData,
     config: &'a CountsConfig,
     pub(crate) prepared: Arc<Prepared<'a>>,
@@ -39,7 +40,6 @@ pub(crate) struct CountsModel<'a> {
 }
 
 mod spectra;
-use spectra::spectra;
 
 impl<'a> Prepared<'a> {
     pub(crate) fn sources_at(
@@ -54,8 +54,7 @@ impl<'a> Prepared<'a> {
                     g.iter()
                         .map(|(plan, _)| {
                             #[cfg(test)]
-                            crate::model::SPECTRUM_BUILDS
-                                .set(crate::model::SPECTRUM_BUILDS.get() + 1);
+                            SPECTRUM_BUILDS.set(SPECTRUM_BUILDS.get() + 1);
                             Ok(doppler::SourceSpectrum::new(
                                 Arc::clone(plan),
                                 t,
@@ -68,15 +67,6 @@ impl<'a> Prepared<'a> {
                 .collect::<Result<_, _>>()?,
         ))
     }
-    pub(crate) fn new(
-        data: &CountsData,
-        calibration: &Calibration,
-        config: &'a CountsConfig,
-        level: usize,
-    ) -> Result<Self, CountsError> {
-        Self::with_plans(data, calibration, config, level, None, None)
-    }
-
     pub(crate) fn with_plans(
         data: &CountsData,
         cal: &Calibration,
@@ -299,13 +289,14 @@ impl<'a> Prepared<'a> {
         let fixed_spectra = if config.temperature.free() {
             None
         } else {
-            Some(spectra(
+            Some(spectra::spectra(
                 &plans,
                 &source_energies,
                 config.temperature.initial,
                 true,
                 &quadratures,
                 sources,
+                stop,
             )?)
         };
         Ok(Self {
@@ -354,14 +345,22 @@ impl<'a> CountsModel<'a> {
         calibration: &Calibration,
         config: &'a CountsConfig,
     ) -> Result<Self, CountsError> {
-        let prepared = Arc::new(Prepared::new(data, calibration, config, 0)?);
-        Self::for_region(data, config, prepared)
+        let prepared = Arc::new(Prepared::with_plans(
+            data,
+            calibration,
+            config,
+            0,
+            None,
+            None,
+        )?);
+        Self::for_region(data, config, prepared, &|| false)
     }
 
     pub(crate) fn for_region(
         data: &'a CountsData,
         config: &'a CountsConfig,
-        prepared: std::sync::Arc<Prepared<'a>>,
+        prepared: Arc<Prepared<'a>>,
+        stop: &'a dyn Fn() -> bool,
     ) -> Result<Self, CountsError> {
         let mut parameters: Vec<_> = config.groups.iter().map(|g| g.density).collect();
         let mut in_resonance = false;
@@ -421,6 +420,7 @@ impl<'a> CountsModel<'a> {
             }
         }
         Ok(Self {
+            stop,
             data,
             config,
             prepared,
@@ -461,11 +461,10 @@ impl<'a> CountsModel<'a> {
         &self,
         p: &[f64],
         pulse: &Resolution,
-        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f64>, CountsError> {
         let probes = self
             .runs()
-            .map(|(q, edges)| q.translated_response(pulse, edges, 0., stop))
+            .map(|(q, edges)| q.translated_response(pulse, edges, 0., self.stop))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.evaluate_on(p, false, &probes)?.0)
     }
@@ -498,17 +497,16 @@ impl<'a> CountsModel<'a> {
         } else {
             let mut cache = self.prepared.cached_spectra.lock().unwrap();
             if cache.as_ref().is_none_or(|(t, _)| *t != p[groups]) {
-                *cache = Some((
+                let xs = spectra::spectra(
+                    &self.prepared.plans,
+                    &self.prepared.source_energies,
                     p[groups],
-                    Arc::new(spectra(
-                        &self.prepared.plans,
-                        &self.prepared.source_energies,
-                        p[groups],
-                        false,
-                        &self.prepared.quadratures,
-                        None,
-                    )?),
-                ));
+                    false,
+                    &self.prepared.quadratures,
+                    None,
+                    self.stop,
+                )?;
+                *cache = Some((p[groups], Arc::new(xs)));
             }
             owned = cache.as_ref().unwrap().1.clone();
             &owned

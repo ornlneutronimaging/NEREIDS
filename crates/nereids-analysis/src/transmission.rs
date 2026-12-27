@@ -298,9 +298,17 @@ pub(super) fn replay(
     report: &mut FitReport,
     observed: bool,
     missing: Option<&[bool]>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), AnalysisError> {
     let measured = observed
-        .then(|| dataset::masked_spectrum(input.dataset, &report.selection, Some(&input.excluded)))
+        .then(|| {
+            dataset::masked_spectrum(
+                input.dataset,
+                &report.selection,
+                Some(&input.excluded),
+                stop,
+            )
+        })
         .transpose()?;
     let groups = groups(input)?;
     let mut layout = layout(input, &[])?;
@@ -371,9 +379,15 @@ pub(super) fn replay(
         .map(|(i, &global)| global || input.excluded[i] || data.sigma[i] == f64::INFINITY)
         .collect::<Vec<_>>();
     let minimum;
-    (report.predicted, minimum) =
-        replay_with_support(&data, &config, report.grid.level, &domain, &parameters)
-            .map_err(|e| fit_failure(input, e))?;
+    (report.predicted, minimum) = replay_with_support(
+        &data,
+        &config,
+        report.grid.level,
+        &domain,
+        &parameters,
+        stop,
+    )
+    .map_err(|e| fit_failure(input, e))?;
     report.provenance = crate::report::with_support(&report.provenance, minimum);
     let Some(data) = measured else {
         return Ok(());
@@ -482,22 +496,31 @@ pub(super) fn map(
                 ));
             }
             use dataset::check_map_pixels;
-            (absent, shared_absent, shared_data) =
-                check_map_pixels(input, values, sigma, &mut valid, out, omitted, &mut missing);
+            (absent, shared_absent, shared_data) = check_map_pixels(
+                input,
+                (values, sigma),
+                progress.stop,
+                &mut valid,
+                out,
+                omitted,
+                &mut missing,
+            );
+            if (progress.stop)() {
+                return Err(AnalysisError::Cancelled);
+            }
         }
         Measurement::Counts {
             sample, open_beam, ..
         } => {
-            if sample.dim() != open_beam.dim() {
-                return Err(AnalysisError::Input(
-                    "Supply paired sample and open-beam cubes with the same dimensions.".into(),
-                ));
-            }
+            dataset::check_pair(sample, open_beam)?;
             for (i, frame) in sample
                 .outer_iter()
                 .enumerate()
                 .chain(open_beam.outer_iter().enumerate())
             {
+                if (progress.stop)() {
+                    return Err(AnalysisError::Cancelled);
+                }
                 valid.retain(|&p| {
                     if !input.excluded[i]
                         && !omitted(i, p)
@@ -511,6 +534,9 @@ pub(super) fn map(
             }
             for (i, (missing, frame)) in missing.iter_mut().zip(open_beam.outer_iter()).enumerate()
             {
+                if (progress.stop)() {
+                    return Err(AnalysisError::Cancelled);
+                }
                 *missing = valid.iter().all(|&p| omitted(i, p) || frame[p] == 0.);
             }
         }
@@ -555,7 +581,7 @@ pub(super) fn map(
             temperature: r.temperature,
         }
     });
-    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded)?;
+    let pooled = dataset::pooled_region(input, &valid, active.as_deref(), excluded, progress.stop)?;
     let invalid = coords.len() - valid.len();
     let domain = out.domain_excluded.clone();
     let mut control = crate::run::parallel_control(input.settings, &|_, _, _| false);
@@ -585,9 +611,13 @@ pub(super) fn map(
                     *flag |= cube[[j, y, x]];
                 }
             }
-            let data =
-                dataset::masked_spectrum(input.dataset, &Selection::Pixel(y, x), Some(&flags))
-                    .map_err(|_| TransmissionError::InvalidInput)?;
+            let data = dataset::masked_spectrum(
+                input.dataset,
+                &Selection::Pixel(y, x),
+                Some(&flags),
+                control.stop,
+            )
+            .map_err(|_| TransmissionError::InvalidInput)?;
             Ok((data.values, data.uncertainty, Some(flags)))
         },
         |i, data, f| {

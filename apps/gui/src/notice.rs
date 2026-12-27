@@ -447,15 +447,21 @@ impl Notices {
     }
 }
 
+fn action_button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> bool {
+    let clicked = crate::jobs::button(ui, label, reason).clicked();
+    if let Some(text) = reason.filter(|_| ui.is_enabled()) {
+        ui.label(text);
+    }
+    clicked
+}
+
 fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
     use crate::file_dialog::DialogIntent;
     use Action::*;
     match action {
         LocalData
             if state.guided_step == GuidedStep::Configure
-                && Operation::Fetch
-                    .button(ui, state, "Load local data")
-                    .clicked() =>
+                && Operation::Fetch.clicked(ui, state, "Load local data") =>
         {
             crate::guided::configure::install_local_endf_dialog(state)
         }
@@ -465,11 +471,7 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
         Project if ui.button("Choose project").clicked() => {
             crate::project::load_project_dialog(state)
         }
-        Pulse
-            if Operation::Pulse
-                .button(ui, state, "Choose another pulse file")
-                .clicked() =>
-        {
+        Pulse if Operation::Pulse.clicked(ui, state, "Choose another pulse file") => {
             let target = match state.guided_step {
                 GuidedStep::ForwardModel => crate::file_dialog::ResolutionTarget::ForwardModel,
                 GuidedStep::Detectability => crate::file_dialog::ResolutionTarget::Detectability,
@@ -480,8 +482,7 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
                 .pick_file(DialogIntent::ResolutionFile(target), Default::default());
         }
         SaveAs
-            if crate::guided::can_save(state)
-                && Operation::Save.button(ui, state, "Save as").clicked() =>
+            if crate::guided::can_save(state) && Operation::Save.clicked(ui, state, "Save as") =>
         {
             crate::project::save_project_dialog(state)
         }
@@ -494,15 +495,9 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
         Beam if ui.button("Choose another beam").clicked() => {
             crate::guided::load::choose_beam(state)
         }
-        Uncertainties
-            if Operation::Uncertainty
-                .button(ui, state, "Choose uncertainties")
-                .clicked() =>
-        {
-            state
-                .file_dialogs
-                .pick_file(DialogIntent::Uncertainties, Default::default())
-        }
+        Uncertainties if Operation::Uncertainty.clicked(ui, state, "Choose uncertainties") => state
+            .file_dialogs
+            .pick_file(DialogIntent::Uncertainties, Default::default()),
         FullRange if state.fit_energy_range.is_some() && ui.button("Use full range").clicked() => {
             state.fit_energy_range = None
         }
@@ -522,12 +517,11 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
             }
         }
         Refit
-            if crate::jobs::button(
+            if action_button(
                 ui,
                 crate::edits::refit_label(state),
                 crate::edits::refit_blocked(state),
-            )
-            .clicked() =>
+            ) =>
         {
             state.notices.active.retain(|n| n.action != Some(Refit));
             crate::edits::refit(state);
@@ -663,20 +657,12 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             Some(Action::Review | Action::ReviewFit) => "Review settings",
                             _ => "Show log",
                         };
-                        let reason = match n.action {
-                            Some(Action::Fit(_)) => crate::edits::refit_blocked(state),
-                            Some(Action::ExportAs(..)) => {
-                                crate::jobs::blocked(state, Operation::Export)
-                            }
-                            Some(Action::LocalData) => {
-                                crate::jobs::blocked(state, Operation::Fetch)
-                            }
-                            Some(Action::Uncertainties) => {
-                                crate::jobs::blocked(state, Operation::Uncertainty)
-                            }
-                            _ => state.job.is_some().then_some("Wait for the job to finish."),
+                        let reason = match (n.action, n.operation) {
+                            (Some(Action::Fit(_)), _) => crate::edits::refit_blocked(state),
+                            (_, Some(op)) => crate::jobs::blocked(state, op),
+                            _ => state.job.is_some().then_some("Wait for the current job."),
                         };
-                        if crate::jobs::button(ui, label, reason).clicked() {
+                        if action_button(ui, label, reason) {
                             match n.action {
                                 Some(Action::Uncertainties) => state.file_dialogs.pick_file(
                                     crate::file_dialog::DialogIntent::Uncertainties,
@@ -696,9 +682,6 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                                 }
                                 _ => state.notices.log = Some(n.clone()),
                             }
-                        }
-                        if state.job.is_some() {
-                            ui.label("Wait for the current job.");
                         }
                         dismiss = ui.small_button("Dismiss").clicked();
                     });

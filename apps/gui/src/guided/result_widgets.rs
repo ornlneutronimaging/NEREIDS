@@ -106,7 +106,7 @@ pub(crate) fn tile_toolbelt(
             });
         }
 
-        if crate::theme::control(
+        let button = crate::theme::control(
             ui,
             reason.is_none(),
             egui::Button::new(if reason.is_some() {
@@ -115,10 +115,8 @@ pub(crate) fn tile_toolbelt(
                 "Save PNG"
             })
             .small(),
-        )
-        .on_disabled_hover_text(reason.unwrap_or_default())
-        .clicked()
-        {
+        );
+        if crate::jobs::hint(button, reason).clicked() {
             dialogs.save_file(
                 crate::file_dialog::DialogIntent::SaveTilePng {
                     tile_idx,

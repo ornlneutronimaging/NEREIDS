@@ -153,7 +153,7 @@ pub fn fit_observations(
 ) -> Result<(Vec<f64>, Option<SpectrumData>), AnalysisError> {
     let (_, mut axis) = configured_axis(dataset, settings, calibration)?;
     let mut data = selection
-        .map(|s| crate::dataset::masked_spectrum(dataset, s, Some(&axis.excluded)))
+        .map(|s| crate::dataset::masked_spectrum(dataset, s, Some(&axis.excluded), &|| false))
         .transpose()?;
     for (i, excluded) in axis.excluded.into_iter().enumerate() {
         if excluded {

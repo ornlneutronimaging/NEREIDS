@@ -410,7 +410,7 @@ pub fn fit<'a>(
         match settings.path {
             FitPath::Transmission => transmission::fit(
                 &inputs,
-                &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+                &dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded), stop)
                     .map_err(|e| transmission::at_bin(&inputs, e))?,
                 &control,
             ),
@@ -511,7 +511,7 @@ fn calibrate_reference(
     let mut region_warning = None;
     let (mut cal, stats) = match settings.path {
         FitPath::Transmission => {
-            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded))
+            let data = dataset::masked_spectrum(dataset, selection, Some(&inputs.excluded), stop)
                 .map_err(|e| transmission::at_bin(&inputs, e))?;
             let fit = transmission::calibrate(&inputs, &data, &control)?;
             let low = report::spectrum_low(&inputs, &data);
@@ -579,44 +579,40 @@ pub fn map_with_region<'a>(
         if coords.is_empty() {
             Arc::make_mut(&mut inputs.provenance).warnings.clear();
         }
-        let out = partial.insert(crate::report::empty_map(&inputs, &coords));
+        let out = crate::report::empty_map(&inputs, &coords);
+        let (out, inputs, coords) = partial.insert((out, inputs, coords));
         match settings.path {
             _ if coords.is_empty() || (run.stop)() => Ok(()),
             FitPath::Transmission => {
-                transmission::map(&inputs, &coords, run, out, excluded).map(|r| region = r)
+                transmission::map(inputs, coords, run, out, excluded).map(|r| region = r)
             }
-            FitPath::Counts => counts::map(&inputs, &coords, run, out),
+            FitPath::Counts => counts::map(inputs, coords, run, out),
         }
     });
-    if !matches!(result, Err(AnalysisError::Cancelled)) {
+    let cancelled = matches!(result, Err(AnalysisError::Cancelled));
+    if !cancelled {
         result?;
     }
-    let mut out = partial.ok_or(AnalysisError::Cancelled)?;
+    let (mut out, inputs, coords) = partial.ok_or(AnalysisError::Cancelled)?;
+    if cancelled && out.threads_used == Some(0) {
+        out = crate::report::empty_map(&inputs, &coords);
+        region = RegionalFit::default();
+    }
     let unvisited = out.status.iter().filter(|&&s| s == UNVISITED).count();
     out.complete = unvisited == 0;
     out.status_counts.insert("unvisited".into(), unvisited);
     Ok((out, region))
 }
-pub fn predict_pixel(
-    dataset: &Dataset,
-    isotopes: &Isotopes,
-    map: &MapReport,
-    row: usize,
-    column: usize,
-) -> Result<FitReport, AnalysisError> {
-    predict_pixel_with_exclusions(Some(dataset), isotopes, map, row, column, None, None)
-}
-
-pub fn predict_pixel_with_exclusions(
+pub(super) fn replay(
     dataset: Option<&Dataset>,
     isotopes: &Isotopes,
     map: &MapReport,
-    row: usize,
-    column: usize,
+    p: (usize, usize),
     excluded: Option<&[bool]>,
     missing: Option<&[bool]>,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<FitReport, AnalysisError> {
-    let p = (row, column);
+    let (row, column) = p;
     let estimates = map
         .pixel(row, column)
         .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
@@ -788,9 +784,9 @@ pub fn predict_pixel_with_exclusions(
     }
     match provenance.settings.path {
         FitPath::Transmission => {
-            transmission::replay(&inputs, map, &mut report, observed, missing)?
+            transmission::replay(&inputs, map, &mut report, observed, missing, stop)?
         }
-        FitPath::Counts => counts::replay(&inputs, &mut report, observed)?,
+        FitPath::Counts => counts::replay(&inputs, &mut report, observed, stop)?,
     }
     Ok(report)
 }

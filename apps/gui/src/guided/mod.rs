@@ -125,8 +125,9 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
         };
         let step_button =
             crate::theme::control(ui, reason.is_none(), egui::Button::new(text).frame(false))
-                .on_hover_text(&name)
-                .on_disabled_hover_text(format!("{name}  ·  {}", reason.unwrap_or_default()));
+                .on_hover_text(&name);
+        let hint = reason.map(|why| format!("{name}  ·  {why}"));
+        let step_button = crate::jobs::hint(step_button, hint.as_deref());
         ui.ctx().accesskit_node_builder(step_button.id, |n| {
             let status = match mark {
                 "▶" => "Current",
@@ -191,8 +192,8 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
                     let response = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
                         crate::widgets::design::btn_primary(ui, action)
                     })
-                    .inner
-                    .on_disabled_hover_text(reason.unwrap_or_default());
+                    .inner;
+                    let response = crate::jobs::hint(response, reason);
                     #[cfg(test)]
                     crate::walkthrough::surface::record_title(
                         ui.ctx(),
@@ -364,9 +365,7 @@ pub(crate) fn guided_content(ui: &mut egui::Ui, state: &mut AppState) {
                 crate::notice::present(ui, state);
             }
             if state.paused.contains(&crate::notice::Operation::Fetch)
-                && crate::notice::Operation::Fetch
-                    .button(ui, state, "Retry nuclear data")
-                    .clicked()
+                && crate::notice::Operation::Fetch.clicked(ui, state, "Retry nuclear data")
             {
                 state.paused.remove(&crate::notice::Operation::Fetch);
             }

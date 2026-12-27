@@ -309,23 +309,23 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
     }
 
     ui.horizontal(|ui| {
-        let can_run = state.detect_resolution_enabled.is_some()
-            && tool_groups::detect_ready(state)
-            && state.job.is_none();
-
-        let reason = crate::jobs::blocked(state, crate::notice::Operation::Detect);
-        crate::theme::enabled_ui(ui, can_run && reason.is_none(), |ui| {
-            if design::btn_primary(ui, "Run Analysis")
-                .on_disabled_hover_text(reason.unwrap_or_default())
-                .clicked()
-            {
-                crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
+        use crate::notice::Operation::Detect;
+        let reason = crate::jobs::blocked(state, Detect).or_else(|| {
+            if state.detect_resolution_enabled.is_none() {
+                Some("Choose an instrument response to run.")
+            } else {
+                (!tool_groups::detect_ready(state))
+                    .then_some("Load nuclear data for the matrix and a trace isotope to run.")
             }
         });
-        if state.detect_resolution_enabled.is_none() {
-            ui.label("Choose an instrument response to run.");
-        } else if !can_run && state.job.is_none() {
-            ui.label("Load nuclear data for the matrix and a trace isotope to run.");
+        let button = crate::theme::enabled_ui(ui, reason.is_none(), |ui| {
+            design::btn_primary(ui, "Run Analysis")
+        });
+        if crate::jobs::hint(button.inner, reason).clicked() {
+            crate::jobs::start(state, Detect, run_detectability);
+        }
+        if let Some(text) = reason {
+            ui.label(text);
         }
     });
 
@@ -339,9 +339,7 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .any(|t| t.endf_status == EndfStatus::Failed);
     if has_failed
         && !state.is_fetching_detect_endf
-        && crate::notice::Operation::Fetch
-            .button(ui, state, "Retry failed")
-            .clicked()
+        && crate::notice::Operation::Fetch.clicked(ui, state, "Retry failed")
     {
         state.paused.remove(&crate::notice::Operation::Fetch);
         for e in &mut state.detect_matrix_entries {
