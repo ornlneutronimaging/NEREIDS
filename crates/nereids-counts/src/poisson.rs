@@ -163,6 +163,8 @@ type Bounds = [(f64, f64)];
 
 const SCORE_TOLERANCE: f64 = 1e-4;
 const GAIN_ROUNDOFF: f64 = 64. * f64::EPSILON;
+const CANCELLED: PoissonError =
+    PoissonError::Model(CountsError::Resolution(ResolutionError::Cancelled));
 
 fn bound_at(value: f64, (lower, upper): (f64, f64)) -> Option<ActiveBound> {
     match (value == lower, value == upper) {
