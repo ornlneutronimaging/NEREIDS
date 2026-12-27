@@ -66,8 +66,10 @@ and the stable release is ready, stop for the repository owner.
 1. Back up the old `main` tip as `archive/main-pre-0.4.0` and verify the
    remote backup. Keep archive tags outside `v*`, which starts publication.
 2. Verify that `next` and `qa` still point to the accepted tag's commit and
-   that the backup still matches `main`. The owner starts `main` at the
-   accepted commit once. From then on `qa` and `main` only fast-forward.
+   that the backup still matches `main`. A GitHub rule blocks deletion and
+   rewriting of `main`, `qa` and `next`. The owner must temporarily allow
+   the update to `main`, set it to the accepted commit and immediately
+   restore the rule. From then on `qa` and `main` only fast-forward.
 
 ## Publish the accepted candidate
 
