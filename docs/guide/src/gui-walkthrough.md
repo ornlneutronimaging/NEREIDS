@@ -63,7 +63,8 @@ Use a large region with many counts. A single pixel can have more than one
 solution, and the reported errors describe only the solution the fit found.
 Draw regions in **Analyze** to pool the reference counts. Overlaps count once
 and masked pixels are skipped. With transmission alone, the same selection
-uses the mean transmission. Clear all regions to calibrate one pixel.
+uses the mean transmission. Clicking a pixel leaves the drawn regions in use
+for calibration. Clear all regions to calibrate one pixel.
 Check the rectangle bounds or number of regions and the unmasked pixel count.
 The summary keeps the selection used.
 

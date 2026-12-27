@@ -703,7 +703,7 @@ pub(crate) fn status_color(
 
 pub(crate) fn region_state(selected: Option<usize>) -> String {
     selected.map_or_else(
-        || "No region selected".into(),
+        || "Calibration uses all drawn regions.".into(),
         |i| format!("Region {} selected", i + 1),
     )
 }
