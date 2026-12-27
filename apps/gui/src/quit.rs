@@ -20,8 +20,12 @@ pub(crate) fn install(_: &eframe::CreationContext<'_>) {
         Reply::TerminateCancel
     }
 
-    let app = NSApplication::sharedApplication(objc2::MainThreadMarker::new().unwrap());
-    let delegate = app.delegate().unwrap();
+    let Some(delegate) = objc2::MainThreadMarker::new()
+        .and_then(|mtm| NSApplication::sharedApplication(mtm).delegate())
+    else {
+        tracing::warn!("Cannot register Quit without the application delegate");
+        return;
+    };
     let object: &AnyObject = delegate.as_ref();
     let selector = objc2::sel!(applicationShouldTerminate:);
     // SAFETY: AppKit calls this static callback on the main thread with
@@ -37,16 +41,15 @@ pub(crate) fn install(_: &eframe::CreationContext<'_>) {
             c"Q@:@".as_ptr(),
         )
     };
-    assert!(
-        added.as_bool(),
-        "Cannot register the application quit handler"
-    );
+    if !added.as_bool() {
+        tracing::warn!("Cannot register the application quit handler");
+    }
 }
 
 /// Install the subclass during creation, when eframe holds a live HWND on its owning thread.
 #[cfg(windows)]
-pub(crate) fn install(cc: &eframe::CreationContext<'_>) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+pub(crate) fn install(cc: &impl raw_window_handle::HasWindowHandle) {
+    use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         UI::{
@@ -75,9 +78,12 @@ pub(crate) fn install(cc: &eframe::CreationContext<'_>) {
             DefSubclassProc(hwnd, msg, w, l)
         }
     }
-    let RawWindowHandle::Win32(window) = cc.window_handle().unwrap().as_raw() else {
-        unreachable!()
+    let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) else {
+        tracing::warn!("Cannot register session end without a window handle");
+        return;
     };
     let ok = unsafe { SetWindowSubclass(window.hwnd.get() as HWND, Some(on_message), 1, 0) };
-    assert_ne!(ok, 0, "Cannot register the session quit handler");
+    if ok == 0 {
+        tracing::warn!("Cannot register the session quit handler");
+    }
 }
