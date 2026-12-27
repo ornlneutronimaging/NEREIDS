@@ -346,6 +346,9 @@ impl Notices {
         error: AnalysisError,
         advice: Option<&str>,
     ) {
+        if matches!(error, AnalysisError::Cancelled) {
+            return self.info(error.summary());
+        }
         if let AnalysisError::Io(nereids_analysis::IoFailure { source, .. }) = &error {
             return match source {
                 Some(source) => self.error(
