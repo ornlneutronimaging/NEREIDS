@@ -392,6 +392,16 @@ fn set_energies(state: &mut AppState, energies: Vec<f64>) {
     state.energies = Some(energies);
 }
 
+fn log_normalization(state: &mut AppState) {
+    state.log_provenance(
+        ProvenanceEventKind::Normalized,
+        format!(
+            "Normalized with sample/open beam exposure ratio = {}",
+            state.counts_charge_ratio()
+        ),
+    );
+}
+
 /// Standard normalization: sample + open beam → transmission.
 pub(crate) fn normalize_data(state: &mut AppState) {
     state.settings_changed();
@@ -435,7 +445,7 @@ pub(crate) fn normalize_data(state: &mut AppState) {
 
             state.normalized = Some(Arc::new(norm.into()));
             state.uncertainty_is_estimated = false;
-            state.log_provenance(ProvenanceEventKind::Normalized, "Normalization complete");
+            log_normalization(state);
             if let Some(e) = mask_err {
                 state.notices.warn(
                     "Pixel detection failed. Check the mask before fitting.",
@@ -545,10 +555,7 @@ fn normalize_hdf5_with_ob(
     set_energies(state, energies);
     state.normalized = Some(Arc::new(normalized.into()));
     state.uncertainty_is_estimated = false;
-    state.log_provenance(
-        ProvenanceEventKind::Normalized,
-        "HDF5 normalized with open beam (T = sample/OB)",
-    );
+    log_normalization(state);
     if let Some(e) = mask_err {
         state.notices.warn(
             "Pixel detection failed. Check the mask before fitting.",

@@ -57,7 +57,8 @@ so these steps alone will give different curves.
 only when you intend to fit without broadening. If a project or session has
 no recorded response, choose one again when reopening it.
 
-For a reference measurement, open **Calibrate from a reference sample**.
+For a reference measurement with paired counts, enter the exposure in
+**Normalize** first. In **Set up**, open **Calibrate from a reference sample**.
 Enter the reference free-gas effective temperature in kelvin and each known density in atoms/barn.
 These fields start empty. Calibration holds them fixed and leaves the sample
 temperature and density starting values unchanged.
@@ -80,7 +81,8 @@ appears again when the desktop next saves a session.
 
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 The ratio takes precedence. Enter **1** for this equal-exposure example.
-Choose **Normalize**. Inspect the transmission preview and move the time-bin
+Choose **Normalize**. **Processing history** records the sample-to-open-beam ratio.
+Inspect the transmission preview and move the time-bin
 slider to check another frame. If you supplied transmission directly, use
 **Prepare transmission**. Check the masked-pixel count before continuing.
 
@@ -124,12 +126,12 @@ Transmission results show the observations used in the fit, with gaps for
 missing residuals, even if you normalize again.
 
 Inspect the fitted curve and the densities in atoms/barn. The ± values give
-standard errors. A positive standard error sets the last displayed decimal
-place of the estimate. For example, **0.000 ± 0.013** can represent a small
-negative estimate consistent with zero. A shared exponent applies to both
-numbers. If matching the error would require more than 17 significant digits,
-each number gets its own exponent to keep the label short without losing
-precision. Display rounding leaves stored results and exports unchanged.
+standard errors. For counts, ± gives the **Poisson SE**. When a **Robust SE**
+is available, each error has its own label. A positive standard error sets
+the last displayed decimal place of the estimate. For example, **0.000 ± 0.013**
+can represent a small negative estimate consistent with zero. A shared
+exponent applies to both numbers. Very different scales can require separate
+exponents. Display rounding leaves stored results and exports unchanged.
 
 **Fit quality** shows the degrees of freedom and the reduced deviance for
 counts, reduced χ² for weighted transmission or residual variance for
@@ -152,13 +154,14 @@ The status bar names the step and the reason for a warning.
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
 
 If you change an input, the previous result stays visible. Here the flight
-path changed. Choose **Fit again** to use the new settings, or undo the
-edit with Cmd/Ctrl + Z outside a text field. Changing the pulse settings, calibrated
+path changed. Choose **Refit pixel**, **Refit region** or **Refit map** to use
+the new settings, or undo the edit with Cmd/Ctrl + Z outside a text field.
+Changing the pulse settings, calibrated
 flight path or time origin clears the calibration. Check the notice for both
 values. Restoring the pre-calibration settings can leave either value unset.
 Exporting a stale fit retains its original settings.
 
-![Results with a changed flight path and the Fit again action](images/counts-stale-fit-light-1440.png)
+![Results with a changed flight path and the refit action](images/counts-stale-fit-light-1440.png)
 
 Choose **Export**, select a folder and choose **Export results**. HDF5 maps
 store each pixel’s `degrees_of_freedom` beside `reduced_deviance` for counts,

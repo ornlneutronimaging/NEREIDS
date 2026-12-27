@@ -16,6 +16,11 @@ fn asset(name: &str) -> String {
 }
 
 fn main() {
+    let build = option_env!("DESKTOP_BUILD")
+        .or_else(|| option_env!("GITHUB_REF").and_then(|r| r.strip_prefix("refs/tags/")))
+        .or(option_env!("GITHUB_SHA"))
+        .map_or_else(|| "local build".to_owned(), |id| format!("Build {id}"));
+    println!("cargo:rustc-env=NEREIDS_BUILD={build}");
     let path = asset("CITATION.cff");
     let citation = match std::fs::read_to_string(&path) {
         Ok(text) => citation::format(&text)

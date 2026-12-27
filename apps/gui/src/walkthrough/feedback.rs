@@ -662,7 +662,7 @@ fn undo_and_stale_results() {
     let report: nereids_analysis::FitReport =
         serde_json::from_slice(&std::fs::read(directory.path().join("fit.json")).unwrap()).unwrap();
     assert_eq!(report.provenance.geometry.flight_path_m, Some(flight));
-    press(gui, "Fit again");
+    press(gui, "Refit pixel");
     assert!(edits::stale(&gui.state().state).is_none());
     step(gui, GuidedStep::Analyze);
     let region = RoiSelection {

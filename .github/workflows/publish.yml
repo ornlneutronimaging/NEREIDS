@@ -17,6 +17,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  DESKTOP_BUILD: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
 
 jobs:
   release-tag:
@@ -194,6 +195,12 @@ jobs:
             3.11
             3.12
             3.13
+
+      - name: Pass the build identifier through the mounted checkout
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p apps/gui/.cargo
+          printf '[env]\nDESKTOP_BUILD = "%s"\n' "$DESKTOP_BUILD" > apps/gui/.cargo/config.toml
 
       - name: Build GUI wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1

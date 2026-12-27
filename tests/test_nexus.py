@@ -25,9 +25,9 @@ def test_load_nexus_histogram(tmp_path):
         h = f.create_group("entry/histogram")
         h["counts"] = np.ones((1, 1, 1, 2))
         h["time_of_flight"] = [1000., 3000.]
-    with pytest.warns(UserWarning, match="Unit missing. Read as nanoseconds."):
+    with pytest.warns(UserWarning, match="Time-of-flight axis unit missing. Read as nanoseconds."):
         data = nr.load_nexus_histogram(str(path))
-    assert data.time_note == "Unit missing. Read as nanoseconds."
+    assert data.time_note == "Time-of-flight axis unit missing. Read as nanoseconds."
     assert data.tof_axis_kind == "centers"
     assert data.tof_edges_us is None
     np.testing.assert_array_equal(data.tof_centers_us, [1., 3.])
@@ -45,7 +45,7 @@ def events():
 
 
 def test_load_nexus_events(events):
-    with pytest.warns(UserWarning, match="Unit missing"):
+    with pytest.warns(UserWarning, match="Time-of-flight axis unit missing"):
         data = nr.load_nexus_events(events, 2, 1., 3., 1, 2)
     np.testing.assert_array_equal(data.counts, [[[1, 0]], [[0, 2]]])
     np.testing.assert_array_equal(data.tof_edges_us, [1., 2., 3.])

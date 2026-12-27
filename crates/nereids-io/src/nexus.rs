@@ -541,7 +541,7 @@ fn probe_event_group(entry: &hdf5::Group) -> (bool, Option<usize>) {
 fn time_note(missing: bool, path: Option<f64>, last: f64, outside: bool) -> Option<String> {
     let mut notes = vec![];
     if missing {
-        notes.push("Unit missing. Read as nanoseconds.");
+        notes.push("Time-of-flight axis unit missing. Read as nanoseconds.");
         if outside {
             notes.push("No events in the time window. Check the window and add the units attribute to the file.");
         } else if path.is_some_and(|m| {

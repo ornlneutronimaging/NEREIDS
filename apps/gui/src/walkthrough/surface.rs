@@ -393,7 +393,7 @@ pub(super) fn refit_warning(gui: &mut Gui) {
     edits::banner(s);
     s.guided_step = GuidedStep::Results;
     gui.run_steps(3);
-    press(gui, "Fit again");
+    press(gui, "Refit map");
     gui.run_steps(3);
     assert!(gui.query_by_label_contains("Analyze · Free-gas").is_none());
     let s = &mut gui.state_mut().state;
@@ -592,6 +592,90 @@ fn samples(ui: &egui::Ui) -> (Vec<f64>, Vec<f64>) {
     ui.data(|d| d.get_temp(egui::Id::new("samples"))).unwrap()
 }
 
+pub(crate) fn fit_text(mut s: crate::state::AppState) {
+    use crate::notice::Operation::Calibrate;
+    use nereids_physics::resolution::ResolutionError;
+    let mut input = crate::jobs::snapshot(&s)();
+    input.set_counts_charge_ratio_override(Some(2.5));
+    crate::guided::normalize::normalize_data(&mut input);
+    let history = input
+        .provenance_log
+        .iter()
+        .any(|e| e.message.contains("sample/open beam exposure ratio = 2.5"));
+    input.set_counts_charge_ratio_override(None);
+    let err = crate::guided::analyze::calibrate_pixel(&input).unwrap_err();
+    let missing = err.summary();
+    input.notices.analysis(
+        Calibrate,
+        ResolutionError::PreOrigin {
+            low: 1.,
+            high: 2.,
+            energy: 123.25,
+            fraction: 0.1,
+            limit: 1e-6,
+            cutoff: 2.,
+            remedy: "Narrow the pulse",
+        }
+        .into(),
+    );
+    let pre = &input.notices.latest.summary;
+    s.guided_step = GuidedStep::Results;
+    s.results_tab = 0;
+    s.map_cursor = None;
+    assert_eq!(crate::edits::refit_label(&s), "Refit region");
+    for (bins, robust) in [(12., Some(0.00000234)), (9., None)] {
+        let report = std::sync::Arc::make_mut(
+            s.pixel_fit_result
+                .as_mut()
+                .unwrap()
+                .report
+                .as_mut()
+                .unwrap(),
+        );
+        let counts = std::sync::Arc::make_mut(report.counts.as_mut().unwrap());
+        let e = &mut report.estimates[0];
+        e.value = 0.000321;
+        e.standard_error = Some(0.0000012);
+        let mut targets = vec![
+            nereids_analysis::SensitivityError {
+                effective_bins: None,
+                robust_se: None,
+                reason: None,
+            };
+            report.estimates.len()
+        ];
+        targets[0].effective_bins = Some(bins);
+        targets[0].robust_se = robust;
+        counts.sensitivity = Some(nereids_analysis::CountSensitivity {
+            bins: 16,
+            pairs: [1, 1],
+            note: "Uncertainties".into(),
+            targets,
+        });
+        let view = Harness::builder().build_ui(|ui| {
+            crate::guided::analyze::results::fit_results_panel(
+                ui,
+                &s,
+                s.pixel_fit_result.as_ref().unwrap(),
+            )
+        });
+        if robust.is_some() {
+            view.get_by_label_contains("Poisson SE 0.012 × 10^-4");
+            view.get_by_label_contains("Robust SE 0.0234 × 10^-4");
+        } else {
+            view.get_by_label("Value ± Poisson SE");
+            view.get_by_label("Effective bins 9.0");
+            assert!(view.query_by_label_contains("Robust SE").is_none());
+        }
+    }
+    assert!(
+        history
+            && missing.contains("Normalize")
+            && pre.contains("123.25")
+            && pre.contains("Analyze → Limit fit window"),
+        "history {history}, {missing}, {pre}"
+    );
+}
 pub(crate) fn map_exposure(input: &crate::state::AppState) {
     use crate::guided::analyze::{Selection, run::inspect};
     use crate::state::GuidedStep::{Analyze, Results};

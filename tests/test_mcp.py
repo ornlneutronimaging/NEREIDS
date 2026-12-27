@@ -639,10 +639,10 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
         if mode == "density_map":
             data["path"] = "."
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data, fit=fit)))
-        with pytest.warns(UserWarning, match="Unit missing"):
+        with pytest.warns(UserWarning, match="Time-of-flight axis unit missing"):
             dry = server.process_resonance_dataset(str(path), dry_run=True)
             run = server.process_resonance_dataset(str(path))
-        notes = [f"{arm}. Unit missing. Read as nanoseconds." for arm in ("Sample", "Open beam")]
+        notes = [f"{arm}. Time-of-flight axis unit missing. Read as nanoseconds." for arm in ("Sample", "Open beam")]
         table, = run["results"]["warnings"]
         assert "Beam spectrum" in table
         assert dry["validation"]["warnings"] == run["validation_warnings"] == notes + [table]
@@ -654,14 +654,14 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             assert tmp_path.name.encode() not in Path(run["summary_json"]).read_bytes()
             data["path"] = path.name
             path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data, fit=fit)))
-            with pytest.warns(UserWarning, match="Unit missing"):
+            with pytest.warns(UserWarning, match="Time-of-flight axis unit missing"):
                 ignored = server.process_resonance_dataset(str(path))
             assert json.loads(Path(ignored["summary_json"]).read_text())["results"]["data_path"] is None
             del data["path"]
 
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
-        with pytest.warns(UserWarning, match="Unit missing") as caught:
+        with pytest.warns(UserWarning, match="Time-of-flight axis unit missing") as caught:
             refused = server.process_resonance_dataset(str(path))
             dry = server.process_resonance_dataset(str(path), dry_run=True)
         assert "sample.h5" in str(caught[0].message)

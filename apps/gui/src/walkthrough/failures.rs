@@ -14,7 +14,7 @@ pub(super) fn exercise(gui: &mut Gui, root: &Path, mut visit: impl FnMut(&mut Gu
     number(gui, "Flight path", flight + 1.);
     step(gui, GuidedStep::Results);
     gui.get_by_label("Flight path changed since this fit.");
-    gui.get_by_label("Fit again");
+    gui.get_by_label("Refit pixel");
     visit(gui, "stale-fit");
     shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Z);
     assert_eq!(gui.state().state.geometry.flight_path_m, Some(flight));
