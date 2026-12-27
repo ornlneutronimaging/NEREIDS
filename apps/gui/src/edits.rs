@@ -114,12 +114,14 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     ui.label("Load data before saving a project.");
                 }
                 ui.horizontal(|ui| {
+                    let reason = crate::jobs::blocked(s, Operation::Save);
                     if crate::theme::enabled_ui(
                         ui,
-                        s.job.is_none() && crate::guided::can_save(s),
+                        reason.is_none() && crate::guided::can_save(s),
                         |ui| crate::widgets::design::btn_primary(ui, "Save"),
                     )
                     .inner
+                    .on_disabled_hover_text(reason.unwrap_or_default())
                     .clicked()
                     {
                         choice = 2;
@@ -562,6 +564,14 @@ pub(crate) fn refit_label(s: &AppState) -> &'static str {
         Selection::Pixel => "Refit pixel",
         Selection::Region => "Refit region",
         Selection::Map => "Refit map",
+    }
+}
+
+pub(crate) fn refit_blocked(s: &AppState) -> Option<&'static str> {
+    match s.guided_step {
+        GuidedStep::ForwardModel => crate::jobs::blocked(s, Operation::Forward),
+        GuidedStep::Detectability => crate::jobs::blocked(s, Operation::Detect),
+        _ => crate::guided::analyze::fit_blocked(s, target(s)),
     }
 }
 

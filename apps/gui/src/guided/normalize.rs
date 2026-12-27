@@ -25,7 +25,8 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui,
             state,
             label,
-            super::blocked(state, crate::state::GuidedStep::Normalize)
+            crate::jobs::blocked(state, crate::notice::Operation::Normalize)
+                .or_else(|| super::blocked(state, crate::state::GuidedStep::Normalize))
                 .or_else(|| exposure_required(state)),
         ) {
             crate::jobs::start(state, crate::notice::Operation::Normalize, |state| {
@@ -187,20 +188,13 @@ pub(crate) struct PreviewSpectrum {
     estimated: bool,
     axis: nereids_analysis::Axis,
     energies: Option<Vec<f64>>,
-    normalize: Option<CachedSpectrum>,
-    analysis: Option<CachedSpectrum>,
+    recent: Vec<CachedSpectrum>,
     #[cfg(test)]
     pub(crate) scans: usize,
 }
 
-pub(crate) enum Preview {
-    Normalize,
-    Analysis,
-}
-
 pub(crate) fn preview_spectrum(
     state: &AppState,
-    preview: Preview,
     selection: Selection,
 ) -> Result<Arc<SpectrumData>, String> {
     let norm = state.normalized.as_ref().ok_or("Load normalized data.")?;
@@ -249,32 +243,31 @@ pub(crate) fn preview_spectrum(
                 .is_empty()
                 .then(|| state.energies.clone())
                 .flatten(),
-            normalize: None,
-            analysis: None,
+            recent: Vec::new(),
             #[cfg(test)]
             scans: 0,
         });
     }
     let cache = cache.as_mut().unwrap();
-    let slot = match preview {
-        Preview::Normalize => &mut cache.normalize,
-        Preview::Analysis => &mut cache.analysis,
-    };
-    if let Some(c) = slot
-        && c.selection == selection
-    {
-        return c.data.clone();
+    let recent = &mut cache.recent;
+    if let Some(i) = recent.iter().position(|entry| entry.selection == selection) {
+        recent[..=i].rotate_right(1);
+        return recent[0].data.clone();
     }
-    *slot = None;
+    // Normalize, Analyze and Results may each display a different region.
+    recent.truncate(2);
     #[cfg(test)]
     {
         cache.scans += 1;
     }
     let data = super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
-    *slot = Some(CachedSpectrum {
-        selection,
-        data: data.clone(),
-    });
+    recent.insert(
+        0,
+        CachedSpectrum {
+            selection,
+            data: data.clone(),
+        },
+    );
     data
 }
 
@@ -343,7 +336,7 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             x_end: w,
         }])
     };
-    let spectrum = match preview_spectrum(state, Preview::Normalize, selection) {
+    let spectrum = match preview_spectrum(state, selection) {
         Ok(s) => s.plot_values(),
         Err(e) => {
             ui.label(e);

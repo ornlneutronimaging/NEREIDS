@@ -90,7 +90,10 @@ pub(crate) fn rebin_step(ui: &mut egui::Ui, state: &mut AppState) {
 
             let can_apply = state.rebin_factor > 1 && state.sample_data.is_some();
             crate::theme::enabled_ui(ui, can_apply, |ui| {
-                if ui.button("Apply Rebinning").clicked() {
+                if crate::notice::Operation::Rebin
+                    .button(ui, state, "Apply Rebinning")
+                    .clicked()
+                {
                     start(state);
                 }
             });

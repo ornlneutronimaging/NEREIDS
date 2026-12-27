@@ -133,8 +133,56 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn region_revisit(s: &mut crate::state::AppState) {
+    use crate::guided::analyze::Selection;
+    let original = s.rois.clone();
+    s.target = Selection::Region;
+    s.selected_roi = Some(0);
+    s.rois[0].x_end = 1;
+    let mut counts = Vec::new();
+    for step in [GuidedStep::Results, GuidedStep::Analyze].repeat(2) {
+        s.guided_step = step;
+        let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
+        assert!(
+            !page
+                .get_by_label("Refit region")
+                .accesskit_node()
+                .is_disabled()
+        );
+        drop(page);
+        counts.push(s.preview_spectrum.borrow().as_ref().unwrap().scans);
+    }
+    assert_eq!(counts, [1, 2, 2, 2]);
+    s.rois.clear();
+    for step in [GuidedStep::Analyze, GuidedStep::Results] {
+        s.guided_step = step;
+        let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
+        for label in ["Refit region", "Fit region"] {
+            if step == GuidedStep::Analyze || label == "Refit region" {
+                assert!(
+                    page.get(By::new().role(Role::Button).label(label))
+                        .accesskit_node()
+                        .is_disabled(),
+                    "{label}"
+                );
+            }
+        }
+    }
+    s.rois = original;
+}
+
+pub(super) fn map_disabled(gui: &Gui, expected: bool) {
+    let button = gui.get(By::new().role(Role::Button).label("Fit map"));
+    assert_eq!(button.accesskit_node().is_disabled(), expected);
+    assert!(crate::jobs::blocked(&gui.state().state, crate::notice::Operation::Pixel).is_none());
+}
+
 pub(super) fn preview_round_trip(gui: &mut Gui) {
     let scans = |s: &crate::state::AppState| s.preview_spectrum.borrow().as_ref().unwrap().scans;
+    let last = gui.state_mut().state.rois.pop().unwrap();
+    gui.run_steps(2);
+    gui.state_mut().state.rois.push(last);
+    gui.run_steps(2);
     step(gui, GuidedStep::Normalize);
     let warm = scans(&gui.state().state);
     press(gui, "Continue to Analyze");
@@ -143,6 +191,31 @@ pub(super) fn preview_round_trip(gui: &mut Gui) {
     assert_eq!(gui.state().state.guided_step, GuidedStep::Normalize);
     assert_eq!(scans(&gui.state().state), warm);
     step(gui, GuidedStep::Analyze);
+    let last = gui.state_mut().state.rois.pop().unwrap();
+    gui.run_steps(2);
+    assert_eq!(scans(&gui.state().state), warm);
+    gui.state_mut().state.rois.push(last);
+    gui.run_steps(2);
+    for (item, keyboard) in [("Pixel", false), ("Region", true)] {
+        gui.get(By::new().role(Role::ComboBox).label("Fit target"))
+            .click_accesskit();
+        gui.run_steps(2);
+        let option = || gui.get(By::new().role(Role::Button).label(item));
+        if keyboard {
+            option().focus();
+            gui.step();
+            gui.key_press(egui::Key::Enter);
+        } else {
+            option().click_accesskit();
+        }
+        gui.run_steps(3);
+        assert!(
+            gui.query(By::new().role(Role::Button).label(item))
+                .is_none(),
+            "{item}"
+        );
+        gui.get_by_label(&format!("Fit {}", item.to_lowercase()));
+    }
 }
 
 pub(super) fn check_help(gui: &mut Gui) {

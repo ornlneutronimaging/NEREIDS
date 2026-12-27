@@ -198,8 +198,6 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
         ui.add_space(6.0);
 
-        let any_fetch_active =
-            state.is_fetching_endf || state.is_fetching_fm_endf || state.is_fetching_detect_endf;
         crate::theme::enabled_ui(ui, !state.is_fetching_endf, |ui| {
             let add = |ui: &mut egui::Ui| {
                 if ui.button("Add Isotope...").clicked() {
@@ -214,11 +212,13 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
                     state.periodic_table_selected_z = None;
                     state.periodic_table_density = nereids_analysis::defaults::INITIAL_DENSITY;
                 }
-                crate::theme::enabled_ui(ui, !any_fetch_active, |ui| {
-                    if state.expert && ui.button("Load local ENDF file\u{2026}").clicked() {
-                        install_local_endf_dialog(state);
-                    }
-                });
+                if state.expert
+                    && crate::notice::Operation::Fetch
+                        .button(ui, state, "Load local ENDF file…")
+                        .clicked()
+                {
+                    install_local_endf_dialog(state);
+                }
             };
             if compact {
                 ui.menu_button("Add isotope or element ▾", add);
@@ -239,7 +239,9 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         if has_pending
             && state.paused.contains(&crate::notice::Operation::Fetch)
-            && ui.button("Retry nuclear data").clicked()
+            && crate::notice::Operation::Fetch
+                .button(ui, state, "Retry nuclear data")
+                .clicked()
         {
             state.paused.remove(&crate::notice::Operation::Fetch);
         }
@@ -259,7 +261,10 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
             });
         if has_failed && !state.is_fetching_endf {
             ui.add_space(4.0);
-            if ui.button("Retry failed").clicked() {
+            if crate::notice::Operation::Fetch
+                .button(ui, state, "Retry failed")
+                .clicked()
+            {
                 state.paused.remove(&crate::notice::Operation::Fetch);
                 for e in &mut state.isotope_entries {
                     if e.endf_status == EndfStatus::Failed {
@@ -281,6 +286,7 @@ pub(crate) fn configure_step(ui: &mut egui::Ui, state: &mut AppState) {
 
     let res = design::resolution_card(
         ui,
+        crate::jobs::blocked(state, crate::notice::Operation::Pulse),
         (!state.response_missing()).then_some(state.resolution_enabled),
         &mut state.resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),

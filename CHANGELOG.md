@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On macOS, Quit now asks before discarding unsaved work or interrupting a
   job. Windows also asks when a session is ending.
 - **Cancel** no longer waits for a detector response or further trial steps of the counts solver.
-- Analyze and Results reuse the pooled region spectrum when redrawing.
+- Normalize, Analyze and Results reuse the last three region spectra across page changes.
+- Fit and refit buttons wait for the same job to stop. Refit region requires a
+  drawn region. The fit target menu closes after keyboard or screen reader selection.
 - Narrowing the fit window or zooming in could freeze the desktop while
   drawing dashed or dotted curves far outside the plot.
 - Desktop reference calibration uses the drawn regions, falling back to the

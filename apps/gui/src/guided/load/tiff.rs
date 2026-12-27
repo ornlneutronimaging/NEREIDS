@@ -398,7 +398,7 @@ pub(super) fn reload(state: &mut AppState) {
 }
 
 pub(super) fn auto(s: &mut AppState, op: crate::notice::Operation, run: fn(&mut AppState)) {
-    if s.job.is_none() && !s.paused.contains(&op) && s.confirm.is_none() {
+    if crate::jobs::blocked(s, op).is_none() && !s.paused.contains(&op) && s.confirm.is_none() {
         crate::jobs::start(s, op, run);
     }
 }

@@ -277,13 +277,17 @@ pub(crate) fn display_spectrum(
     nereids_analysis::spectrum(&data, &selection).map_err(|e| e.to_string())
 }
 
-pub(crate) fn run(state: &mut AppState, selection: Selection) {
+pub(super) fn operation(selection: Selection) -> crate::notice::Operation {
     use crate::notice::Operation;
-    let op = match selection {
+    match selection {
         Selection::Map => Operation::Map,
         Selection::Region => Operation::Region,
         Selection::Pixel => Operation::Pixel,
-    };
+    }
+}
+
+pub(crate) fn run(state: &mut AppState, selection: Selection) {
+    let op = operation(selection);
     crate::panel_settings::initialize(state);
     crate::jobs::start(state, op, move |s| {
         if let Err(e) = execute(s, selection) {
@@ -416,7 +420,13 @@ pub(super) fn correlations(ui: &mut egui::Ui, state: &mut AppState) {
     let tip = "Use a uniform patch with stable gains and the same spectral shape in every pixel. \
                All rectangles share the panel’s bins and pixel mask.";
     let region = state.target == Selection::Region && !state.rois.is_empty();
-    if region && paired(state) && ui.button("Count correlations").on_hover_text(tip).clicked() {
+    if region
+        && paired(state)
+        && crate::notice::Operation::Correlate
+            .button(ui, state, "Count correlations")
+            .on_hover_text(tip)
+            .clicked()
+    {
         start_correlations(state);
     }
 }
@@ -523,26 +533,23 @@ mod tests {
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[1., 0.]]]).into(),
         });
         let region = |s: &mut AppState| {
-            use crate::guided::normalize::{Preview, preview_spectrum};
+            use crate::guided::normalize::preview_spectrum;
             let full = Target::Region(vec![nereids_analysis::Rect {
                 y_start: 0,
                 y_end: 1,
                 x_start: 0,
                 x_end: 2,
             }]);
-            let image = preview_spectrum(s, Preview::Normalize, full.clone()).unwrap();
+            let image = preview_spectrum(s, full.clone()).unwrap();
             let current =
                 display_spectrum(s, s.normalized.as_ref().unwrap(), full.clone()).unwrap();
             assert_eq!(image.values[0], current.values[0]);
             assert_eq!(image.counts, current.counts);
-            let pooled = preview_spectrum(s, Preview::Analysis, selected_region(s)).unwrap();
-            assert!(Arc::ptr_eq(
-                &image,
-                &preview_spectrum(s, Preview::Normalize, full).unwrap()
-            ));
+            let pooled = preview_spectrum(s, selected_region(s)).unwrap();
+            assert!(Arc::ptr_eq(&image, &preview_spectrum(s, full).unwrap()));
             assert!(Arc::ptr_eq(
                 &pooled,
-                &preview_spectrum(s, Preview::Analysis, selected_region(s)).unwrap()
+                &preview_spectrum(s, selected_region(s)).unwrap()
             ));
             pooled
         };

@@ -213,6 +213,7 @@ pub(crate) fn detect_trace_card(ui: &mut egui::Ui, state: &mut AppState, locked:
 pub(crate) fn detect_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
+        crate::jobs::blocked(state, crate::notice::Operation::Pulse),
         state.detect_resolution_enabled,
         &mut state.detect_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
@@ -312,8 +313,12 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             && tool_groups::detect_ready(state)
             && state.job.is_none();
 
-        crate::theme::enabled_ui(ui, can_run, |ui| {
-            if design::btn_primary(ui, "Run Analysis").clicked() {
+        let reason = crate::jobs::blocked(state, crate::notice::Operation::Detect);
+        crate::theme::enabled_ui(ui, can_run && reason.is_none(), |ui| {
+            if design::btn_primary(ui, "Run Analysis")
+                .on_disabled_hover_text(reason.unwrap_or_default())
+                .clicked()
+            {
                 crate::jobs::start(state, crate::notice::Operation::Detect, run_detectability);
             }
         });
@@ -332,7 +337,12 @@ pub(crate) fn detect_action_buttons(ui: &mut egui::Ui, state: &mut AppState) {
             .detect_trace_entries
             .iter()
             .any(|t| t.endf_status == EndfStatus::Failed);
-    if has_failed && !state.is_fetching_detect_endf && ui.button("Retry failed").clicked() {
+    if has_failed
+        && !state.is_fetching_detect_endf
+        && crate::notice::Operation::Fetch
+            .button(ui, state, "Retry failed")
+            .clicked()
+    {
         state.paused.remove(&crate::notice::Operation::Fetch);
         for e in &mut state.detect_matrix_entries {
             if e.endf_status == EndfStatus::Failed {

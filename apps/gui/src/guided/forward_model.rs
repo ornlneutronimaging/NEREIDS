@@ -62,6 +62,7 @@ pub(crate) fn forward_model_step(ui: &mut egui::Ui, state: &mut AppState) {
 pub(crate) fn fm_resolution_card(ui: &mut egui::Ui, state: &mut AppState) {
     let res = design::resolution_card(
         ui,
+        crate::jobs::blocked(state, crate::notice::Operation::Pulse),
         state.fm_resolution_enabled,
         &mut state.fm_resolution_mode,
         state.geometry.flight_path_m.unwrap_or_default(),
@@ -169,7 +170,12 @@ pub(crate) fn fm_isotopes_card(ui: &mut egui::Ui, state: &mut AppState) {
             .fm_isotope_entries
             .iter()
             .any(|e| e.enabled && e.endf_status == EndfStatus::Failed);
-        if has_failed && !state.is_fetching_fm_endf && ui.button("Retry failed").clicked() {
+        if has_failed
+            && !state.is_fetching_fm_endf
+            && crate::notice::Operation::Fetch
+                .button(ui, state, "Retry failed")
+                .clicked()
+        {
             state.paused.remove(&crate::notice::Operation::Fetch);
             for e in &mut state.fm_isotope_entries {
                 if e.endf_status == EndfStatus::Failed {
@@ -232,7 +238,10 @@ pub(crate) fn fm_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .any(|e| e.enabled && e.endf_status == EndfStatus::Pending)
     {
         let retry = state.paused.contains(&crate::notice::Operation::Forward);
-        if state.job.is_none() && (!retry || ui.button("Run again").clicked()) {
+        let reason = crate::jobs::blocked(state, crate::notice::Operation::Forward);
+        if (retry && crate::jobs::button(ui, "Run again", reason).clicked())
+            || (!retry && reason.is_none())
+        {
             crate::jobs::start(state, crate::notice::Operation::Forward, predict_spectrum);
         }
         if state.fm_spectrum.is_none() {

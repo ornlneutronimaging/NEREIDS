@@ -88,7 +88,7 @@ pub(crate) fn tile_toolbelt(
     label: &str,
     tile_display: &mut [TileDisplayState],
     dialogs: &mut crate::file_dialog::FileDialogs,
-    busy: bool,
+    reason: Option<&str>,
 ) {
     ui.horizontal(|ui| {
         if let Some(tile) = tile_display.get_mut(tile_idx) {
@@ -108,14 +108,15 @@ pub(crate) fn tile_toolbelt(
 
         if crate::theme::control(
             ui,
-            !busy,
-            egui::Button::new(if busy {
+            reason.is_none(),
+            egui::Button::new(if reason.is_some() {
                 "Save PNG · wait for job"
             } else {
                 "Save PNG"
             })
             .small(),
         )
+        .on_disabled_hover_text(reason.unwrap_or_default())
         .clicked()
         {
             dialogs.save_file(

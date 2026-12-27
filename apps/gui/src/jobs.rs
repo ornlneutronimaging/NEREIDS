@@ -540,6 +540,29 @@ fn reap(s: &mut AppState) {
     });
 }
 
+fn stopping(s: &AppState, op: Operation) -> bool {
+    s.retiring.iter().any(|j| j.op == op)
+}
+
+pub(crate) fn blocked(s: &AppState, op: Operation) -> Option<&'static str> {
+    if s.job.is_some() {
+        Some("Wait for the running job to finish.")
+    } else {
+        stopping(s, op).then_some("Wait for this job to stop before restarting it.")
+    }
+}
+
+impl Operation {
+    pub(crate) fn button(self, ui: &mut egui::Ui, s: &AppState, label: &str) -> egui::Response {
+        button(ui, label, blocked(s, self))
+    }
+}
+
+pub(crate) fn button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> egui::Response {
+    crate::theme::control(ui, reason.is_none(), egui::Button::new(label))
+        .on_disabled_hover_text(reason.unwrap_or_default())
+}
+
 pub(crate) fn start(
     s: &mut AppState,
     op: Operation,
@@ -549,7 +572,7 @@ pub(crate) fn start(
         return;
     }
     reap(s);
-    if s.retiring.iter().any(|j| j.op == op) {
+    if stopping(s, op) {
         s.notices.refuse(
             s.guided_step,
             Some(op),

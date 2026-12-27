@@ -39,7 +39,10 @@ pub(crate) fn bin_step(ui: &mut egui::Ui, state: &mut AppState) {
             ui.add_space(4.0);
             let valid_range = state.event_tof_min_us < state.event_tof_max_us;
             crate::theme::enabled_ui(ui, valid_range, |ui| {
-                if ui.button("Bin events").clicked() {
+                if crate::notice::Operation::Events
+                    .button(ui, state, "Bin events")
+                    .clicked()
+                {
                     crate::edits::replace(state, "bin the events".into(), |s| {
                         crate::jobs::start(s, crate::notice::Operation::Events, histogram_events)
                     });
