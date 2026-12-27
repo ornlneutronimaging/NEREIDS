@@ -3,6 +3,7 @@ use crate::poisson::{PoissonError, PoissonFit, PoissonModel, fit_poisson};
 use crate::sensitivity::{self, Output};
 use crate::{Calibration, CountsConfig, CountsData, CountsError, CountsFit};
 use nereids_core::solver::{FitControl, TEMPERATURE_GAIN, temperature_restart};
+use nereids_physics::resolution::ResolutionError::Cancelled;
 use std::sync::Arc;
 
 impl From<PoissonError> for CountsError {
@@ -315,6 +316,7 @@ fn solve<'a>(
         {
             Ok(other)
         }
+        Err(e @ CountsError::Resolution(Cancelled)) => Err(e),
         Err(CountsError::IterationLimit(s)) if s.cancelled => Err(CountsError::IterationLimit(s)),
         _ => Ok(fit),
     }

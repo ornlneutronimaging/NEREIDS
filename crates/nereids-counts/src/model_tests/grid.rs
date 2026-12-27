@@ -656,3 +656,36 @@ pub(super) fn width_bounds() {
         }
     }
 }
+
+pub(super) fn cancel_temperature_retry() {
+    use nereids_physics::resolution::ResolutionError::Cancelled;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let mut d = data(12);
+    d.open.fill(100_000);
+    let scale = EnergyScale::nominal(10.);
+    let shape = [0.48, 0.27, 0.8, 0.13, 0.3, 0.];
+    let mut pulse = Moderator::new(moderator_grid(), shape.map(Parameter::fixed));
+    let cal = Calibration::new(scale, pulse.resolution(&shape, 10.).unwrap());
+    let mut cfg = config();
+    cfg.groups[0] = material(26, 56, 55., scale.energy_ev(106.), 0.00015);
+    cfg.groups[0].density = Parameter::fixed(0.00015);
+    cfg.temperature = Parameter::fixed(100.);
+    let means = predict_counts_at_level(&d, &cal, &cfg, &[100_000.; 12], 0).unwrap();
+    d.sample = means[12..].iter().map(|y| y.round() as u64).collect();
+    cfg.temperature.upper = 600.;
+    pulse.shape[3].lower = 0.;
+    pulse.shape[3].upper = 1.;
+    cfg.moderator = Some(pulse);
+    let stop = AtomicBool::new(false);
+    let control = FitControl {
+        progress: &|_, cost, _| {
+            // Only the restart at room temperature leaves the near-perfect cold fit.
+            stop.store(cost > 1., Relaxed);
+            false
+        },
+        stop: &|| stop.load(Relaxed),
+        ..FitControl::new(30)
+    };
+    let result = fit_counts_with_control(&d, &cal, &cfg, &control);
+    assert!(matches!(result, Err(CountsError::Resolution(Cancelled))));
+}
