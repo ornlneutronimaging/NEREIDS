@@ -201,6 +201,7 @@ impl eframe::App for NereidsApp {
                     .filter(|_| ctx.text_edit_focused())
             });
         crate::edits::after(&mut self.state, before, editing);
+        crate::edits::close_requested(&ctx, &mut self.state);
         crate::edits::prompts(&ctx, &mut self.state);
         #[cfg(any(target_os = "macos", windows))]
         crate::quit::GUARDED.set(crate::edits::needs_confirmation(&self.state));
