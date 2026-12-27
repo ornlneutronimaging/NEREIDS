@@ -260,11 +260,10 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                                 .stroke(egui::Stroke::new(1_f32, palette.border)),
                             );
                         }
-                        plot.hline(
-                            egui_plot::HLine::new(q::Series::Zero.name(), 0.)
-                                .color(zero)
-                                .style(q::Series::Zero.style()),
-                        );
+                        plot.add(design::Pattern(
+                            egui_plot::HLine::new(q::Series::Zero.name(), 0.).color(zero),
+                            q::Series::Zero.style(),
+                        ));
                         plot.line(
                             Line::new(q::Series::Residual.name(), points).color(palette.accent),
                         );

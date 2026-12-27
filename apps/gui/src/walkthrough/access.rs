@@ -5,6 +5,7 @@ use egui::accesskit::Action;
 
 pub(super) fn contracts() {
     crate::theme::contrast();
+    crate::widgets::design::check_patterns();
     let cff = "title: Example\ndate-released: 2026-01-01\nversion: 2.1\nauthors:\n  - name: Team\ndoi: 10.1000/release";
     let concept = format!(
         "{cff}\nidentifiers:\n  - type: doi\n    description: Concept DOI\n    value: 10.1000/project"

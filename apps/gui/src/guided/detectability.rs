@@ -483,11 +483,10 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                     .y_axis_label("|\u{0394}T|")
                     .show(ui, |plot_ui| {
                         let threshold = state.detect_results[0].1.threshold;
-                        plot_ui.hline(
-                            HLine::new(q::Series::Threshold.name(), threshold)
-                                .color(palette.fg2)
-                                .style(q::Series::Threshold.style()),
-                        );
+                        plot_ui.add(design::Pattern(
+                            HLine::new(q::Series::Threshold.name(), threshold).color(palette.fg2),
+                            q::Series::Threshold.style(),
+                        ));
 
                         for (name, report) in &state.detect_results {
                             if report.delta_t_spectrum.is_empty() {
@@ -503,12 +502,10 @@ pub(crate) fn detect_results_panel(ui: &mut egui::Ui, state: &AppState) {
                                 .collect();
                             let (color, role) = name.style(&ctx);
 
-                            plot_ui.line(
-                                Line::new(role.name(), points)
-                                    .color(color)
-                                    .style(role.style())
-                                    .width(1.5_f32),
-                            );
+                            plot_ui.add(design::Pattern(
+                                Line::new(role.name(), points).color(color),
+                                role.style(),
+                            ));
                         }
                     })
             });
