@@ -6,8 +6,6 @@ use egui::accesskit::Action;
 fn quit_confirmation() {
     let mut gui = start();
     let close = |gui: &mut Gui, ask: bool| {
-        #[cfg(any(target_os = "macos", windows))]
-        assert_eq!(crate::quit::GUARDED.get(), ask);
         gui.input_mut()
             .viewports
             .get_mut(&egui::ViewportId::ROOT)
@@ -21,11 +19,20 @@ fn quit_confirmation() {
                 .contains(&egui::ViewportCommand::CancelClose),
             ask
         );
+        #[cfg(any(target_os = "macos", windows))]
+        assert_eq!(crate::quit::GUARDED.get(), ask);
     };
     close(&mut gui, false);
-    gui.state_mut().state.unsaved = true;
-    gui.step();
+    gui.state_mut().state.guided_step = GuidedStep::Configure;
+    gui.state_mut().state.geometry.flight_path_m = Some(10.);
+    gui.run_steps(2);
+    gui.get(By::new().role(Role::SpinButton).label("Flight path"))
+        .click();
+    gui.run_steps(2);
+    assert!(!gui.state().state.unsaved);
+    gui.event(egui::Event::Paste("12".into()));
     close(&mut gui, true);
+    assert_eq!(gui.state().state.geometry.flight_path_m, Some(12.));
     close(&mut gui, true);
     gui.get_by_label("Close project?");
     press(&mut gui, "Cancel");
