@@ -304,11 +304,13 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
         groups: config.groups,
         layout,
     };
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     // A free-temperature spectrum can cost about 90 MiB per extra worker.
     let shared: [Mutex<_>; 3] = Default::default();
     let next = AtomicUsize::new(0);
-    let requested = control.stop;
+    // Shared models outlive the worker-local control that builds them.
+    let cancelled = AtomicBool::new(false);
+    let requested = &|| cancelled.load(Ordering::Relaxed) || (control.stop)();
     let cache = controlled_levels(requested);
     let fixed = matches!(config.layout.temperature_k, Parameter::Fixed(_));
     fn data<'a, V: AsRef<[f64]>, M: AsRef<[bool]>>(
@@ -326,7 +328,11 @@ pub fn visit_transmission_pixels_with_spectrum<V: AsRef<[f64]> + Send, M: AsRef<
     }
     control.visit_pixels(
         count,
-        |i| (progress.cancel)(i, count),
+        |i| {
+            let cancel = (progress.cancel)(i, count);
+            cancelled.store(cancel, Ordering::Relaxed);
+            cancel
+        },
         |i, (previous, exceptional, slot): &mut (Vec<bool>, Mutex<_>, Option<usize>), local| {
             let values = pixel(i)?;
             let data = data(&axis, &values);

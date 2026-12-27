@@ -35,3 +35,65 @@ pub(super) fn point_response() {
         assert!((x - y).abs() < 1e-6, "{x} vs {y}");
     }
 }
+
+pub(super) fn stop_shared_spectrum() {
+    use crate::fit::{
+        Progress, TransmissionConfig, TransmissionCube, map_transmission_with_control,
+    };
+    use nereids_core::solver::FitControl;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let collector = std::thread::current().id();
+    let polls = AtomicUsize::new(0);
+    let (tx, rx) = std::sync::mpsc::sync_channel(0);
+    let control = FitControl {
+        threads: Some(2),
+        stop: &|| {
+            if std::thread::current().id() != collector
+                && SPECTRUM_BUILDS.get() > 0
+                && polls.fetch_add(1, Relaxed) == 0
+            {
+                tx.send(()).unwrap();
+                std::thread::yield_now();
+            }
+            false
+        },
+        ..FitControl::new(10)
+    };
+    if control.pixel_workers(2) < 2 {
+        return;
+    }
+    // The first pixel is empty. Cancel only once the second is building a shared spectrum.
+    let m = material(vec![(0.1, 1.), (100., 1.)]);
+    let n = 4096;
+    let mut sigma = vec![0.1; 2 * n];
+    sigma[..n].fill(f64::INFINITY);
+    let cube = TransmissionCube {
+        rows: 1,
+        columns: 2,
+        times_us: &(0..n).map(|i| 400. + 0.01 * i as f64).collect::<Vec<_>>(),
+        bin_edges_us: None,
+        incident_flux: None,
+        transmission: &vec![0.8; 2 * n],
+        sigma: &sigma,
+        excluded: None,
+    };
+    let progress = Progress {
+        cancel: &|i, _| {
+            if i == 0 {
+                return false;
+            }
+            rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap();
+            true
+        },
+    };
+    let result = map_transmission_with_control(
+        &cube,
+        &TransmissionConfig::new(&[vec![(&m, 1.)]], layout()),
+        &progress,
+        None,
+        &control,
+    )
+    .unwrap();
+    assert!(!result.complete);
+    assert!((1..n).contains(&polls.load(Relaxed)));
+}

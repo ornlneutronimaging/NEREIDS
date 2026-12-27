@@ -20,6 +20,7 @@ fn times(e: &[f64]) -> Vec<f64> {
 #[test]
 fn beer_lambert_group_and_baseline() {
     baseline::point_response();
+    baseline::stop_shared_spectrum();
     let make = |s| material(vec![(0.1, s), (100., s)]);
     let a = make(2.);
     let b = make(6.);
