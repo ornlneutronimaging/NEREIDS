@@ -158,7 +158,7 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
         if step == GuidedStep::Analyze {
             assert!(disabled("Fit region"));
         } else {
-            page.get_by_label("Shift-drag on the image to draw a region.");
+            page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
     s.rois = original;
@@ -454,6 +454,9 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
 
 pub(super) fn stopping_save() {
     let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
     let s = &mut gui.state_mut().state;
     let (tx, rx) = std::sync::mpsc::channel();
     let (started, ready) = std::sync::mpsc::channel();
@@ -463,10 +466,27 @@ pub(super) fn stopping_save() {
     });
     ready.recv().unwrap();
     assert!(crate::jobs::cancel(s));
+    s.notices.route(crate::notice::Notice {
+        operation: Some(crate::notice::Operation::Save),
+        severity: crate::notice::Severity::Warning,
+        step: s.guided_step,
+        action: None,
+        ..s.notices.latest.clone()
+    });
+    gui.run_steps(2);
+    assert!(!gui.get_by_label("Show log").accesskit_node().is_disabled());
+    let s = &mut gui.state_mut().state;
     s.unsaved = true;
     s.confirm = Some(crate::edits::Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Waiting for the cancelled save to finish.");
     tx.send(()).unwrap();
     feedback::settle(&mut gui);
+    gui.run_steps(2);
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &gui.state().state;
+    assert!(
+        s.confirm.is_none() && s.unsaved && !s.allow_close && !s.is_saving && !s.close_after_save
+    );
 }

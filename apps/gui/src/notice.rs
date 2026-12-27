@@ -657,10 +657,12 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             Some(Action::Review | Action::ReviewFit) => "Review settings",
                             _ => "Show log",
                         };
-                        let reason = match (n.action, n.operation) {
-                            (Some(Action::Fit(_)), _) => crate::edits::refit_blocked(state),
-                            (_, Some(op)) => crate::jobs::blocked(state, op),
-                            _ => state.job.is_some().then_some("Wait for the current job."),
+                        let reason = match n.action {
+                            Some(Action::Fit(_)) => crate::edits::refit_blocked(state),
+                            Some(
+                                Action::Uncertainties | Action::ExportAs(..) | Action::LocalData,
+                            ) => n.operation.and_then(|op| crate::jobs::blocked(state, op)),
+                            _ => None,
                         };
                         if action_button(ui, label, reason) {
                             match n.action {

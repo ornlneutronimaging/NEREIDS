@@ -187,7 +187,7 @@ pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'stati
         return Some(reason);
     }
     if target == Selection::Region && state.rois.is_empty() {
-        return Some("Shift-drag on the image to draw a region.");
+        return Some("In Analyze, Shift-drag on the image to draw a region.");
     }
     if state.missing_pair() {
         return Some(q::RELOAD_COUNTS);

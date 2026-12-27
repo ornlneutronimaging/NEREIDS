@@ -116,7 +116,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
-                ui.horizontal(|ui| {
+                let actions = |ui: &mut egui::Ui| {
                     if crate::theme::enabled_ui(
                         ui,
                         reason.is_none() && crate::guided::can_save(s),
@@ -144,7 +144,9 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     if cancel.clicked() {
                         choice = 4;
                     }
-                });
+                };
+                let row = egui::UiBuilder::new().id(id.with("actions"));
+                ui.scope_builder(row, |ui| ui.horizontal(actions));
             }
         }
     });
