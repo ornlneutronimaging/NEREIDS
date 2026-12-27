@@ -133,6 +133,18 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn preview_round_trip(gui: &mut Gui) {
+    let scans = |s: &crate::state::AppState| s.preview_spectrum.borrow().as_ref().unwrap().scans;
+    step(gui, GuidedStep::Normalize);
+    let warm = scans(&gui.state().state);
+    press(gui, "Continue to Analyze");
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Analyze);
+    press(gui, "Previous step");
+    assert_eq!(gui.state().state.guided_step, GuidedStep::Normalize);
+    assert_eq!(scans(&gui.state().state), warm);
+    step(gui, GuidedStep::Analyze);
+}
+
 pub(super) fn reference_help(gui: &mut Gui) {
     let label = "Calibrate from a reference sample";
     gui.get_by_label(label).click_accesskit();

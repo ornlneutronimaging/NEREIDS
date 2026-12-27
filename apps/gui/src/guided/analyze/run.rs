@@ -523,28 +523,26 @@ mod tests {
             uncertainty: ndarray::arr3(&[[[1., 2.]], [[1., 0.]]]).into(),
         });
         let region = |s: &mut AppState| {
-            use crate::guided::normalize::preview_spectrum;
-            use crate::state::GuidedStep;
+            use crate::guided::normalize::{Preview, preview_spectrum};
             let full = Target::Region(vec![nereids_analysis::Rect {
                 y_start: 0,
                 y_end: 1,
                 x_start: 0,
                 x_end: 2,
             }]);
-            s.guided_step = GuidedStep::Normalize;
-            let image = preview_spectrum(s, full.clone()).unwrap();
+            let image = preview_spectrum(s, Preview::Normalize, full.clone()).unwrap();
             let current =
                 display_spectrum(s, s.normalized.as_ref().unwrap(), full.clone()).unwrap();
             assert_eq!(image.values[0], current.values[0]);
             assert_eq!(image.counts, current.counts);
-            s.guided_step = GuidedStep::Analyze;
-            let pooled = preview_spectrum(s, selected_region(s)).unwrap();
-            s.guided_step = GuidedStep::Normalize;
-            assert!(Arc::ptr_eq(&image, &preview_spectrum(s, full).unwrap()));
-            s.guided_step = GuidedStep::Results;
+            let pooled = preview_spectrum(s, Preview::Analysis, selected_region(s)).unwrap();
+            assert!(Arc::ptr_eq(
+                &image,
+                &preview_spectrum(s, Preview::Normalize, full).unwrap()
+            ));
             assert!(Arc::ptr_eq(
                 &pooled,
-                &preview_spectrum(s, selected_region(s)).unwrap()
+                &preview_spectrum(s, Preview::Analysis, selected_region(s)).unwrap()
             ));
             pooled
         };
