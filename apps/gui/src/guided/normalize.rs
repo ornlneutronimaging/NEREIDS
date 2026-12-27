@@ -171,11 +171,15 @@ fn preview_image_panel(ui: &mut egui::Ui, state: &mut AppState) {
     });
 }
 
+struct CachedSpectrum {
+    selection: Selection,
+    data: Result<Arc<SpectrumData>, String>,
+}
+
 pub(crate) struct PreviewSpectrum {
     normalized: std::sync::Weak<crate::state::NormalizedData>,
     sample: std::sync::Weak<ndarray::Array3<f64>>,
     open: std::sync::Weak<ndarray::Array3<f64>>,
-    selection: Selection,
     mask: Option<ndarray::Array2<bool>>,
     exposure: Option<nereids_analysis::Exposure>,
     mode: InputMode,
@@ -183,7 +187,8 @@ pub(crate) struct PreviewSpectrum {
     estimated: bool,
     axis: nereids_analysis::Axis,
     energies: Option<Vec<f64>>,
-    data: Result<Arc<SpectrumData>, String>,
+    normalize: Option<CachedSpectrum>,
+    analysis: Option<CachedSpectrum>,
 }
 
 pub(crate) fn preview_spectrum(
@@ -211,7 +216,6 @@ pub(crate) fn preview_spectrum(
         c.normalized.ptr_eq(&normalized)
             && c.sample.ptr_eq(&sample)
             && c.open.ptr_eq(&open)
-            && c.selection == selection
             && c.mask == state.dead_pixels
             && c.exposure == exposure
             && c.mode == state.input_mode
@@ -221,13 +225,10 @@ pub(crate) fn preview_spectrum(
             && (!state.axis.values.is_empty() || c.energies == state.energies)
     });
     if !fresh {
-        let data =
-            super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
         *cache = Some(PreviewSpectrum {
             normalized,
             sample,
             open,
-            selection,
             mask: state.dead_pixels.clone(),
             exposure,
             mode: state.input_mode,
@@ -240,10 +241,28 @@ pub(crate) fn preview_spectrum(
                 .is_empty()
                 .then(|| state.energies.clone())
                 .flatten(),
-            data,
+            normalize: None,
+            analysis: None,
         });
     }
-    cache.as_ref().unwrap().data.clone()
+    let cache = cache.as_mut().unwrap();
+    let slot = if state.guided_step == crate::state::GuidedStep::Normalize {
+        &mut cache.normalize
+    } else {
+        &mut cache.analysis
+    };
+    if let Some(c) = slot
+        && c.selection == selection
+    {
+        return c.data.clone();
+    }
+    *slot = None;
+    let data = super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
+    *slot = Some(CachedSpectrum {
+        selection,
+        data: data.clone(),
+    });
+    data
 }
 
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
