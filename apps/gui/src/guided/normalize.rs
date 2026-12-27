@@ -6,6 +6,7 @@ use crate::widgets::design;
 use crate::widgets::image_view::show_preview;
 use egui_plot::{PlotPoints, VLine};
 use ndarray::Axis;
+use nereids_analysis::{Selection, SpectrumData};
 use nereids_io::spectrum::SpectrumUnit;
 use std::sync::Arc;
 
@@ -174,19 +175,25 @@ pub(crate) struct PreviewSpectrum {
     normalized: std::sync::Weak<crate::state::NormalizedData>,
     sample: std::sync::Weak<ndarray::Array3<f64>>,
     open: std::sync::Weak<ndarray::Array3<f64>>,
-    source: SpectrumDataSource,
-    rois: Vec<crate::state::RoiSelection>,
+    selection: Selection,
+    mask: Option<ndarray::Array2<bool>>,
     exposure: Option<nereids_analysis::Exposure>,
     mode: InputMode,
     unweighted: bool,
     estimated: bool,
     axis: nereids_analysis::Axis,
     energies: Option<Vec<f64>>,
-    values: Result<Vec<f64>, String>,
+    data: Result<Arc<SpectrumData>, String>,
 }
 
-fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
+pub(crate) fn preview_spectrum(
+    state: &AppState,
+    selection: Selection,
+) -> Result<Arc<SpectrumData>, String> {
     let norm = state.normalized.as_ref().ok_or("Load normalized data.")?;
+    if matches!(selection, Selection::Pixel(..)) {
+        return super::analyze::run::display_spectrum(state, norm, selection).map(Arc::new);
+    }
     let sample = state
         .sample_data
         .as_ref()
@@ -198,19 +205,14 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
         .map(Arc::downgrade)
         .unwrap_or_default();
     let normalized = Arc::downgrade(norm);
-    let source = state.normalize_spectrum_source;
-    let rois = if source == SpectrumDataSource::RoiAverage {
-        state.rois.as_slice()
-    } else {
-        &[]
-    };
     let exposure = state.exposure().ok();
-    let fresh = state.preview_spectrum.as_ref().is_some_and(|c| {
+    let mut cache = state.preview_spectrum.borrow_mut();
+    let fresh = cache.as_ref().is_some_and(|c| {
         c.normalized.ptr_eq(&normalized)
             && c.sample.ptr_eq(&sample)
             && c.open.ptr_eq(&open)
-            && c.source == source
-            && c.rois == rois
+            && c.selection == selection
+            && c.mask == state.dead_pixels
             && c.exposure == exposure
             && c.mode == state.input_mode
             && c.unweighted == state.unweighted
@@ -219,27 +221,14 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
             && (!state.axis.values.is_empty() || c.energies == state.energies)
     });
     if !fresh {
-        let (_, h, w) = norm.transmission.dim();
-        let data = if !rois.is_empty() {
-            super::analyze::run::region_data(state, norm)
-        } else {
-            super::analyze::run::display_spectrum(
-                state,
-                norm,
-                nereids_analysis::Selection::Region(vec![nereids_analysis::Rect {
-                    y_start: 0,
-                    y_end: h,
-                    x_start: 0,
-                    x_end: w,
-                }]),
-            )
-        };
-        state.preview_spectrum = Some(PreviewSpectrum {
+        let data =
+            super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
+        *cache = Some(PreviewSpectrum {
             normalized,
             sample,
             open,
-            source,
-            rois: rois.to_vec(),
+            selection,
+            mask: state.dead_pixels.clone(),
             exposure,
             mode: state.input_mode,
             unweighted: state.unweighted,
@@ -251,16 +240,10 @@ fn preview_spectrum(state: &mut AppState) -> Result<&[f64], &str> {
                 .is_empty()
                 .then(|| state.energies.clone())
                 .flatten(),
-            values: data.map(|d| d.plot_values()),
+            data,
         });
     }
-    state
-        .preview_spectrum
-        .as_ref()
-        .unwrap()
-        .values
-        .as_deref()
-        .map_err(String::as_str)
+    cache.as_ref().unwrap().data.clone()
 }
 
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
@@ -315,8 +298,21 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         return;
     };
 
-    let spectrum = match preview_spectrum(state) {
-        Ok(s) => s,
+    let selection = if state.normalize_spectrum_source == SpectrumDataSource::RoiAverage
+        && !state.rois.is_empty()
+    {
+        super::analyze::run::selected_region(state)
+    } else {
+        let (_, h, w) = norm.transmission.dim();
+        Selection::Region(vec![nereids_analysis::Rect {
+            y_start: 0,
+            y_end: h,
+            x_start: 0,
+            x_end: w,
+        }])
+    };
+    let spectrum = match preview_spectrum(state, selection) {
+        Ok(s) => s.plot_values(),
         Err(e) => {
             ui.label(e);
             return;
@@ -356,11 +352,10 @@ fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 plot_ui.points(line);
 
                 if let Some(x) = tof_marker_x {
-                    plot_ui.vline(
-                        VLine::new(q::Series::Bin.name(), x)
-                            .color(palette.time_bin)
-                            .style(q::Series::Bin.style()),
-                    );
+                    plot_ui.add(design::Pattern(
+                        VLine::new(q::Series::Bin.name(), x).color(palette.time_bin),
+                        q::Series::Bin.style(),
+                    ));
                 }
 
                 if state.show_resonance_dips

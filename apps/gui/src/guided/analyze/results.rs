@@ -353,7 +353,9 @@ pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &Sp
                     ui.label(name);
                     if let Some(t) = target {
                         ui.vertical(|ui| {
-                            ui.monospace(value);
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(value).monospace()).extend(),
+                            );
                             if t.robust_se.is_none()
                                 && let Some(reason) = &t.reason
                             {
