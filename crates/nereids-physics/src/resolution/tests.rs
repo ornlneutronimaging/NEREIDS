@@ -386,7 +386,7 @@ fn negligible_storage_weight_keeps_finite_energy_bounds() {
         .unwrap();
     assert!(q.response.is_empty());
     let held = pulse
-        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6)
+        .stencil_response(&edges[799..811], &[], &[(50., 0.25)], 0, 4, 1e-6, &|| false)
         .unwrap();
     assert!(held.source_nodes()[0] > 90.);
     let times = held.interpolate(held.source_nodes().to_vec()).unwrap();
@@ -514,7 +514,7 @@ fn folded_moderator_quadrature_between_references() {
     let ic = IkedaCarpenter::new(params, 30., &grid).unwrap();
     let res = Resolution::IkedaCarpenter(Arc::new(ic));
     let near = res
-        .stencil_response(&[first, first + 1.], &[], &[], 0, 4, 1e-6)
+        .stencil_response(&[first, first + 1.], &[], &[], 0, 4, 1e-6, &|| false)
         .unwrap();
     assert!(near.source_nodes().iter().all(|&t| t > limit));
     assert!(res.with_flight_path(f64::MAX).is_err());
