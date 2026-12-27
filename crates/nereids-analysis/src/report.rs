@@ -236,6 +236,7 @@ pub(crate) fn calibration_report(
 ) -> CalibrationReport {
     use nereids_physics::calibration::FitStatistic;
     CalibrationReport {
+        reference_selection: None,
         region_warning,
         errors_conditional: !s.bound_parameters.is_empty(),
         bound_parameters: s.bound_parameters,

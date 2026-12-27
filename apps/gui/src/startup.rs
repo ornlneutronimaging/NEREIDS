@@ -43,15 +43,20 @@ fn restores_legacy_map_and_reference_calibration() {
     let state = &mut tx.state;
     legacy_map(state, app.state.project_file_path.as_deref().unwrap());
     state.transmission_settings.spectrum.calibrate_time_zero = true;
-    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    let missing = crate::guided::analyze::calibrate_reference(state).unwrap_err();
     assert!(missing.to_string().contains("reference temperature"));
     state.reference.temperature_k = Some(0.);
-    let missing = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    let missing = crate::guided::analyze::calibrate_reference(state).unwrap_err();
     assert!(missing.to_string().contains("reference density"));
     state.reference_groups = crate::panel_settings::transmission(state).spectrum.groups;
     state.reference.densities = vec![Some(0.4)];
     let mut worker = crate::jobs::snapshot(state)();
-    let (calibration, report) = crate::guided::analyze::calibrate_pixel(&worker).unwrap();
+    crate::walkthrough::surface::reference_selection(crate::jobs::snapshot(&worker)());
+    let (calibration, report) = crate::guided::analyze::calibrate_reference(&worker).unwrap();
+    assert_eq!(
+        report.reference_selection,
+        Some((nereids_analysis::Selection::Pixel(0, 0), 1))
+    );
     worker.apply_calibration(calibration, Some(report));
     check_undetermined(crate::jobs::snapshot(&worker)(), temp.path());
     let mut clear = crate::jobs::snapshot(&worker)();
@@ -115,13 +120,13 @@ fn restores_legacy_map_and_reference_calibration() {
     crate::guided::load::tests::acquisition_changes(temp.path(), &events, &worker);
     state.transmission_settings.spectrum.calibrate_time_zero = false;
     state.transmission_settings.spectrum.calibrate_flight_path = false;
-    let calibration = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    let calibration = crate::guided::analyze::calibrate_reference(state).unwrap_err();
     assert_eq!(
         calibration.to_string(),
         "Free at least one geometry or pulse parameter for calibration."
     );
     let saved_path = state.geometry.flight_path_m.take();
-    let error = crate::guided::analyze::calibrate_pixel(state).unwrap_err();
+    let error = crate::guided::analyze::calibrate_reference(state).unwrap_err();
     assert_eq!(
         error.summary(),
         "A flight path is required to apply the reference calibration. Supply its value in metres."

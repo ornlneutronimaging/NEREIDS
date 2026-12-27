@@ -201,16 +201,16 @@ fn launch_map(gui: &mut Gui) {
 
 fn reference(gui: &mut Gui) {
     step(gui, GuidedStep::Configure);
-    if gui.query_by_label("Calibrate reference pixel").is_none() {
+    if gui.query_by_label("Calibrate reference").is_none() {
         gui.get_by_label("Calibrate from a reference sample")
             .click_accesskit();
         gui.run_steps(12);
     }
-    number(
-        gui,
-        "Reference free-gas effective temperature",
-        fixture::TEMPERATURE_K,
-    );
+    if gui.query_by_label("Use center pixel").is_some() {
+        press(gui, "Use center pixel");
+    }
+    let temperature = "Reference free-gas effective temperature";
+    number(gui, temperature, fixture::TEMPERATURE_K);
     let groups = gui.state().state.reference_groups.clone();
     assert_eq!(groups.len(), fixture::REFERENCE.len());
     for (group, density) in groups.iter().zip(fixture::REFERENCE) {
@@ -558,12 +558,9 @@ fn reference_calibration_in_both_panels() {
         state.pixel_fit_result.as_ref().unwrap().densities,
         densities
     );
-    replace_pair(
-        &mut fresh,
-        dir.path(),
-        "reference.tif",
-        "reference-open.tif",
-    );
+    let root = dir.path();
+    replace_pair(&mut fresh, root, "reference.tif", "reference-open.tif");
+    region(&mut fresh);
     fresh.get_by_label(q::FIT_PAIRED);
     reference(&mut fresh);
     press(&mut fresh, "Clear reference calibration");
@@ -572,11 +569,12 @@ fn reference_calibration_in_both_panels() {
     checkbox(&mut fresh, "Calibrate time origin", true);
     checkbox(&mut fresh, "Calibrate flight path", false);
     check_calibration_status(&mut fresh, "deviance");
+    fresh.get_by_label_contains("Calibrated · Region y:");
 }
 
 fn check_calibration_status(gui: &mut Gui, label: &str) {
     use nereids_analysis::Statistic as FitStatistic;
-    let (_, quality) = crate::guided::analyze::calibrate_pixel(&gui.state().state).unwrap();
+    let (_, quality) = crate::guided::analyze::calibrate_reference(&gui.state().state).unwrap();
     let value = match quality.statistic {
         FitStatistic::ChiSquare(x) | FitStatistic::Deviance(x) => x,
     };
@@ -585,8 +583,7 @@ fn check_calibration_status(gui: &mut Gui, label: &str) {
     notices.warn("Old calibration", "Undetermined".into(), warning);
     gui.run_steps(3);
     let before = Instant::now();
-    gui.get_by_label("Calibrate reference pixel")
-        .click_accesskit();
+    gui.get_by_label("Calibrate reference").click_accesskit();
     feedback::settle_for(gui, Duration::from_secs(20));
     assert!(before.elapsed() < Duration::from_secs(20));
     let notices = &gui.state().state.notices;

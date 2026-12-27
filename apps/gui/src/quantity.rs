@@ -145,7 +145,7 @@ pub(crate) fn invalid_bin_count(bins: usize, frames: usize) -> String {
 }
 
 pub(crate) const CALIBRATION_FAILURE: &str =
-    "Calibration failed. Check the reference pixel, flight path and time origin.";
+    "Calibration failed. Check the reference selection, flight path and time origin.";
 
 pub(crate) const PULSE_FAILURE: &str =
     "The pulse could not be loaded. Check the pulse file and flight path.";

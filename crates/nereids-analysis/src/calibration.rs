@@ -10,6 +10,18 @@ use nereids_physics::resolution::{
     GaussianParams, IkedaCarpenter, Resolution, TabulatedResolution,
 };
 
+/// A previous calibration always supplies the measured scale for bin selection.
+pub enum Prior<'a> {
+    Fixed(Option<&'a Calibration>),
+    ScaleOnly(&'a Calibration),
+}
+
+impl<'a> From<Option<&'a Calibration>> for Prior<'a> {
+    fn from(c: Option<&'a Calibration>) -> Self {
+        Self::Fixed(c)
+    }
+}
+
 pub const MODERATOR_UNITS: [(&str, &str); 6] = [
     ("slowing-down rate slope", "µs⁻¹ eV⁻¹ᐟ²"),
     ("slowing-down rate intercept", "µs⁻¹"),

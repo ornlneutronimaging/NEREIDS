@@ -59,11 +59,25 @@ no recorded response, choose one again when reopening it.
 
 For a reference measurement with paired counts, enter the exposure in
 **Normalize** first. In **Set up**, open **Calibrate from a reference sample**.
+Use a large region with many counts. A single pixel can have more than one
+solution, and the reported errors describe only the solution the fit found.
+Draw regions in **Analyze** to pool the reference counts. Overlaps count once
+and masked pixels are skipped. With transmission alone, the same selection
+uses the mean transmission. Clear all regions to calibrate one pixel.
+Check the rectangle bounds or number of regions and the unmasked pixel count.
+The summary keeps the selection used.
+
 Enter the reference free-gas effective temperature in kelvin and each known density in atoms/barn.
 These fields start empty. Calibration holds them fixed and leaves the sample
 temperature and density starting values unchanged.
 Rebinning, reopening the same sample and failed file opens keep these entries.
 Loading a different sample clears them. Changing components requires new densities.
+
+For **Moderator**, enter all six pulse values. Calibration fits the flight path
+and time origin by default and holds the shape fixed. Select **Also fit the
+pulse shape** to vary it too. If that fails, clear the checkbox or use a
+region with more counts. On a repeat calibration the fit window uses the
+displayed energy scale and the pulse starts from the values in **Set up**.
 
 The simulated pulse uses the **Gaussian** family, a timing width of 1 µs
 and a path width of 0.01 m. Choose the pulse model appropriate to your

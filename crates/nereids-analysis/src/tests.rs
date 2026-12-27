@@ -559,6 +559,7 @@ fn embedded_project_matches_library_calls() {
     saved_cal.active_bounds = vec![None];
     saved_cal.covariance = vec![vec![Some(0.25)]];
     project.reports.calibration = Some(CalibrationReport {
+        reference_selection: None,
         provenance: None,
         bound_parameters: vec![],
         errors_conditional: false,

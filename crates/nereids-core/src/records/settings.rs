@@ -78,6 +78,8 @@ pub struct SpectrumSettings {
     pub excluded: Vec<bool>,
     pub calibrate_time_zero: bool,
     pub calibrate_flight_path: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calibrate_moderator: bool,
 }
 
 impl Default for SpectrumSettings {
@@ -92,6 +94,7 @@ impl Default for SpectrumSettings {
             excluded: Vec::new(),
             calibrate_time_zero: false,
             calibrate_flight_path: false,
+            calibrate_moderator: false,
         }
     }
 }

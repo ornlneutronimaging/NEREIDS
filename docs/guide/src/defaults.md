@@ -11,10 +11,10 @@
 | Normalization | amplitude free in [0.5, 1.5]; slope terms fixed at 0 unless "baseline" is on, then ±0.05 | GUI and Python fixed at 1 |
 | Background | fixed at 0; each term freed individually | GUI froze D and F and tied the rest to the amplitude |
 | Time origin and flight path in a fit | fixed | same |
-| Calibration | time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; enter reference free-gas effective temperature and each density separately and hold them fixed | GUI only |
+| Calibration | The desktop uses the drawn regions or, if none, the selected pixel. Time origin free within ±10 µs of the entered value; flight path within ±5 %; pulse family as chosen with its documented bounds; enter reference free-gas effective temperature and each density separately and hold them fixed | GUI only |
 | Gaussian calibration | timing width [0, 20] µs, path width and decay time held | — |
 | Tabulated calibration | scale [0.1, 10], exponent [-1, 1] | — |
-| Moderator calibration | prompt slope ≥ 0, intercept ≥ 0, positive prompt rate throughout the grid, storage rate positive, fraction [0, 1], burst σ ≥ 0 µs, channel FWHM ≥ 0 µs | — |
+| Moderator calibration | The desktop holds the entered shape unless **Also fit the pulse shape** is selected. Python and MCP free all six by default unless geometry parameters or free shape parameters are specified explicitly. When fitted, prompt slope ≥ 0, intercept ≥ 0, positive prompt rate throughout the grid, storage rate positive, fraction [0, 1], burst σ ≥ 0 µs, channel FWHM ≥ 0 µs | — |
 | Moderator grid | 0.001 to 1000 eV, 64 energies, 600 delay samples, omission limit 1e-6 | — |
 | Resolution | required for fits, maps and calibration. Select None for no broadening | GUI starts with no selection |
 | Predictions and detectability | default 293.6 K for `forward_model` and `trace_detectability`. Choose an instrument response, including `resolution="none"` for no instrument broadening. | none unless chosen |

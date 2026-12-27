@@ -105,8 +105,8 @@ pub(crate) fn missing_pixel() -> AnalysisError {
     AnalysisError::Input("Select a pixel to fit.".into())
 }
 
-pub(crate) fn missing_reference_pixel() -> AnalysisError {
-    AnalysisError::Input("Select a reference pixel for calibration.".into())
+pub(crate) fn missing_reference_selection() -> AnalysisError {
+    AnalysisError::Input("Draw a region or select a pixel in Analyze for calibration.".into())
 }
 pub(crate) fn missing_sample() -> AnalysisError {
     AnalysisError::Input(

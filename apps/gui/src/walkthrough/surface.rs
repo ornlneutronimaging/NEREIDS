@@ -603,9 +603,9 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
         .iter()
         .any(|e| e.message.contains("sample/open beam exposure ratio = 2.5"));
     input.set_counts_charge_ratio_override(None);
-    let err = crate::guided::analyze::calibrate_pixel(&input).unwrap_err();
+    let err = crate::guided::analyze::calibrate_reference(&input).unwrap_err();
     let missing = err.summary();
-    input.notices.analysis(
+    input.notices.analysis_with_advice(
         Calibrate,
         ResolutionError::PreOrigin {
             low: 1.,
@@ -617,6 +617,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
             remedy: "Narrow the pulse",
         }
         .into(),
+        Some("Hold the shape."),
     );
     let pre = &input.notices.latest.summary;
     s.guided_step = GuidedStep::Results;
@@ -671,6 +672,7 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
     assert!(
         history
             && missing.contains("Normalize")
+            && pre.ends_with("Hold the shape.")
             && pre.contains("123.25")
             && pre.contains("Analyze → Limit fit window"),
         "history {history}, {missing}, {pre}"
@@ -724,4 +726,69 @@ pub(crate) fn map_exposure(input: &crate::state::AppState) {
             crate::guided::normalize::normalize_data(&mut s);
         }
     }
+}
+
+pub(crate) fn reference_selection(mut s: crate::state::AppState) {
+    use crate::guided::analyze::calibrate_reference;
+    use std::sync::Arc;
+    s.resolution_mode = crate::state::ResolutionMode::Moderator {
+        shape: [0.48, 0.27, 0.1, 0.13, 0., 0.].map(Some),
+        grid: (0.001, 1000., 4, 16),
+    };
+    s.set_response(Some(true));
+
+    s.selected_pixel = None;
+    assert!(
+        calibrate_reference(&s)
+            .unwrap_err()
+            .summary()
+            .contains("region or select a pixel")
+    );
+    let n = s.normalized.as_ref().unwrap();
+    let expand =
+        |a: &ndarray::Array3<f64>| Arc::new(a.broadcast((a.dim().0, 1, 3)).unwrap().to_owned());
+    s.sample_data = Some(expand(&n.transmission));
+    s.normalized = Some(Arc::new(crate::state::NormalizedData {
+        transmission: s.sample_data.clone().unwrap(),
+        uncertainty: expand(&n.uncertainty),
+    }));
+    s.selected_pixel = Some((0, 0));
+    s.dead_pixels = Some(ndarray::array![[true, false, false]]);
+    s.rois = vec![
+        crate::state::RoiSelection {
+            y_start: 0,
+            y_end: 1,
+            x_start: 0,
+            x_end: 3
+        };
+        2
+    ];
+    s.transmission_settings.spectrum.calibrate_flight_path = true;
+    let mut page = Harness::builder()
+        .with_size([1440., 1800.])
+        .build_ui_state(crate::guided::configure::configure_step, s);
+    page.get_by_label("Calibrate from a reference sample")
+        .click_accesskit();
+    page.run_steps(12);
+    page.get_by_label("Use · Union of 2 regions (2 pixels)");
+    let fit = |page: &mut Harness<crate::state::AppState>| {
+        page.get_by_label("Calibrate reference").click_accesskit();
+        page.run_steps(2);
+        crate::jobs::wait(page.state_mut());
+        page.run_steps(2);
+    };
+    fit(&mut page);
+    let s = page.state_mut();
+    let r = s.calibration_report.as_ref().unwrap();
+    assert!(r.region_warning.is_some());
+    assert_eq!(
+        r.provenance.as_ref().unwrap().settings.instrument,
+        s.resolution_mode.instrument()
+    );
+    s.rois.clear();
+    s.selected_pixel = Some((0, 1));
+    page.run_steps(2);
+    page.get_by_label("Use · Pixel (0, 1)");
+    page.get_by_label("Calibrated · Union of 2 regions (2 pixels)");
+    super::configuration::moderator_refit(page, fit);
 }

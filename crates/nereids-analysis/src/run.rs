@@ -107,8 +107,8 @@ impl<'a> Inputs<'a> {
         settings: &'a FitSettings,
         calibration: Option<&'a Calibration>,
     ) -> Result<Self, AnalysisError> {
-        let mut fit =
-            Self::for_operation(dataset, isotopes, settings, calibration, Operation::Fit)?;
+        let prior = calibration.into();
+        let mut fit = Self::for_operation(dataset, isotopes, settings, prior, Operation::Fit)?;
         axis::check_tables(&mut fit);
         Ok(fit)
     }
@@ -117,9 +117,13 @@ impl<'a> Inputs<'a> {
         dataset: &'a Dataset,
         isotopes: &'a Isotopes,
         settings: &'a FitSettings,
-        calibration: Option<&'a Calibration>,
+        prior: calibration::Prior<'a>,
         operation: Operation,
     ) -> Result<Self, AnalysisError> {
+        let (calibration, measured) = match prior {
+            calibration::Prior::Fixed(c) => (c, c),
+            calibration::Prior::ScaleOnly(c) => (None, Some(c)),
+        };
         if settings.instrument.is_none() && calibration.is_none() {
             return Err(AnalysisError::Input(
                 "Choose an instrument response or explicitly select None for no broadening.".into(),
@@ -203,7 +207,7 @@ impl<'a> Inputs<'a> {
                 ));
             }
         }
-        let (scale, axis) = axis::configured_axis(dataset, settings, calibration)?;
+        let (scale, axis) = axis::configured_axis(dataset, settings, measured)?;
         let axis::FitAxis {
             times,
             edges,
@@ -267,7 +271,7 @@ impl<'a> Inputs<'a> {
             },
             settings: settings.clone(),
             geometry: dataset.geometry,
-            calibration: calibration.map(crate::calibration::save),
+            calibration: measured.map(crate::calibration::save),
         });
         Ok(Self {
             dataset,
@@ -433,18 +437,18 @@ pub(super) fn parallel_control<'a>(
     control
 }
 
-/// Start from the dataset's time origin and flight path, holding any supplied calibration's
-/// pulse kernel constant and using its energy scale for bin selection.
-pub fn calibrate<'a>(
+/// Start at the dataset geometry and hold any supplied calibration’s pulse unless
+/// passed as [`calibration::Prior::ScaleOnly`] to use the response in settings.
+pub fn calibrate<'a, 'b>(
     dataset: &Dataset,
     selection: &Selection,
     reference: &Isotopes,
     settings: &FitSettings,
-    calibration: Option<&Calibration>,
+    prior: impl Into<calibration::Prior<'b>>,
     progress: impl Into<RunControl<'a>>,
 ) -> Result<CalibrationReport, AnalysisError> {
     progress.into().checked(|run| {
-        calibrate_reference(dataset, selection, reference, settings, calibration, run)
+        calibrate_reference(dataset, selection, reference, settings, prior.into(), run)
     })
 }
 
@@ -453,12 +457,12 @@ fn calibrate_reference(
     selection: &Selection,
     reference: &Isotopes,
     settings: &FitSettings,
-    calibration: Option<&Calibration>,
+    prior: calibration::Prior<'_>,
     RunControl { progress, stop }: RunControl<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
     let mut settings = settings.clone();
-    if calibration.is_some() {
+    if matches!(prior, calibration::Prior::Fixed(Some(_))) {
         settings.instrument = None;
     }
     let mut settings = defaults::reference(settings, dataset.geometry)?;
@@ -492,13 +496,8 @@ fn calibrate_reference(
             },
         )?);
     }
-    let mut inputs = Inputs::for_operation(
-        dataset,
-        reference,
-        &settings,
-        calibration,
-        Operation::Calibration,
-    )?;
+    let mut inputs =
+        Inputs::for_operation(dataset, reference, &settings, prior, Operation::Calibration)?;
     let notify = |done, value, _| progress(done, settings.max_iterations, Some(value));
     let mut control = if settings.path == FitPath::Counts
         && dataset.shape().0 >= nereids_counts::MIN_PARALLEL_CALIBRATION_BINS
