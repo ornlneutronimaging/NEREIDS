@@ -4,7 +4,6 @@ use nereids_core::units::EnergyScale;
 use nereids_physics::calibration::transmission_background;
 use nereids_physics::resolution::{DetectorQuadrature, Resolution};
 use nereids_physics::{doppler, xs::CrossSectionPlan};
-
 use std::sync::{Arc, Mutex};
 
 pub(crate) type GroupPlan<'a> = Vec<(Arc<CrossSectionPlan<'a>>, f64)>;
@@ -243,6 +242,7 @@ impl<'a> Prepared<'a> {
                     level,
                     config.nodes_per_bin,
                     config.pre_origin_limit,
+                    stop,
                 )?
             };
             if let Some(&last) = quadrature.grid.cell_boundaries().last() {

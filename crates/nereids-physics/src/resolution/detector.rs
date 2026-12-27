@@ -76,6 +76,7 @@ impl Resolution {
             false,
             &[],
             None,
+            &|| false,
         )
     }
 
@@ -101,6 +102,7 @@ impl Resolution {
             true,
             &[],
             None,
+            &|| false,
         )
     }
 
@@ -110,13 +112,13 @@ impl Resolution {
         edges: &[f64],
         knots: &[f64],
         features: &[(f64, f64)],
-        level: usize,
-        order: usize,
+        (level, order): (usize, usize),
         limit: f64,
         probes: &[Resolution],
+        stop: &dyn Fn() -> bool,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         self.quadrature(
-            edges, knots, features, level, order, limit, true, probes, None,
+            edges, knots, features, level, order, limit, true, probes, None, stop,
         )
     }
 
@@ -129,10 +131,11 @@ impl Resolution {
         level: usize,
         order: usize,
         limit: f64,
+        stop: &dyn Fn() -> bool,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if !matches!(self, Self::IkedaCarpenter(_)) {
-            return self
-                .detector_quadrature_with_limit(edges, knots, features, level, order, limit);
+            let grid = (level, order);
+            return self.stencil_quadrature(edges, knots, features, grid, limit, &[], stop);
         }
         let mut fractions = Vec::new();
         let window = self.window(edges, limit, Some(&mut fractions))?;
@@ -146,6 +149,7 @@ impl Resolution {
             true,
             &[],
             Some(window),
+            stop,
         )?;
         q.select_nodes(self, edges, &fractions)?;
         Ok(q)
@@ -183,6 +187,7 @@ impl Resolution {
         compact: bool,
         probes: &[Resolution],
         counts: Option<super::DetectorWindow>,
+        stop: &dyn Fn() -> bool,
     ) -> Result<DetectorQuadrature, ResolutionError> {
         if edges.len() < 2 || source_knots_us.iter().any(|t| !t.is_finite()) {
             return Err(ResolutionError::InvalidTime);
@@ -228,7 +233,7 @@ impl Resolution {
                 fraction,
                 pre_origin_limit,
                 compact,
-                &|| false,
+                stop,
             );
         }
         let mut panels = split_times(
@@ -311,7 +316,7 @@ impl Resolution {
             fraction,
             pre_origin_limit,
             compact,
-            &|| false,
+            stop,
         )
     }
 }
@@ -411,7 +416,7 @@ impl DetectorQuadrature {
                 .try_reserve_exact(grid.nodes().len())
                 .map_err(|_| ResolutionError::GridRange)?;
             for (&t, &w) in grid.nodes().iter().zip(grid.weights()) {
-                if moderator && stop() {
+                if stop() {
                     return Err(ResolutionError::Cancelled);
                 }
                 let variable;

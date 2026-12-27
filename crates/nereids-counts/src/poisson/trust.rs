@@ -1,4 +1,6 @@
-use super::{Bounds, PoissonError, PoissonModel, Scoring, Step, active_bounds, half_deviance};
+use super::{
+    Bounds, CANCELLED, PoissonError, PoissonModel, Scoring, Step, active_bounds, half_deviance,
+};
 use crate::CountsError;
 use nereids_physics::resolution::ResolutionError;
 
@@ -119,14 +121,16 @@ impl Region {
             for (&j, &v) in fisher.free.iter().zip(&d) {
                 trial[j] = nereids_core::solver::project_step(p[j], v, bounds[j]);
             }
-            if let Ok(mu) = model.expected(&trial)
-                && half_deviance(counts, &mu).is_ok()
-            {
-                let gain = fisher.reduction(counts, &mu).0;
-                let limit = super::GAIN_ROUNDOFF * fisher.fitted_deviance;
-                if gain.abs() <= limit && (gain - pred).abs() <= limit {
-                    return Some(Ok(Step::Stationary));
+            match model.expected(&trial) {
+                Err(CANCELLED) => return Some(Err(CANCELLED)),
+                Ok(mu) if half_deviance(counts, &mu).is_ok() => {
+                    let gain = fisher.reduction(counts, &mu).0;
+                    let limit = super::GAIN_ROUNDOFF * fisher.fitted_deviance;
+                    if gain.abs() <= limit && (gain - pred).abs() <= limit {
+                        return Some(Ok(Step::Stationary));
+                    }
                 }
+                _ => {}
             }
         }
         let mut set = &indices;
@@ -199,6 +203,7 @@ impl Region {
             };
             let (reduction, candidate) = match evaluate() {
                 Ok(v) => v,
+                Err(CANCELLED) => return Some(Err(CANCELLED)),
                 Err(
                     e @ PoissonError::Model(
                         CountsError::DerivativeWorker { .. } | CountsError::PreOriginLimit(_),

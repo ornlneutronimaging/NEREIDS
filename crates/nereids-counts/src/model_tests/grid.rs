@@ -176,7 +176,9 @@ pub(super) fn moderator_zero_weight_nodes() {
     let pulse = Moderator::new(grid.clone(), prompt)
         .resolution(&prompt, 25.)
         .unwrap();
-    let q = pulse.stencil_response(&edges, &[], &[], 0, 4, 0.5).unwrap();
+    let q = pulse
+        .stencil_response(&edges, &[], &[], 0, 4, 0.5, &|| false)
+        .unwrap();
     let retained: Vec<_> = (0..q.grid.nodes().len())
         .map(|i| f64::from(q.first_receiving_bin(i).is_some()))
         .collect();
@@ -184,7 +186,7 @@ pub(super) fn moderator_zero_weight_nodes() {
         assert!(y >= 0.125);
     }
     let initial = pulse
-        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &|| false)
         .unwrap();
     let slow = [0., 0.25, 0.1, 0., 0., 0.];
     let slower = Moderator::new(grid.clone(), slow)
@@ -201,7 +203,7 @@ pub(super) fn moderator_zero_weight_nodes() {
     assert!(lost > 1e-3);
     close(lost, 1. - predicted[0] / 0.25, 1e-10);
     let fresh = slower
-        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &|| false)
         .unwrap();
     assert!(fresh.max_pre_origin_fraction <= 0.5e-6);
     let mut shape = [0.48, 0.27, 0.1, 0., 0., 0.];
@@ -285,7 +287,7 @@ pub(super) fn translated_moderator_stencil() {
         let edges: Vec<_> = (0..=bins).map(|i| 127.8 + 0.16 * f64::from(i)).collect();
         let build = |pulse: &Resolution, limit| {
             pulse
-                .stencil_response(&edges, &[], &[], 0, 4, limit)
+                .stencil_response(&edges, &[], &[], 0, 4, limit, &|| false)
                 .unwrap()
         };
         let nominal = build(&high, config().pre_origin_limit);

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Cancel** no longer waits for a detector response or further trial steps of the counts solver.
 - Analyze and Results reuse the pooled region spectrum when redrawing.
 - Narrowing the fit window or zooming in could freeze the desktop while
   drawing dashed or dotted curves far outside the plot.
@@ -90,8 +91,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   per isotope with resonance data. Rust replaces `nereids-fitting` and
   `nereids-pipeline` with `nereids-analysis`, `nereids-counts` and `nereids-transmission`.
 - Rust callers using `FitControl` struct literals must supply `stop`.
-  `DetectorQuadrature::translated_response` takes a stop check as its last
-  argument. Use `&|| false` for either if cancellation is unnecessary.
+  `DetectorQuadrature::translated_response`, `Resolution::stencil_response`
+  and `Resolution::stencil_quadrature` take a stop check as their last argument.
+  Use `&|| false` if cancellation is unnecessary. Pass `(level, order)` as a
+  pair to `stencil_quadrature`.
   `nereids_analysis::calibrate` accepts the previous calibration as
   `nereids_analysis::calibration::Prior` or, as before, `Option<&Calibration>`.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or

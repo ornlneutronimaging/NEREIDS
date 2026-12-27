@@ -169,10 +169,16 @@ fn negligible_pre_origin_tail() {
         mass[i] += w;
     }
     assert!(q.grid.nodes().iter().all(|&t| t > 25e6 / 299_792_458.));
+    let polls = std::cell::Cell::new(0);
+    let stop = || polls.replace(polls.get() + 1) > 0;
+    assert!(matches!(
+        DetectorQuadrature::on_grid(&res, &edges, q.grid, None, 0., 1e-6, true, &stop),
+        Err(ResolutionError::Cancelled)
+    ));
     let edges: Vec<_> = (0..=6).map(|i| 127.8 + f64::from(i) * 0.16).collect();
     let pulse = Resolution::IkedaCarpenter(Arc::new(moderator(0.13, 0.1, 0., 0.)));
     let held = pulse
-        .stencil_response(&edges, &[], &[], 0, 4, 1e-6)
+        .stencil_response(&edges, &[], &[], 0, 4, 1e-6, &|| false)
         .unwrap();
     let outside = held
         .source_nodes()

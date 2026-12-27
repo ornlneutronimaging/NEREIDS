@@ -33,10 +33,10 @@ impl BinResponse {
             &flight,
             &knots,
             &model.features,
-            model.level,
-            4,
+            (model.level, 4),
             model.pre_origin_limit,
             probes,
+            model.stop,
         )?;
         Self::from_grid(q, flux, scale)
     }

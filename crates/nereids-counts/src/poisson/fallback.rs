@@ -79,6 +79,7 @@ impl Scoring {
                             Err(e) => Err(e),
                         };
                         match value {
+                            Err(CANCELLED) => return Err(CANCELLED),
                             Ok((_, _, gain, scale))
                                 if stationary && gain <= 4. * f64::EPSILON * deviance
                                     || fraction == 1.
@@ -100,6 +101,7 @@ impl Scoring {
                                     )
                                 });
                                 match linear {
+                                    Err(CANCELLED) => return Err(CANCELLED),
                                     Ok(scoring) => {
                                         return Ok(Some(Step::Accepted {
                                             constrained,
