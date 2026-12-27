@@ -198,7 +198,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let mut energies = state.energies.as_deref();
     let saved;
     if let Some(r) = report
-        && state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
+        && (results || state.analyze_spectrum_axis == SpectrumAxis::EnergyEv)
     {
         saved = nereids_analysis::result_energies(&r.provenance).ok();
         match saved.as_deref() {
@@ -211,6 +211,11 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             _ => report = None,
         }
     }
+    let window = report
+        .filter(|_| results)
+        .map_or(state.fit_energy_range, |r| {
+            r.provenance.settings.spectrum.energy_range_ev
+        });
     let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
         axis: state.analyze_spectrum_axis,
         energies,
@@ -338,6 +343,44 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         report.map(|r| &r.predicted)
     };
+    let limits = window.and_then(|(lo, hi)| {
+        let mut bounds = egui_plot::PlotBounds::NOTHING;
+        for (i, (&x, &e)) in x_values.iter().zip(energies?).take(n_plot).enumerate() {
+            if x.is_finite() && (lo..=hi).contains(&e) {
+                bounds.extend_with_x(x);
+                for y in [
+                    measured.get(i),
+                    counts_scale.get(i),
+                    fitted.and_then(|f| f.get(i)),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if y.is_finite() {
+                        bounds.extend_with_y(*y);
+                    }
+                }
+            }
+        }
+        if !bounds.is_finite() {
+            return None;
+        }
+        if x_label == q::ENERGY_AXIS {
+            bounds.extend_with_x(lo);
+            bounds.extend_with_x(hi);
+        }
+        bounds.expand_x(if bounds.is_valid_x() {
+            bounds.width() * 0.04
+        } else {
+            bounds.min()[0].abs().max(1.) * 0.01
+        });
+        bounds.expand_y(if bounds.is_valid_y() {
+            bounds.height() * 0.08
+        } else {
+            bounds.min()[1].abs().max(1.) * 0.05
+        });
+        Some(bounds)
+    });
     let fit_lines = design::build_fit_lines(
         palette.fit,
         &x_values[..n_plot],
@@ -419,7 +462,26 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         0.0
     };
 
+    #[derive(Clone)]
+    struct View {
+        data: std::sync::Weak<crate::state::NormalizedData>,
+        limits: Option<egui_plot::PlotBounds>,
+        full: bool,
+    }
+    let view_id = egui::Id::new(("spectrum range", results));
+    let data = std::sync::Arc::downgrade(norm);
+    let previous = ui
+        .data(|d| d.get_temp::<View>(view_id))
+        .filter(|v| v.data.ptr_eq(&data));
+    let mut full = previous.as_ref().is_some_and(|v| v.full);
     ui.horizontal_wrapped(|ui| {
+        if limits.is_some()
+            && ui
+                .small_button(if full { "Fit window" } else { "Full range" })
+                .clicked()
+        {
+            full = !full;
+        }
         if compact
             && !single
             && let Target::Pixel(y, x) = selection
@@ -446,12 +508,33 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         q::TRANSMISSION
     };
     let plot_response = design::spectrum(ui, "Measured spectrum", |ui, graph| {
+        let mut graph = graph.id(view_id);
+        if full || limits.is_none() {
+            let mut finite = x_values[..n_plot].iter().copied().filter(|x| x.is_finite());
+            if let Some(first) = finite.next() {
+                graph = graph
+                    .include_x(first)
+                    .include_x(finite.next_back().unwrap_or(first));
+            }
+        }
         graph
             .height(plot_height)
             .x_axis_label(x_label)
             .y_axis_label(y_label)
-            .link_axis("analyze_xaxis", [true, false])
             .show(ui, |plot_ui| {
+                let old = previous.as_ref().filter(|v| v.full == full);
+                let last = old.and_then(|v| v.limits);
+                let reset =
+                    old.is_none() || last.map(|b| b.range_x()) != limits.map(|b| b.range_x());
+                if let Some(bounds) = limits.filter(|_| !full) {
+                    if reset {
+                        plot_ui.set_plot_bounds(bounds);
+                    } else if last != limits {
+                        plot_ui.set_plot_bounds_y(bounds.range_y());
+                    }
+                } else if reset || last != limits {
+                    plot_ui.set_auto_bounds([reset || plot_ui.auto_bounds().x, true]);
+                }
                 plot_ui.points(measured_points);
                 for ob in beam {
                     plot_ui.line(ob);
@@ -469,7 +552,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                 }
 
                 if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
-                    && let Some((min_ev, max_ev)) = state.fit_energy_range
+                    && let Some((min_ev, max_ev)) = window
                 {
                     let style = q::Series::Minimum.style();
                     let colour = palette.fg2;
@@ -485,6 +568,15 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     );
                 }
             })
+    });
+    full |= limits.is_some() && plot_response.response.double_clicked();
+    ui.data_mut(|d| d.insert_temp(view_id, View { data, limits, full }));
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("spectrum bounds"),
+            *plot_response.transform.bounds(),
+        )
     });
     #[cfg(test)]
     crate::walkthrough::surface::record_plot(ui.ctx(), *plot_response.transform.frame());

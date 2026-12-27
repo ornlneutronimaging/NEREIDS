@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Analyze and Results open spectra on the fit window in energy and time,
+  with a button to show the full range.
 - Moderator response construction and transmission source sampling check
   for cancellation. The desktop shows running and stopping jobs.
 - The desktop shows both geometry values when it clears a reference calibration
