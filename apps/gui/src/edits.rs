@@ -128,6 +128,10 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
+                let discard = s.job.as_ref().is_none_or(|j| j.can_cancel());
+                if !discard {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                }
                 let actions = |ui: &mut egui::Ui| {
                     if crate::theme::enabled_ui(
                         ui,
@@ -141,9 +145,8 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     }
                     if crate::theme::control(
                         ui,
-                        s.job.as_ref().is_none_or(|j| j.can_cancel()),
-                        egui::Button::new("Discard")
-                            .frame(s.job.as_ref().is_none_or(|j| j.can_cancel())),
+                        discard,
+                        egui::Button::new("Discard").frame(discard),
                     )
                     .clicked()
                     {

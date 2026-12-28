@@ -133,6 +133,19 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn fresh_pair(gui: &mut Gui) {
+    number(gui, "Sample charge", 1.);
+    number(gui, "Open beam charge", 1.);
+    assert!(gui.query_by_label_contains("Exposure changed.").is_none());
+    let mut s = crate::jobs::snapshot(&gui.state().state)();
+    assert!(s.exposure().is_ok() && s.geometry.flight_path_m.is_some());
+    let reason = |s: &crate::state::AppState| crate::guided::blocked(s, GuidedStep::Analyze);
+    assert_eq!(reason(&s), Some("Normalize the data first."));
+    s.axis.unit = nereids_analysis::SpectrumUnit::EnergyEv;
+    crate::guided::normalize::beamline_changed(&mut s);
+    assert_eq!(reason(&s), Some("Normalize the data first."));
+}
+
 pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     use crate::guided::analyze::Selection;
     let original = s.rois.clone();
@@ -482,10 +495,13 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
 
-fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
+fn hold_job(
+    s: &mut crate::state::AppState,
+    op: crate::notice::Operation,
+) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (started, ready) = std::sync::mpsc::channel();
-    crate::jobs::start(s, crate::notice::Operation::Save, move |_| {
+    crate::jobs::start(s, op, move |_| {
         started.send(()).unwrap();
         let _ = rx.recv_timeout(Duration::from_secs(2));
     });
@@ -494,7 +510,11 @@ fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
 }
 
 pub(super) fn save_questions() {
-    use crate::{edits::Confirm, jobs, notice::Operation::Export};
+    use crate::{
+        edits::Confirm,
+        jobs,
+        notice::Operation::{Export, Fetch, Save},
+    };
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
@@ -523,7 +543,22 @@ pub(super) fn save_questions() {
     s.pause_publish = false;
     assert!(jobs::cancel(s));
     jobs::wait(s);
-    let tx = hold_save(s);
+    let tx = hold_job(s, Fetch);
+    s.progress.publish().unwrap();
+    s.confirm = Some(Confirm::Close);
+    gui.run_steps(3);
+    assert!(gui.get_by_label("Discard").accesskit_node().is_disabled());
+    gui.key_press(egui::Key::Tab);
+    gui.run_steps(2);
+    tx.send(()).unwrap();
+    jobs::wait(&mut gui.state_mut().state);
+    gui.run_steps(2);
+    assert!(gui.get_by_label("Cancel").is_focused());
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(s.confirm.is_none() && s.unsaved && !s.allow_close);
+    let tx = hold_job(s, Save);
     assert!(crate::jobs::cancel(s));
     s.notices.route(crate::notice::Notice {
         operation: Some(crate::notice::Operation::Save),
@@ -582,7 +617,7 @@ pub(super) fn save_questions() {
     number(&mut gui, "Reference free-gas effective temperature", 321.);
     let s = &mut gui.state_mut().state;
     assert!(s.unsaved);
-    let tx = hold_save(s);
+    let tx = hold_job(s, Save);
     s.progress.publish().unwrap();
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
@@ -605,7 +640,7 @@ pub(super) fn save_questions() {
     s.unsaved = true;
     s.guided_step = GuidedStep::Normalize;
     s.close_after_save = true;
-    let tx = hold_save(s);
+    let tx = hold_job(s, Save);
     s.periodic_table_open = true;
     s.periodic_table_selected_z = Some(26);
     s.periodic_table_selected_isotopes.push((26, 57));

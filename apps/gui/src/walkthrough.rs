@@ -292,8 +292,7 @@ fn measured_tiff_axis_and_normalization() {
     add_iron(&mut gui);
     combo(&mut gui, "Family", "None");
     step(&mut gui, GuidedStep::Normalize);
-    number(&mut gui, "Sample charge", 1.);
-    number(&mut gui, "Open beam charge", 1.);
+    configuration::fresh_pair(&mut gui);
     press(&mut gui, "Normalize");
     let data = gui.state().state.normalized.clone().unwrap();
     let events = gui.state().state.provenance_log.len();
@@ -544,6 +543,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
     gui.get_by_label(crate::quantity::FIT_PAIRED);
+    surface::map_exposure(&gui.state().state);
     let mut tx = open_transmission(&gui);
     for gui in [&mut tx, &mut gui] {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Enter);
