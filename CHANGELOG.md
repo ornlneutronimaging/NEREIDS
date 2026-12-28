@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- MCP reports failed and empty maps during validation and processing. It rejects labels that would overwrite a density or uncertainty array.
 - MCP rejects conflicting flight paths in a manifest and isotope labels that disagree with the resonance data. A length in data or a scalar fit length can correct file metadata with a warning. Python checks the measured response against the dataset length. A calibrated length can differ from the nominal length.
 - The desktop asks before discarding changes to exposure, reference values
   and other project settings. Changing a value back still counts as an edit.

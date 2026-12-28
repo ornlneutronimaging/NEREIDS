@@ -277,6 +277,8 @@ pixel keeps its energy. The JSON field `results.energy_range_ev` spans
 retained bins. In single-spectrum exports, excluded observations also have
 NaN `transmission` and infinite `uncertainty`.
 
+Map validation, dry runs and processing return `status_counts` with fitted, failed, masked and unvisited pixel counts. Check the warnings even on success. A failed pixel gives `first_failure` with its zero-based detector row, column and message. The archive keeps individual messages in `fit_errors`. Choose labels that remain distinct after punctuation and non-ASCII characters become underscores.
+
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.
 

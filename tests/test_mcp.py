@@ -430,6 +430,9 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if not is_transmission:
             assert "Beam spectrum" in validation["warnings"][0]
+        if mode == "density_map":
+            from _mcp_map import check_map
+            check_map(tmp_path, config, arrays, is_transmission)
         if case == "counts_map":
             fit["isotopes"] = []
             path.write_text("---\n" + json.dumps(config) + "\n---\n")
@@ -576,6 +579,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["region_warning"].startswith("Omitted 1 missing transmission value.")
+    dry = workflow._process_density_map(tmp_path, manifest, None, None)
+    assert dry["region_warning"] == mapped["region_warning"] and dry["status_counts"] == mapped["status_counts"]
     clear = [[False] * 3]
     for key, expected in (("dead_pixels", [[False, False, True]]), ("detected_dead_pixels", [[False, True, False]])):
         config["data"][key] = clear

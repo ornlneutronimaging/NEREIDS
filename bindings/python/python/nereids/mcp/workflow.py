@@ -435,24 +435,46 @@ def _process_single_spectrum(base, manifest, output_dir, notes=None):
 
 def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
     args, names, path, input_kind, edges, fit_config, keep, crop, excluded = _inputs(base, manifest, True, max_pixels, notes)
+    keys = [_safe_npz_key(name) for name in names]
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"Choose distinct archive names for the density maps: {list(zip(names, keys))}.")
     data = args[0]
     result = fit_map(*args, excluded=excluded)
+    region = args[1].Region[0]
+
+    def crop_plane(plane):
+        return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
+
+    failed = result.failed
+    statuses = {"fitted": 0, **result.status_counts.as_dict(), "failed": int(failed.sum())}
+    statuses["masked"] -= result.status.size - crop_plane(result.status).size
+    warnings = list(getattr(result.provenance, "warnings", []))
+    outcome = dict(status_counts=statuses, warnings=warnings)
+    if result.region_warning:
+        outcome["region_warning"] = result.region_warning
+    if not statuses["fitted"]:
+        warnings.append("No pixels were fitted. Check the mask and selected region.")
+    errors = np.full(result.status.shape, "", dtype=object) if output_dir is not None else None
+    for y, x in zip(*np.nonzero(failed)):
+        try:
+            result.pixel(y, x)
+        except nereids.AnalysisError as exc:
+            if "first_failure" not in outcome:
+                outcome["first_failure"] = dict(row=int(y), column=int(x), message=str(exc))
+                warnings.append(f"Failed pixels: {statuses['failed']}. At row {y}, column {x}: {exc}")
+            if errors is None:
+                break
+            errors[y, x] = str(exc)
     energies, _ = _fit_observations(args, spatial=True)
+    if output_dir is None:
+        return outcome
     if result.domain_excluded.shape == energies.shape:
         energies[result.domain_excluded] = np.nan
-    if output_dir is None:
-        return {"warnings": getattr(result.provenance, "warnings", [])}
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_density_map.npz"
     groups = result.provenance.settings.spectrum.groups
     planes = {_role(name, groups): plane for name, plane in result.estimates.items()}
     converged = result.converged
-    errors = np.full(result.status.shape, "", dtype=object)
-    for pixel in zip(*np.nonzero(result.failed)):
-        try:
-            result.pixel(*pixel)
-        except nereids.AnalysisError as exc:
-            errors[pixel] = str(exc)
 
     def estimate(role, field="value"):
         if role not in planes:
@@ -499,7 +521,6 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         for p in zip(*np.nonzero(result.fitted)):
             roles[p] = [k for k, v in planes.items() if not v.determined[p]]
         arrays_to_save["undetermined_map"] = np.array([json.dumps(v) for v in roles.flat]).reshape(roles.shape)
-    region = args[1].Region[0]
     if result.estimates:
         estimates = list(result.estimates.values())
         arrays_to_save.update(parameter_names=np.array(list(result.estimates)),
@@ -512,18 +533,14 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
                                    result.unweighted & (result.degrees_of_freedom == 0)],
                                   [6, 0, e.bound.astype(int), 4, 7], default=5).astype(np.uint8) for e in estimates]))
 
-    def crop_plane(plane):
-        return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
-
     for key, plane in arrays_to_save.items():
         if isinstance(plane, np.ndarray) and plane.ndim >= 2:
             arrays_to_save[key] = crop_plane(plane)
     limit_counts = {name: int(crop_plane(e.at_limit).sum()) for name, e in result.estimates.items()}
     density_stats = []
-    for name, density_map, uncertainty_map in zip(
-        names, stack("Density", len(groups)), stack("Density", len(groups), "standard_error")
+    for name, key, density_map, uncertainty_map in zip(
+        names, keys, stack("Density", len(groups)), stack("Density", len(groups), "standard_error")
     ):
-        key = _safe_npz_key(name)
         density_arr = crop_plane(density_map)
         uncertainty_arr = crop_plane(uncertainty_map)
         arrays_to_save[f"density_{key}"] = density_arr
@@ -571,8 +588,6 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         else:
             stats.update(excluded_at_limit=0, excluded_undetermined=0)
     status = arrays_to_save["status"]
-    counts = result.status_counts.as_dict()
-    counts["masked"] -= result.status.size - status.size
     np.savez_compressed(result_npz, **arrays_to_save)
 
     provenance = result.provenance.as_dict()
@@ -581,13 +596,12 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         "provenance": provenance,
         **({"calibration_note": _policy["calibration_note"]} if result.provenance.calibration is not None else {}),
         "scattering_limit": provenance["scattering_limit"],
-        **({"warnings": provenance["warnings"]} if "warnings" in provenance else {}),
+        **outcome,
         "detected_count": result.detected_count,
         "exposure_source": result.exposure_source,
         "complete": result.complete,
         "threads_used": result.threads_used,
         "errors_scaled_by_residual_variance": result.unweighted,
-        "status_counts": counts,
         "input_kind": input_kind,
         "data_path": None if path is None else str(path),
         "output_npz": str(result_npz),
@@ -596,7 +610,7 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         "map_shape": list(status.shape),
         "n_converged": int(converged.sum()),
         "n_total": int(result.fitted.sum() + result.failed.sum()),
-        "n_failed": int(result.failed.sum()),
+        "n_failed": statuses["failed"],
         "density_maps": density_stats,
         "limit_counts": limit_counts,
         "crop": crop,
@@ -606,8 +620,6 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         summary["uniform_fallback_bins"] = int(np.nansum(result.uniform_fallback_bins))
     if result.region_fit is not None:
         summary["region_fit"] = _fit_errors(result.region_fit)
-    if result.region_warning:
-        summary["region_warning"] = result.region_warning
     if fit_param_stats:
         summary["fit_param_stats"] = fit_param_stats
     return summary
