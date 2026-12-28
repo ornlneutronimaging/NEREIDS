@@ -612,14 +612,70 @@ pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::App
         e.bound = nereids_analysis::Bound::Free;
         e.value = value;
     }
-    (
-        s,
-        nereids_core::units::EnergyScale {
-            t0_us: 2.,
-            flight_path_m: 10.1,
-        }
-        .energy_ev(405.),
-    )
+    let fitted = nereids_core::units::EnergyScale {
+        t0_us: 2.,
+        flight_path_m: 10.1,
+    };
+    let mut panel = crate::jobs::snapshot(&s)();
+    let report = |state: &mut crate::state::AppState, time| {
+        let fit = state.pixel_fit_result.as_mut().unwrap();
+        let r = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+        r.estimates
+            .iter_mut()
+            .find(|e| e.name == "time origin")
+            .unwrap()
+            .value = time;
+        let p = std::sync::Arc::make_mut(&mut r.provenance);
+        let start = nereids_core::units::EnergyScale::nominal(10.05);
+        p.calibration = Some(nereids_analysis::calibration::save(
+            &nereids_physics::calibration::Calibration::new(
+                start,
+                nereids_analysis::calibration::gaussian(10.05, 0., 0.).unwrap(),
+            ),
+        ));
+        p.settings.spectrum.energy_range_ev = Some((start.energy_ev(507.), start.energy_ev(433.)));
+    };
+    report(&mut panel, 2.);
+    panel.geometry.flight_path_m = Some(13.);
+    panel.guided_step = GuidedStep::Results;
+    let mut view = Harness::builder().build_ui_state(crate::guided::results::results_step, panel);
+    let markers = |ctx: &egui::Context| {
+        ctx.data(|d| {
+            d.get_temp::<(Option<(f64, f64)>, Option<nereids_analysis::Geometry>)>(egui::Id::new(
+                "spectrum markers",
+            ))
+            .unwrap()
+        })
+    };
+    let (lo, hi) = markers(&view.ctx).0.unwrap();
+    assert!(
+        (lo - fitted.energy_ev(507.)).abs() < 1e-12 && (hi - fitted.energy_ev(433.)).abs() < 1e-12
+    );
+    let id = egui::Id::new(("spectrum range", true));
+    let mut mem = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
+    let mut zoom = *mem.bounds();
+    zoom.expand_x(-zoom.width() * 0.1);
+    mem.set_bounds(zoom);
+    mem.store(&view.ctx, id);
+    report(view.state_mut(), 3.);
+    view.run_steps(2);
+    assert_eq!(
+        egui_plot::PlotMemory::load(&view.ctx, id)
+            .unwrap()
+            .bounds()
+            .range_x(),
+        zoom.range_x()
+    );
+    view.state_mut().analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
+    view.step();
+    let time =
+        nereids_analysis::detector_time(fitted.energy_ev(405.), markers(&view.ctx).1.unwrap())
+            .unwrap();
+    assert!((time - 406.).abs() < 1e-10);
+    view.state_mut().results_tab = 2;
+    view.step();
+    view.get_by_label_contains("Calibrated · flight path");
+    (s, fitted.energy_ev(405.))
 }
 
 pub(crate) fn replay_warning(mut s: crate::state::AppState) {

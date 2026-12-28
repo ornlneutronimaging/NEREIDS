@@ -18,7 +18,7 @@ pub use nereids_core::records::*;
 
 pub use axis::{
     Spacing, calibrated_energies, detector_time, display_energies, energy_grid, energy_scale,
-    fit_observations, fitted_energies, result_energies,
+    fit_geometries, fit_observations, fitted_energies, result_energies,
 };
 pub use dataset::{
     NormalizationResult, detected_mask, effective_pixel_mask, member_density, normalize,
