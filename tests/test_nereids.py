@@ -609,6 +609,7 @@ def test_load_resolution(tabulated, iron):
     dataset = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
     settings = engine.defaults.fit(dataset, [iron])
     settings.instrument = engine.measured_response(tabulated)
+    dataset.geometry.flight_path_m = 10.
     with pytest.raises(nr.AnalysisError, match="dataset.*10.1.*resolution.*10.0"):
         engine.predict_bins(dataset, [iron], settings)
 

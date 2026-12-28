@@ -90,6 +90,9 @@ def _load_isotopes(
         if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
             found = f"{nereids.element_symbol(data.z)}-{data.a}"
             raise ValueError(f"Requested {isotope}, but the resonance data contain {found}.")
+        for key, value in (("z", data.z), ("a", data.a)):
+            if key in entry and float(entry[key]) != value:
+                raise ValueError(f"Declared {key}={entry[key]}, but the resonance data contain {key}={value}.")
         name = str(isotope or f"{nereids.element_symbol(data.z)}-{data.a}")
         loaded.append((data, initial_density))
         names.append(name)
@@ -106,9 +109,12 @@ def _resolution_kwargs(base, resolution_config, fit=None, data_path=None, files=
         raise ValueError("resolution must be an object")
 
     path = options.get("flight_path_m")
-    correct = (data_path is not None or np.isscalar(path)) and resolution_config.get("flight_path_m") is None
+    if "calibration" in options and path is not None:
+        raise ValueError("With a calibration, use data.flight_path_m for a nominal length, not fit.flight_path_m.")
+    disabled = _normalise_kind(resolution_config.get("kind"), "") in {"none", "disabled", "false"}
+    correct = data_path is not None or np.isscalar(path)
     length = _flight_path({
-        "data": data_path, "resolution": resolution_config.get("flight_path_m"),
+        "data": data_path, "resolution": None if disabled else resolution_config.get("flight_path_m"),
         "fit": _parameter(path).start if path is not None else None,
         "nominal_path": options.get("nominal_path"),
     }, files, correct=correct, warnings=warnings)
@@ -311,7 +317,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     paths = {}
     if "flight_path_m" in arrays:
-        paths["NPZ"] = arrays["flight_path_m"][()]
+        value = arrays["flight_path_m"]
+        if value.size != 1 or value.dtype.kind not in "fiu":
+            raise ValueError(f"{path.name}: flight_path_m, shape {value.shape}, must contain one number.")
+        paths["NPZ"] = float(value.item())
     files = ()
     edges = _measured_edges(meta, arrays)
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
@@ -329,8 +338,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
                 raise ValueError("NeXus counts require measured time-bin edges.")
             nereids.require_matching_edges(edges, beam.tof_edges_us)
             for name, arm in (("NeXus sample", sample), ("NeXus open beam", beam)):
-                for group, value, single in arm._flight_paths:
-                    paths[f"{name} {group}"] = np.float32(value) if single else value
+                for group, value in arm._flight_paths:
+                    paths[f"{name} {group}"] = value
             values, other = sample.counts, beam.counts
             files = sample.dead_pixels, beam.dead_pixels
         else:

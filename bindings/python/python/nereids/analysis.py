@@ -540,12 +540,16 @@ def _flight_path(sources, files=None, *, correct=False, warnings=None):
     paths = explicit | (files or {})
     if not paths:
         return None
-    # Only a single-precision file value may differ by rounding.
-    length = float(max(paths.values(), key=lambda v: not isinstance(v, np.float32)))
-    if any(float(v) != float(np.float32(length) if isinstance(v, np.float32) else length)
-           for v in paths.values()):
+    def agree(values):
+        if not all(np.isfinite(v) for v in values):
+            return False
+        lo, hi = min(values), max(values)
+        return lo == hi or hi - lo < 1e-6 * max(abs(lo), abs(hi))
+
+    length = next(iter(paths.values()))
+    if not agree(paths.values()):
         details = ", ".join(f"{k} = {float(v)} m" for k, v in paths.items())
-        if not correct or len(set(explicit.values())) != 1:
+        if not correct or not agree(explicit.values()):
             raise _input(f"Conflicting flight paths (flight_path_m): {details}. Use one nominal length.")
         if warnings is not None:
             warnings.append(f"Overriding the file flight path: {details}. Using {length} m.")
@@ -564,7 +568,9 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
     if isinstance(pulse, dict):
         for params in (pulse.get("Measured") or pulse).values():
             if isinstance(params, dict) and "flight_path_m" in params:
-                _flight_path({"dataset": dataset.geometry.flight_path_m, "resolution": params.pop("flight_path_m")})
+                length = params.pop("flight_path_m")
+                if calibration is None:
+                    _flight_path({"dataset": dataset._data.flight_path_m, "resolution": length})
     for item in isotopes:
         group = item[0] if isinstance(item, tuple) else item
         if isinstance(group, _native.IsotopeGroup) and group.subset_info is not None:

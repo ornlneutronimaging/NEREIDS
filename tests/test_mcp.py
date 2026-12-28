@@ -436,7 +436,10 @@ def _check_manifest(tmp_path, case, monkeypatch):
             rejection = _check_refusal(path, "one density")
             assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
         if case == "counts":
-            np.savez(tmp_path / "measurement.npz", flight_path_m=10.1, **arrays)
+            for value in (["10.1"], [10., 10.1]):
+                np.savez(tmp_path / "measurement.npz", flight_path_m=value, **arrays)
+                _check_refusal(path, "flight_path_m, shape")
+            np.savez(tmp_path / "measurement.npz", flight_path_m=[10.1], **arrays)
             fixed = server.process_resonance_dataset(str(path))
             warning = fixed["results"]["warnings"][0]
             assert "NPZ = 10.1 m" in warning and "Using 10.0 m" in warning
