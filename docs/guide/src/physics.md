@@ -288,5 +288,5 @@ and section in a warning. Python emits a `UserWarning`.
 ## Further Reading
 
 - SAMMY User's Guide (ORNL/TM-9179/R8)
-- [ENDF-6 Formats Manual](https://www.nndc.bnl.gov/csewg/docs/endf-manual.pdf) (BNL-203218-2018-INRE)
+- [ENDF-6 Formats Manual](https://www.nndc.bnl.gov/endfdocs/ENDF-102-2018.pdf) (BNL-203218-2018-INRE)
 - [ENDF/B-VIII.0](https://doi.org/10.1016/j.nds.2018.02.001) (Nuclear Data Sheets, 2018)
