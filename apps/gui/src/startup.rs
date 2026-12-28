@@ -237,8 +237,9 @@ fn fits_embedded_project_in_both_panels() {
             .report
             .as_ref()
             .unwrap();
-        let reports = serde_json::to_vec(&[transmission.as_ref(), counts.as_ref()]).unwrap();
-        std::fs::write(path, reports).unwrap();
+        let reports = [transmission.as_ref(), counts.as_ref()]
+            .map(|r| crate::guided::result_widgets::fit_fields(r).unwrap());
+        std::fs::write(path, serde_json::to_vec(&reports).unwrap()).unwrap();
     }
     assert_eq!(result.expected_sample.len(), 16);
     assert_eq!(result.expected_open.len(), 16);

@@ -408,6 +408,18 @@ pub(crate) fn run_export_as(state: &mut AppState, number: usize) {
     }
 }
 
+pub(crate) fn fit_fields(
+    report: &nereids_analysis::FitReport,
+) -> std::io::Result<serde_json::Value> {
+    let mut fields = serde_json::to_value(report)?;
+    if report.provenance.calibration.is_some() {
+        fields["calibration_note"] = nereids_analysis::CALIBRATION_NOTE.into();
+    }
+    let energies = nereids_analysis::fitted_energies(report).map_err(std::io::Error::other)?;
+    fields["energies_ev"] = serde_json::to_value(energies)?;
+    Ok(fields)
+}
+
 fn export_fit(
     dir: &std::path::Path,
     stage: &std::path::Path,
@@ -416,12 +428,7 @@ fn export_fit(
     progress: &crate::jobs::Progress,
 ) -> std::io::Result<String> {
     let file = stage.join(name);
-    let mut fields = serde_json::to_value(report)?;
-    if report.provenance.calibration.is_some() {
-        fields["calibration_note"] = nereids_analysis::CALIBRATION_NOTE.into();
-    }
-    let energies = nereids_analysis::fitted_energies(report).map_err(std::io::Error::other)?;
-    fields["energies_ev"] = serde_json::to_value(energies)?;
+    let fields = fit_fields(report)?;
     std::fs::write(&file, serde_json::to_vec_pretty(&fields)?)?;
     progress.publish().map_err(std::io::Error::other)?;
     publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
