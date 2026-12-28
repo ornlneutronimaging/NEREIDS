@@ -1,6 +1,31 @@
 use super::*;
 use nereids_core::units::EnergyScale;
 
+pub(super) fn blank_geometry(source: &Gui) {
+    let mut gui = start();
+    let s = &mut gui.state_mut().state;
+    *s = crate::jobs::snapshot(&source.state().state)();
+    s.geometry = Default::default();
+    s.fit_energy_range = Some((1.75, 4.25));
+    gui.run_steps(3);
+    let check = |gui: &Gui, page, fitted| {
+        assert_eq!(gui.state().state.guided_step, page);
+        gui.ctx.data(|d| {
+            let (markers, _): ([Option<f64>; 2], Option<nereids_analysis::Geometry>) =
+                d.get_temp(egui::Id::new("spectrum markers")).unwrap();
+            let (_, _, curve): (f64, usize, bool) =
+                d.get_temp(egui::Id::new("spectrum grid")).unwrap();
+            assert_eq!(curve, fitted);
+            assert_eq!(markers, [Some(1.75), Some(4.25)], "{page:?}");
+        });
+    };
+    check(&gui, GuidedStep::Analyze, false);
+    press(&mut gui, "Fit pixel");
+    check(&gui, GuidedStep::Results, true);
+    step(&mut gui, GuidedStep::Analyze);
+    check(&gui, GuidedStep::Analyze, true);
+}
+
 fn load(gui: &mut Gui, root: &Path, energy: bool, path: f64) {
     let sample = root.join("transmission.tif");
     step(gui, GuidedStep::Load);

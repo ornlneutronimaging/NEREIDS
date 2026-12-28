@@ -766,6 +766,7 @@ pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {
         snapshot.spectrum_values = None;
     }
     step(gui, GuidedStep::Analyze);
+    calibrated_axis::blank_geometry(gui);
     press(gui, "Fit pixel");
     let state = &gui.state().state;
     let fit = state.pixel_fit_result.as_ref().unwrap();
