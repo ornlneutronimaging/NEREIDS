@@ -435,7 +435,6 @@ pub(crate) fn regional(mut s: crate::state::AppState, dir: &Path) {
     crate::guided::analyze::run(&mut s, crate::guided::analyze::Selection::Region);
     crate::jobs::wait(&mut s);
     super::configuration::region_revisit(&mut s);
-    s.set_counts_charge_ratio_override(Some(2.));
     crate::guided::normalize::normalize_data(&mut s);
     use FitInput::{NormalizedTransmission, RawCounts};
     for (step, input, value, beam) in [

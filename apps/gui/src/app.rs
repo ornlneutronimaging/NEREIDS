@@ -166,6 +166,7 @@ impl eframe::App for NereidsApp {
         });
         let before = input.then(|| crate::edits::before(&self.state)).flatten();
         let s = &self.state;
+        let input_mode = s.input_mode;
         let settings = (input
             && (!s.unsaved || s.is_saving)
             && (s.guided_step != crate::state::GuidedStep::Landing || s.periodic_table_open))
@@ -212,7 +213,10 @@ impl eframe::App for NereidsApp {
                     .filter(|_| ctx.text_edit_focused())
             });
         crate::edits::after(&mut self.state, before, editing);
-        if settings.is_some_and(|v| v != crate::project::settings(&self.state)) {
+        // Switching input kind starts a new project.
+        if self.state.input_mode == input_mode
+            && settings.is_some_and(|v| v != crate::project::settings(&self.state))
+        {
             self.state.unsaved = true;
             self.state.history.edited_during_save |= self.state.is_saving;
         }

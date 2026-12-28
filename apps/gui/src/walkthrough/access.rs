@@ -22,6 +22,8 @@ fn quit_confirmation() {
         #[cfg(any(target_os = "macos", windows))]
         assert_eq!(crate::quit::GUARDED.get(), ask);
     };
+    step(&mut gui, GuidedStep::Load);
+    combo(&mut gui, "Input kind", crate::quantity::PRE_NORMALIZED);
     close(&mut gui, false);
     gui.state_mut().state.guided_step = GuidedStep::Configure;
     gui.state_mut().state.geometry.flight_path_m = Some(10.);

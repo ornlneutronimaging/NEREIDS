@@ -161,6 +161,10 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
             page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
+    s.set_counts_charge_ratio_override(Some(2.));
+    let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
+    page.get_by_label("Normalize the data first.");
+    drop(page);
     s.rois = original;
 }
 
