@@ -44,11 +44,26 @@ def events():
     return str(DATA / "io/events.h5")
 
 
-def test_load_nexus_events(events):
+def test_load_nexus_events(events, tmp_path):
+    import h5py
+    import shutil
+
     with pytest.warns(UserWarning, match="Time-of-flight axis unit missing"):
         data = nr.load_nexus_events(events, 2, 1., 3., 1, 2)
     np.testing.assert_array_equal(data.counts, [[[1, 0]], [[0, 2]]])
     np.testing.assert_array_equal(data.tof_edges_us, [1., 2., 3.])
+    path = shutil.copy(events, tmp_path)
+    for value in (np.bytes_("12.5"), " 1.25e1 ", [b"12.5"]):
+        with h5py.File(path, "r+") as f:
+            f["entry"].attrs["flight_path_m"] = value
+        assert nr.probe_nexus(path).flight_path_m == 12.5
+        with pytest.warns(UserWarning, match="Time-of-flight axis unit missing"):
+            assert nr.load_nexus_events(path, 2, 1., 3., 1, 2).flight_path_m == 12.5
+    for value in ("NaN", np.bytes_("inf"), "10 20", ["10", "20"]):
+        with h5py.File(path, "r+") as f:
+            f["entry"].attrs["flight_path_m"] = value
+        with pytest.raises(ValueError, match=r"/entry.*flight_path_m.*one finite number"):
+            nr.probe_nexus(path)
 
 
 def test_load_nexus_bank_spectrum(events):

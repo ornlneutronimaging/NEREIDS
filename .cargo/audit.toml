@@ -2,7 +2,4 @@
 # Every ignore needs a reason and a revisit condition. Vulnerabilities that are
 # fixable in our tree are bumped (see Dependabot / cargo update), not ignored.
 [advisories]
-# The locked zbus 5.19.1 ignores unknown header fields. RustSec still lists
-# only 6.9.0 and later as patched. Remove this exception when the advisory
-# lists 5.19.1 and recheck before 0.4.0.
-ignore = ["RUSTSEC-2026-0724"]
+ignore = []

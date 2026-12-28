@@ -11,24 +11,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The MCP server rejects conflicting settings, including flight path, time
-  zero and isotope identity. Candidate 1 could give a wrong density without
-  a warning. Corrections to file values and unused settings produce warnings.
-  A calibrated length may differ from the nominal flight path.
+- MCP rejects conflicting values in a manifest, such as two flight paths
+  or time zeros. Flight paths that differ only by rounding are accepted.
+  Repeat affected fits from candidate 1, which could give a wrong density
+  without a warning.
+- MCP opens the exact manifest you name. Candidate 1 could silently use
+  another file in the same folder. Relative inputs and outputs use the
+  named file’s folder. The search order for directories stays the same.
+- MCP validation, dry runs and processing report unknown or misspelled
+  settings and most settings that have no effect. These produce a warning
+  or an error. Candidate 1 ignored many of them.
+- MCP switches require `true` or `false`. Candidate 1 read `"false"` as `true`.
+- MCP rejects duplicate JSON or YAML keys, conflicting names for an
+  isotope, different values for the same region or resonance under two
+  names, and requests to both fix and fit normalization.
+- MCP warns when `energies_ev`, `energy_grid` or `data.bin_edges_us` replace
+  file values and the difference exceeds rounding error. A calibrated
+  length may differ from the nominal flight path.
+- MCP also reads flight path, time origin, `unweighted` and `detect_pixels`
+  from NPZ files.
 - MCP validation reports why a spectrum fit stopped and any region warning.
   For maps, validation and processing report failed pixels and empty maps.
   Labels that would overwrite another density or uncertainty array are rejected.
-- MCP reference densities must be finite and nonnegative, with at least
-  one positive value. A named calibration file must contain a JSON object.
-- Python checks the flight path of a measured response and rejects unknown
-  nuclear library names when reading project inputs.
-- For transmission, Python rejects fixed settings that would shift the
-  input energies when the dataset lacks a flight path or time origin.
+- Reference calibration requires at least one positive density in all interfaces.
+- MCP rejects negative or nonfinite reference densities. A named calibration
+  file must contain a JSON object.
+- Python checks the flight path of a measured response.
+- A fixed flight path may differ from the recorded length by less than one part per million.
+- For transmission against energy, Python rejects fixed settings that would
+  shift the input energies when the dataset lacks a flight path or time origin.
+  Repeat these fits from candidate 1, which could give a wrong density silently.
+- Python rejects proton charges supplied as a single string. Pass two numbers.
+- NeXus readers accept a single number in `flight_path_m` as text and
+  report the attribute location if the text is invalid or has several values.
+- The Linux desktop uses zbus 5.19.1 to fix [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
 - Desktop saves verify and reuse unchanged image data when saving in the
   same folder, compress changes in parallel and show the percentage saved.
 - Spectra and residuals use the fitted time origin and flight path. The same
   energies are available in `fit.json`, Python fit reports and single-spectrum
   MCP archives. The fit window selects the original detector bins.
+- Results distinguishes file, input and calibrated geometry from starting values.
+- Resonance markers on the time axis follow the fitted geometry.
 - Map pixel curves and residuals require the original nuclear evaluations.
   Older projects without digests show a warning. Replaying a pixel with
   observations checks its fit statistic against the saved value.
@@ -71,8 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   matching raw measurements or gaps. Analyze previews the current data.
 - While a map pixel’s fit loads, the Fit tab previews its current spectrum
   if normalized data is available.
-  The marker scales down on small maps. The status bar explains warnings
-  and clears them after a successful refit.
+  The status bar explains warnings and clears them after a successful refit.
 - Desktop reference calibration uses all drawn regions, counting overlaps
   once and skipping masked pixels. Clear the regions to use a single pixel.
   The summary keeps the fitted selection. Clicking a pixel with regions
@@ -165,8 +187,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `project_path` and `save_progress`. Handle
   `IoError::Destination` for output errors. `NexusHistogramData` adds
   `flight_paths` for the lengths recorded in different groups.
+- Implement `nereids_io::project::SaveProgress` to track or cancel a save.
 - Use `nereids_analysis::fitted_energies` for the displayed spectrum and
   `result_energies` for the scale used to select bins.
+- `nereids_analysis::fit_geometries` returns the geometry for selecting bins and for displaying the fit.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
   `residual_variance` for transmission. Counts use `half_deviance` and
   `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.
@@ -1001,8 +1025,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 [0.3.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.1.8...v0.2.0
+[0.2.1]: https://github.com/ornlneutronimaging/NEREIDS/compare/007c05d5948d9be483de581df6235505f21dc2f0...v0.2.1
+[0.2.0]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.1.8...007c05d5948d9be483de581df6235505f21dc2f0
 [0.1.8]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/ornlneutronimaging/NEREIDS/compare/v0.1.5...v0.1.6

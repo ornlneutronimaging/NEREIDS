@@ -10,13 +10,18 @@ def check_lengths(tmp_path, path, mode, data, fit, iron, refuse):
     import h5py
 
     for key in ("flight_path_m", "tof_offset_ns"):
-        for bad in ("25.1", [25., 26.], h5py.Empty("f8")):
+        for bad in ("25.1 m", [25., 26.], h5py.Empty("f8")):
             with h5py.File(tmp_path / "beam.h5", "r+") as f:
                 f["entry"].attrs[key] = bad
             with pytest.raises((ValueError, OSError, RuntimeError), match=f"beam.h5.*{key}.*shape"):
                 workflow.nereids.load_nexus_histogram(str(tmp_path / "beam.h5"))
             with h5py.File(tmp_path / "beam.h5", "r+") as f:
                 del f["entry"].attrs[key]
+    with h5py.File(tmp_path / "beam.h5", "r+") as f:
+        f["entry"].attrs["flight_path_m"] = "25.1"
+    with pytest.warns(UserWarning):
+        arm = workflow.nereids.load_nexus_histogram(str(tmp_path / "beam.h5"))
+    assert arm._flight_paths == [("/entry", 25.1)]
     with h5py.File(tmp_path / "beam.h5", "r+") as f:
         f["entry"].attrs["flight_path_m"] = np.array([10.1], dtype=">f4")
         f["entry"].attrs["tof_offset_ns"] = [0.]

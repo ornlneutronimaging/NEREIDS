@@ -49,6 +49,21 @@ pub(crate) fn read_string_attr(
             "Failed to open attribute '{name}' (listed but unreadable): {e}"
         ))
     })?;
+    if !attr.is_scalar() {
+        return Err(IoError::InvalidParameter(format!(
+            "Expected a scalar string attribute '{name}'"
+        )));
+    }
+    string_value(&attr, name).map(Some)
+}
+
+fn string_value(attr: &hdf5::Attribute, name: &str) -> Result<String, IoError> {
+    fn read<T: hdf5::H5Type + std::fmt::Display>(attr: &hdf5::Attribute) -> hdf5::Result<String> {
+        attr.read_raw::<T>()?
+            .first()
+            .map(ToString::to_string)
+            .ok_or_else(|| "Empty string attribute".into())
+    }
     use hdf5::types::{FixedAscii, FixedUnicode, TypeDescriptor, VarLenAscii};
     let td = attr.dtype().and_then(|d| d.to_descriptor()).map_err(|e| {
         IoError::InvalidParameter(format!("Failed to inspect type of attribute '{name}': {e}"))
@@ -59,28 +74,10 @@ pub(crate) fn read_string_attr(
         ))
     };
     let value = match td {
-        TypeDescriptor::VarLenUnicode => attr
-            .read_scalar::<VarLenUnicode>()
-            .map_err(read_err)?
-            .as_str()
-            .to_string(),
-        TypeDescriptor::VarLenAscii => attr
-            .read_scalar::<VarLenAscii>()
-            .map_err(read_err)?
-            .as_str()
-            .to_string(),
-        TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) if n <= 1024 => match td {
-            TypeDescriptor::FixedAscii(_) => attr
-                .read_scalar::<FixedAscii<1024>>()
-                .map_err(read_err)?
-                .as_str()
-                .to_string(),
-            _ => attr
-                .read_scalar::<FixedUnicode<1024>>()
-                .map_err(read_err)?
-                .as_str()
-                .to_string(),
-        },
+        TypeDescriptor::VarLenUnicode => read::<VarLenUnicode>(attr),
+        TypeDescriptor::VarLenAscii => read::<VarLenAscii>(attr),
+        TypeDescriptor::FixedAscii(n) if n <= 1024 => read::<FixedAscii<1024>>(attr),
+        TypeDescriptor::FixedUnicode(n) if n <= 1024 => read::<FixedUnicode<1024>>(attr),
         TypeDescriptor::FixedAscii(n) | TypeDescriptor::FixedUnicode(n) => {
             return Err(IoError::InvalidParameter(format!(
                 "String attribute '{name}' is {n} bytes, exceeding the supported \
@@ -92,9 +89,9 @@ pub(crate) fn read_string_attr(
                 "Attribute '{name}' is not a string (stored as {other})"
             )));
         }
-    };
-    let value = value.trim_end_matches(['\0', ' ']).to_string();
-    Ok(Some(value))
+    }
+    .map_err(read_err)?;
+    Ok(value.trim_end_matches(['\0', ' ']).to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -633,8 +630,16 @@ fn read_f64_attr(group: &hdf5::Group, name: &str) -> Result<Option<f64>, IoError
     {
         return Ok(Some(*value));
     }
+    if name == "flight_path_m"
+        && attr.size() == 1
+        && let Ok(text) = string_value(&attr, name)
+        && let Ok(value) = text.trim().parse::<f64>()
+        && value.is_finite()
+    {
+        return Ok(Some(value));
+    }
     Err(IoError::InvalidParameter(format!(
-        "{}: {} attribute {name}, shape {:?}, must contain one number.",
+        "{}: {} attribute {name}, shape {:?}, must contain one finite number.",
         group.filename(),
         group.name(),
         attr.shape()
