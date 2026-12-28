@@ -11,41 +11,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The desktop asks before discarding edits to exposure, reference values and
-  other project settings. A save in progress no longer hides later edits.
-- On macOS, Quit now asks before discarding unsaved work or interrupting a
-  job. Windows also asks when a session is ending.
-- **Cancel** no longer waits for a detector response or further trial steps of the counts solver.
-- Normalize, Analyze and Results reuse the last three region spectra across page changes.
-- Fit and refit buttons wait for the same job to stop. Refit region requires a
-  drawn region. The fit target menu closes after keyboard or screen reader selection.
+- The desktop asks before discarding changes to exposure, reference values
+  and other project settings. Changing a value back still counts as an edit.
+  Changes during a save keep the project open and unsaved.
+- On macOS, Command-Q and Quit from the application or Dock menu ask before
+  discarding edits or interrupting a job. macOS and Windows also ask on
+  logout or shutdown. After the question, close NEREIDS and try again.
+- If a job finishes while **Close project?** is open, the desktop stays open.
+  The dialog explains when a save must finish and keeps **Cancel** focused
+  as the message disappears.
+- **Cancel** interrupts detector response construction, spectrum calculations,
+  retries and preparation of fits and maps. The desktop shows **Running** or
+  **Stopping** until the job ends and logs normal cancellations as information.
+  A stopped map keeps completed pixels. Select a pixel to inspect it again.
+- Region fits check that the sample and open beam have the same dimensions
+  before summing counts.
+- Normalize, Analyze and Results reuse the last three region spectra across
+  page changes. Changing the data, mask or exposure refreshes the preview.
+- Buttons that would restart a job wait for it to stop. Disabled refits and
+  repeat exports explain what to do. **Show log** stays available.
+  Draw a region in Analyze to enable **Refit region**. **Fit target** closes
+  after a keyboard or screen reader selection.
+- The reference temperature hint wraps in Set up. The exposure ratio has its
+  own row in Expert mode so the hint remains readable with Large text.
 - Narrowing the fit window or zooming in could freeze the desktop while
   drawing dashed or dotted curves far outside the plot.
-- Desktop reference calibration uses the drawn regions, falling back to the
-  selected pixel only when no region is drawn. It holds the entered Moderator
-  shape unless **Also fit the pulse shape** is selected.
-- If you click a pixel while regions are drawn, Analyze now says
-  “Calibration uses all drawn regions.”
-- Oversized Moderator trials can stop before evaluating millions of bin
-  probabilities. The response size limit is unchanged.
-- The desktop labels each density error and keeps it on one line.
-  It names the refit target, records the exposure ratio, identifies the build,
-  flags missing time units and explains how to resolve missing charges and
-  pre-origin limits.
+- Analyze and Results open spectra on the current and saved fit windows,
+  respectively, in energy or time. **Full range** shows the entire axis.
+  Each page keeps its horizontal zoom when you change pixels.
+- Results keeps the fitted pixel or region, measurements and estimates after
+  selection changes, normalization and reopening. Excluded counts show
+  matching raw measurements or gaps. Analyze previews the current data.
+- While a map report loads, Results shows the selected pixel’s current data.
+  The marker scales down on small maps. The status bar explains warnings
+  and clears them after a successful refit.
+- Desktop reference calibration uses all drawn regions, counting overlaps
+  once and skipping masked pixels. Clear the regions to use a single pixel.
+  The summary keeps the fitted selection. Clicking a pixel with regions
+  present shows “Calibration uses all drawn regions.”
+- Desktop Moderator calibration holds the entered shape unless **Also fit
+  the pulse shape** is selected. A repeat calibration uses the displayed
+  shape and energy window. Oversized trials are rejected sooner without
+  changing the response size limit.
+- When an edit clears a calibration, the notice shows the old and new flight
+  path and time origin rounded as in the summary. Region and geometry warnings
+  can appear together. Editing a pulse width keeps focus on that field.
+  Undo separates edits to different fields. Hiding the fit window and
+  editing its limits are separate undo steps.
+- The desktop labels each density error and keeps it on one line. It names
+  the refit target, records the sample-to-open-beam exposure ratio, identifies
+  the build, flags missing time units and explains how to resolve missing
+  charges and pre-origin limits.
 - The Python and MCP warning for a missing NeXus time-of-flight unit now reads
   “Time-of-flight axis unit missing. Read as nanoseconds.”
-- The desktop distinguishes a loading map spectrum from a missing report,
-  scales the pixel marker and explains warnings in the status bar.
-- Analyze and Results open spectra on the fit window in energy and time,
-  with a button to show the full range.
-- Moderator response construction and transmission source sampling check
-  for cancellation. The desktop shows running and stopping jobs and logs
-  normal cancellations as information.
-- When an edit clears a reference calibration, the desktop rounds the flight
-  path and time origin in the notice to match the calibration summary.
-  It reports region changes alongside other fit changes.
-- Desktop results keep the fitted pixel or region with its curve and estimates
-  after selection edits and project reloads.
+
+### Known issues
+
+- On Linux, a local message with an unknown header field can interrupt screen
+  reader access until restart. **Open log folder** may open the folder without
+  selecting the log. Try again. Fits and project files do not use this connection.
 
 ### Reproducing a fit
 
@@ -101,13 +125,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   for predictions and `nereids.doppler_broaden(energies, data, temperature_k)`
   per isotope with resonance data. Rust replaces `nereids-fitting` and
   `nereids-pipeline` with `nereids-analysis`, `nereids-counts` and `nereids-transmission`.
-- Rust callers using `FitControl` struct literals must supply `stop`.
+- Rust callers using struct literals must supply `FitControl.stop` and
+  `SpectrumSettings.calibrate_moderator` in their respective structs.
+  `fit`, `calibrate`, `map` and `map_with_region` accept a progress callback
+  or `RunControl`. Once a stop check returns true, it must stay true.
+  The previous calibration in `nereids_analysis::calibrate`
+  can be a `calibration::Prior` or an `Option<&Calibration>`.
+- Pass a stop check as the last argument to `predict_pixel`,
+  `replay_counts_at_level`, `replay_with_support`,
   `DetectorQuadrature::translated_response`, `Resolution::stencil_response`
-  and `Resolution::stencil_quadrature` take a stop check as their last argument.
-  Use `&|| false` if cancellation is unnecessary. Pass `(level, order)` as a
-  pair to `stencil_quadrature`.
-  `nereids_analysis::calibrate` accepts the previous calibration as
-  `nereids_analysis::calibration::Prior` or, as before, `Option<&Calibration>`.
+  and `Resolution::stencil_quadrature`. Use `&|| false` to run without
+  cancellation. Pass `(level, order)` together to `stencil_quadrature`.
+  The new `doppler::broaden_with_stop` also takes a final stop check and
+  returns `Ok(None)` on cancellation. `doppler::broaden` keeps its signature.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
   `residual_variance` for transmission. Counts use `half_deviance` and
   `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.
