@@ -755,16 +755,17 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 
 def _check_reference_density():
-    edges = [99., 100., 101.]
+    from _mcp_values import check_reference
     reference = [dict(IRON, initial_density=.00015)]
     geometry = dict(t0_us=[0., -.2, .2], flight_path_m=10., resolution="none", temperature_k=0.)
     for tool, args, config in [
-        (server.calibrate_counts, ([100, 100], [100, 100], edges), dict(geometry, c=1.)),
+        (server.calibrate_counts, ([100, 100], [100, 100], [99., 100., 101.]), dict(geometry, c=1.)),
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
         with pytest.raises(ValueError, match="fit.*10.0.*resolution.*10.1"):
             tool(*args, reference, dict(config, resolution=dict(kind="gaussian", flight_path_m=10.1)))
         expected = tool(*args, reference, config)
+        check_reference(tool, args, config, IRON, expected)
         assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
         options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)
         assert tool(*args, reference, options) == expected
@@ -773,7 +774,7 @@ def _check_reference_density():
                 with pytest.raises(server.nereids.AnalysisError, match="Measured detector") as exc:
                     tool(*args, reference, dict(config, energies=energies))
                 assert exc.value.kind == "Input"
-            for extra in (dict(bin_edges_us=edges), dict(bin_edges_us=edges, energies=None)):
+            for extra in (dict(bin_edges_us=args[2]), dict(bin_edges_us=args[2], energies=None)):
                 with pytest.raises(TypeError, match="bin_edges_us"):
                     tool(*args, reference, config | extra)
             del config["t0_us"]

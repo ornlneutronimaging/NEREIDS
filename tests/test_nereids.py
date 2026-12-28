@@ -622,11 +622,15 @@ def test_load_resolution(tabulated, iron):
         engine.predict_bins(dataset, [iron], settings)
 
     rounded = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E,
-                                          flight_path_m=float(np.float32(10.1)), t0_us=0.)
+                                          flight_path_m=float(np.float32(10.1)), t0_us=1000.)
     settings.instrument = "None"
     settings.spectrum.temperature = engine.Param.fixed(0.)
     settings.flight_path_m = engine.Param.fixed(10.1)
     assert np.isfinite(engine.predict_bins(rounded, [iron], settings)).all()
+    settings.time_zero_us = engine.Param.fixed(1000.0005)
+    with pytest.raises(nr.AnalysisError, match="dataset time origin"):
+        engine.predict_bins(rounded, [iron], settings)
+    settings.time_zero_us = engine.Param.fixed(1000.)
     settings.flight_path_m = engine.Param.fixed(10.10002)
     with pytest.raises(nr.AnalysisError, match="dataset flight path"):
         engine.predict_bins(rounded, [iron], settings)

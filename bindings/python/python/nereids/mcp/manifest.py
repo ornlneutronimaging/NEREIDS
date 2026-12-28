@@ -170,7 +170,7 @@ def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     }
 
 
-def _one(declared, files=None, warnings=None, default=None):
+def _one(declared, files=None, warnings=None, default=None, *, exact=False):
     """Compare declarations before applying a documented file override."""
     values = {k: v for k, v in declared.items() if v is not None}
     known = {k: v for k, v in (files or {}).items() if v is not None}
@@ -184,7 +184,7 @@ def _one(declared, files=None, warnings=None, default=None):
         pair = f"{source} = {chosen}, {key} = {other}"
         if a.shape == b.shape and a.dtype.kind in "bfiu" and b.dtype.kind in "bfiu":
             differ = a != b
-            if "f" in (a.dtype.kind, b.dtype.kind):
+            if not exact and "f" in (a.dtype.kind, b.dtype.kind):
                 differ &= ~(abs(a - b) < 1e-6 * np.maximum(abs(a), abs(b)))
             if not np.any(differ):
                 continue
@@ -243,6 +243,8 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
         raise ValueError("workflow fit/fitting section must be an object")
     if isinstance(fit.get("calibration"), str):
         record = json.loads((base / fit["calibration"]).read_text())
+        if not isinstance(record, dict):
+            raise ValueError(f"Calibration file {fit['calibration']} must contain a JSON object.")
         return {**fit, "calibration": record}
     return fit
 

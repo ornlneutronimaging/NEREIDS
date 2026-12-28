@@ -429,7 +429,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     t0 = options.get("t0_us")
     time = _one({"data.delay_us": meta.get("delay_us"), "fit.nominal_time": options.get("nominal_time"),
                  "fit.t0_us": _parameter(t0).start if t0 is not None else None},
-                {"NPZ.delay_us": scalar("delay_us"), "NPZ.t0_us": scalar("t0_us")}, warnings)
+                {"NPZ.delay_us": scalar("delay_us"), "NPZ.t0_us": scalar("t0_us")}, warnings, exact=True)
     if options.get("calibration") is not None:
         options["nominal_time"] = time
     else:

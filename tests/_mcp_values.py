@@ -1,6 +1,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from nereids.mcp import server
 
@@ -29,6 +30,9 @@ def check_values(root, iron):
         assert report["warnings"] == run["validation_warnings"]
         return report["warnings"]
 
+    for value in (None, [], 3):
+        (root / "scale.json").write_text(json.dumps(value))
+        check(dict(base, fit=dict(fit, calibration="scale.json")), "scale.json", "object")
     same = dict(fit, isotopes=[iron], c=1., t0_us=0., bin_edges_us=edges)
     check(dict(base, input=data, fit=same, fitting=same))
     check(dict(base, fit=dict(fit, detect_pixels=None, calibration=None, t0_us=None), groups=None))
@@ -37,6 +41,7 @@ def check_values(root, iron):
     notes = check(unused)
     assert [w for w in notes if w.startswith("Not used")] == ["Not used: data.dealy_us, memo, resolution.flight_pat_m"]
     check(dict(base, fit=dict(fit, t0_us=.5)), "delay_us", "t0_us", "0.5")
+    check(dict(base, data=dict(data, delay_us=1000.), fit=dict(fit, t0_us=1000.0005)), "delay_us", "t0_us")
     check(dict(base, fit=dict(fit, c=2.)), "pc_ratio", "fit.c")
     check(dict(base, data=dict(data, detect_pixels=True), fit=dict(fit, detect_pixels=False)),
           "data.detect_pixels", "fit.detect_pixels")
@@ -62,3 +67,17 @@ def check_values(root, iron):
     check(dict(base, data=dict(points, unweighted=False)))
     result = server.process_resonance_dataset(str(path))["results"]
     assert result["energy_range_ev"] == [51., 52.]
+
+
+def check_reference(tool, args, config, iron, expected):
+    for value in (None, "0.001", False, np.inf):
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [dict(iron, initial_density=value)], config)
+        group = dict(name="Fe", members=[dict(iron, fraction=1.)], density=value)
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [], dict(config, groups=[group]))
+    alias = dict(iron, initial_density=None, density=.00015)
+    assert tool(*args, [alias], config) == expected
+    zero = dict(iron, isotope="Fe-57")
+    mixture = tool(*args, [alias, zero], config)
+    assert mixture == tool(*args, [alias, dict(zero, initial_density=None, density=0)], config)

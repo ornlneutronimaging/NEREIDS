@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 try:
@@ -42,8 +43,10 @@ def _isotope_key(z: int, a: int) -> str:
 def _reference_options(isotopes, config):
     options = dict(config)
     for component in [*isotopes, *options.get("groups", [])]:
-        if not isinstance(component, dict) or not {"initial_density", "density"}.intersection(component):
-            raise ValueError("each reference isotope or group requires initial_density or density in atoms/barn")
+        fields = component if isinstance(component, dict) else {}
+        values = [fields[k] for k in ("initial_density", "density") if fields.get(k) is not None]
+        if not values or any(type(v) not in (int, float) or not math.isfinite(v) for v in values):
+            raise ValueError("each reference isotope or group requires a finite number for initial_density or density in atoms/barn")
     components, _ = _components({"groups": options.pop("groups", []), "library": options.pop("library", None)},
                                 isotopes, Path.cwd(), options)
     resolution = options.pop("resolution", None)
