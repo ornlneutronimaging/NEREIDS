@@ -398,18 +398,33 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
     if let Some(v) = omitted {
         ui.label(format!("Maximum omitted pulse fraction   {v:.6e}"));
     }
+    if p.axis.unit == nereids_io::spectrum::SpectrumUnit::EnergyEv {
+        ui.label(format!(
+            "File geometry · {}",
+            crate::notice::geometry(p.geometry)
+        ));
+    } else if p.calibration.is_none() {
+        ui.label(format!(
+            "Input geometry · {}",
+            crate::notice::geometry(p.geometry)
+        ));
+    }
+    if let Some(c) = &p.calibration {
+        ui.label(format!(
+            "Calibrated · {}",
+            crate::notice::geometry(nereids_analysis::Geometry {
+                flight_path_m: Some(c.flight_path_m),
+                time_zero_us: Some(c.time_zero_us)
+            })
+        ));
+    }
     ui.label("Starting values");
-    for (quantity, value) in [
-        (q::PATH, p.geometry.flight_path_m),
-        (q::ORIGIN, p.geometry.time_zero_us),
-        (
-            q::TEMPERATURE,
-            settings.spectrum.temperature.map(|t| t.start()),
-        ),
-    ] {
-        if let Some(value) = value {
-            ui.label(format!("{}   {}", quantity.name, quantity.with_unit(value)));
-        }
+    if let Some(t) = settings.spectrum.temperature {
+        ui.label(format!(
+            "{}   {}",
+            q::TEMPERATURE.name,
+            q::TEMPERATURE.with_unit(t.start())
+        ));
     }
     for group in &settings.spectrum.groups {
         ui.label(format!(

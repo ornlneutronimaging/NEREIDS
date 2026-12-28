@@ -39,12 +39,10 @@ enum ImageToolStripCenter {
 struct DraggedResonanceRuler {
     label: String,
     color: egui::Color32,
-    axis_x: f64,
     energy_ev: f64,
 }
 
 struct TickCandidate {
-    axis_x: f64,
     energy_ev: f64,
     x_pos: f32,
 }
