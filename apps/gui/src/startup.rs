@@ -719,7 +719,7 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     assert!(!note.detail.contains(crate::quantity::FIT_PAIRED));
     let err = inspect(&mut reopened, 0, 0).unwrap_err();
     assert!(err.to_string().contains("original inputs"));
-    old.sample_data.as_mut().unwrap()[[0, 0, 0]] -= 0.5;
+    Arc::make_mut(old.sample_data.as_mut().unwrap())[[0, 0, 0]] -= 0.5;
     nereids_io::project::save_project(&path, &old).unwrap();
     crate::project::load_project_from_path(&mut reopened, &path);
     crate::jobs::wait(&mut reopened);
