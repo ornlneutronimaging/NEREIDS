@@ -169,6 +169,8 @@ class Dataset(_DatasetFields):
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
+        if proton_charges is not None:
+            proton_charges = tuple(float(charge) for charge in proton_charges)
         self.__dict__["_data"] = _native._Dataset(
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),

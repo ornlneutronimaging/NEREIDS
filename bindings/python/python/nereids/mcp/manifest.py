@@ -197,6 +197,30 @@ def _one(declared, files=None, warnings=None, default=None, *, exact=False):
     return chosen
 
 
+def _archive(name, read, replacement, warnings):
+    """An invalid archive field is dispensable only with an explicit replacement."""
+    try:
+        return read()
+    except ValueError as error:
+        if replacement is None:
+            raise
+        warnings.append(f"Discarded invalid {name} in favour of the manifest. {error}")
+        return None
+
+
+def _measured_edges(data, fit, recorded, warnings):
+    explicit = data.get("bin_edges_us")
+    hint = fit.pop("bin_edges_us", None)
+    _one({"data.bin_edges_us": explicit, "fit.bin_edges_us": hint})
+    edges = _one({"data.bin_edges_us": explicit}, recorded, warnings, exact=True)
+    if edges is None and hint is not None:
+        warnings.append("Ignored fit.bin_edges_us. Supply measured edges in data.bin_edges_us.")
+    elif explicit is None and hint is not None and not np.array_equal(edges, hint):
+        source = next(k for k, v in recorded.items() if v is not None)
+        warnings.append(f"Using {source} instead of fit.bin_edges_us. Correct the measured edges with data.bin_edges_us.")
+    return _validate_array("bin_edges_us", edges, ndim=1) if edges is not None else None
+
+
 def _aliases(config, *keys, default=None):
     return _one({k: config.get(k) for k in keys}, default=default)
 
@@ -351,18 +375,30 @@ def _load_energy_grid(base, data, arrays, size, edges, fit, warnings):
     key = key or "energies_ev"
     path = _resolve_path(base, grid.get("path"))
     files = {f"file.{key}": arrays.get(key), "energy_grid.path": np.loadtxt(path) if path else None}
-    tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
-    start = _one({"grid.start_ev": grid.get("start_ev"), "data.start": data.get("energy_max_ev" if tiff else "energy_min_ev")})
-    stop = _one({"grid.stop_ev": grid.get("stop_ev"), "data.stop": data.get("energy_min_ev" if tiff else "energy_max_ev")})
     explicit = {"data.energies_ev": data.get("energies_ev"), "fit.energies_ev": fit.get("energies_ev")}
+    start, stop = grid.get("start_ev"), grid.get("stop_ev")
+    if edges is None and all(v is None for v in (*files.values(), *explicit.values())):
+        tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
+        start = _one({"grid.start_ev": start, "data.start": data.get("energy_max_ev" if tiff else "energy_min_ev")})
+        stop = _one({"grid.stop_ev": stop, "data.stop": data.get("energy_min_ev" if tiff else "energy_max_ev")})
     if start is not None and stop is not None:
         n = _one({"grid.n_points": grid.get("n_points"), "data.n_points": data.get("n_points")}, default=size)
         start, stop = float(start), float(stop)
         values = nereids.analysis.energy_grid(min(start, stop), max(start, stop), int(n))
         explicit["energy_grid"] = values if start < stop else values[::-1]
+    correction = _one(explicit)
+    if correction is not None:
+        correction = _validate_array("energies", correction, ndim=1)
+        for source, column in files.items():
+            if column is None:
+                continue
+            recorded = _archive(source, lambda: _validate_array(source, column, ndim=1), correction, warnings)
+            files[source] = recorded
+            if recorded is not None and recorded.size > 1 and (correction[0] < correction[-1]) != (recorded[0] < recorded[-1]):
+                raise ValueError(f"Keep energies in the same order as {source}.")
     energies = _one(explicit, files, warnings)
     if energies is not None:
         return _validate_array("energies", energies, ndim=1)
-    if edges is not None and not grid:
+    if edges is not None:
         return None
     raise ValueError("energy grid is required: provide energies_ev in the data file or energy_grid with start_ev, stop_ev, and n_points")
