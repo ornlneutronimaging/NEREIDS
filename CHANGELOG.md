@@ -15,30 +15,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and other project settings. Changing a value back still counts as an edit.
   Changes during a save keep the project open and unsaved.
 - On macOS, Command-Q and Quit from the application or Dock menu ask before
-  discarding edits or interrupting a job. macOS and Windows also ask on
-  logout or shutdown. After the question, close NEREIDS and try again.
-- If a job finishes while **Close project?** is open, the desktop stays open.
-  The dialog explains when a save must finish and keeps **Cancel** focused
-  as the message disappears.
+  discarding edits or interrupting a job. This also applies if macOS or Windows
+  requests a quit during logout or shutdown. After the prompt, close NEREIDS
+  and try again. We have not tested a real logout.
+- Switching input kind on an empty project no longer prompts you to save.
+  If an ordinary save succeeds with no further edits, **Close project?**
+  closes without quitting. **Cancel** keeps focus when the wait message clears.
 - **Cancel** interrupts detector response construction, spectrum calculations,
-  retries and preparation of fits and maps. The desktop shows **Running** or
-  **Stopping** until the job ends and logs normal cancellations as information.
-  A stopped map keeps completed pixels. Select a pixel to inspect it again.
+  retries and preparation of fits and maps. The desktop logs cancelled
+  calculations as information and shows **Stopping** until the job ends.
+  It discards a cancelled map and keeps any previous map. Python and Rust
+  can return the completed pixels.
 - Region fits check that the sample and open beam have the same dimensions
   before summing counts.
 - Normalize, Analyze and Results reuse the last three region spectra across
-  page changes. Changing the data, mask or exposure refreshes the preview.
+  page changes. After changing exposure, run Normalize to restore the preview.
 - Buttons that would restart a job wait for it to stop. Disabled refits and
   repeat exports explain what to do. **Show log** stays available.
-  Draw a region in Analyze to enable **Refit region**. **Fit target** closes
-  after a keyboard or screen reader selection.
+  **Refit region** points to Normalize first if needed, then to Analyze to
+  draw a missing region. **Fit target** closes after a keyboard or screen
+  reader selection.
 - The reference temperature hint wraps in Set up. The exposure ratio has its
   own row in Expert mode so the hint remains readable with Large text.
 - Narrowing the fit window or zooming in could freeze the desktop while
   drawing dashed or dotted curves far outside the plot.
 - Analyze and Results open spectra on the current and saved fit windows,
   respectively, in energy or time. **Full range** shows the entire axis.
-  Each page keeps its horizontal zoom when you change pixels.
+  Changing pixels preserves horizontal zoom if the displayed limits stay the same.
 - Results keeps the fitted pixel or region, measurements and estimates after
   selection changes, normalization and reopening. Excluded counts show
   matching raw measurements or gaps. Analyze previews the current data.
@@ -53,11 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the pulse shape** is selected. A repeat calibration uses the displayed
   shape and energy window. Oversized trials are rejected sooner without
   changing the response size limit.
-- When an edit clears a calibration, the notice shows the old and new flight
-  path and time origin rounded as in the summary. Region and geometry warnings
-  can appear together. Editing a pulse width keeps focus on that field.
-  Undo separates edits to different fields. Hiding the fit window and
-  editing its limits are separate undo steps.
+- When an edit clears a calibration, the notice rounds the flight path and
+  time origin for display. Region and geometry warnings can appear together.
+  Editing a pulse width keeps focus on that field. Undo separates editing
+  a fit window limit from turning the window off.
 - The desktop labels each density error and keeps it on one line. It names
   the refit target, records the sample-to-open-beam exposure ratio, identifies
   the build, flags missing time units and explains how to resolve missing
