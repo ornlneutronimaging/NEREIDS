@@ -180,6 +180,11 @@ class _Fields(dict):
         if unused := sorted(self.unused()):
             raise ValueError("Not used: " + ", ".join(unused))
 
+    def ignore(self, *keys):
+        for key in keys:
+            if dict.get(self, key) is not None:
+                self.read.pop(key, None)
+
 
 def _present(fields):
     """Keep tracking reads when null entries are treated as absent."""
@@ -187,7 +192,6 @@ def _present(fields):
     if isinstance(fields, _Fields):
         values = _Fields(values)
         values.read = fields.read
-        values.read.update(dict.fromkeys(fields.keys() - values.keys()))
     return values
 
 
@@ -328,6 +332,13 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
     return fit
 
 
+def _nuclide(label):
+    text = str(label).strip()
+    if match := re.fullmatch(r"(\d+)-?([a-zA-Z]+)", text):
+        text = f"{match[2]}-{match[1]}"
+    return nereids.parse_isotope_str(re.sub(r"^([a-zA-Z]+)(\d+)$", r"\1-\2", text))
+
+
 def _get_isotope_entries(config: dict[str, Any], frontmatter: dict[str, Any]) -> list[Any]:
     entries = _aliases(config, "isotopes", "nuclides")
     if entries is None and config.get("isotope") is not None:
@@ -432,11 +443,14 @@ def _load_energy_grid(base, data, arrays, size, edges, fit, warnings):
     path = _resolve_path(base, grid.get("path"))
     files = {f"file.{key}": arrays.get(key), "energy_grid.path": np.loadtxt(path) if path else None}
     explicit = {"data.energies_ev": data.get("energies_ev"), "fit.energies_ev": fit.get("energies_ev")}
-    start, stop = grid.get("start_ev"), grid.get("stop_ev")
+    start = stop = None
     if edges is None and all(v is None for v in (*files.values(), *explicit.values())):
         tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
-        start = _one({"grid.start_ev": start, "data.start": data.get("energy_max_ev" if tiff else "energy_min_ev")})
-        stop = _one({"grid.stop_ev": stop, "data.stop": data.get("energy_min_ev" if tiff else "energy_max_ev")})
+        first, last = ("energy_max_ev", "energy_min_ev") if tiff else ("energy_min_ev", "energy_max_ev")
+        start = _one({"energy_grid.start_ev": grid.get("start_ev"), f"data.{first}": data.get(first)})
+        stop = _one({"energy_grid.stop_ev": grid.get("stop_ev"), f"data.{last}": data.get(last)})
+    elif dict.get(grid, "start_ev") is not None and dict.get(grid, "stop_ev") is not None:
+        start, stop = grid["start_ev"], grid["stop_ev"]
     if start is not None and stop is not None:
         n = _one({"grid.n_points": grid.get("n_points"), "data.n_points": data.get("n_points")}, default=size)
         start, stop = float(start), float(stop)

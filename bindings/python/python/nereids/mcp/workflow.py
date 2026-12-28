@@ -8,7 +8,7 @@ import numpy as np
 import nereids
 from nereids.analysis import SpectrumData, _flight_path, _json, _policy, defaults, fit, map as fit_map
 from .._adapters import _role
-from .settings import _parameter, detector_selection, inputs
+from .settings import _parameter, check_options, detector_selection, inputs, ratio
 
 from .manifest import (
     _Fields,
@@ -20,6 +20,7 @@ from .manifest import (
     _get_data_config,
     _get_fit_config,
     _get_isotope_entries,
+    _nuclide,
     _load_energy_grid,
     _aliases,
     _one,
@@ -46,23 +47,24 @@ def _load_isotopes(
 
     for raw_entry in entries:
         entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else _present(raw_entry)
-        isotope = entry.get("isotope") or entry.get("name")
+        isotope, label = entry.get("isotope"), entry.get("name")
+        isotope = isotope or label
+        parsed = nereids.parse_isotope_str(str(isotope))
         # Validate any density on a member, but only the group's density enters the fit.
-        initial_density = float(_aliases(dict(entry) if member else entry, "initial_density", "density", default=defaults.density))
+        initial_density = float(_aliases(entry, "initial_density", "density", default=defaults.density))
+        if member and isinstance(entry, _Fields):
+            entry.ignore("initial_density", "density")
         synthetic = _aliases(entry, "synthetic_resonance", "resonance_data")
         endf_file = _aliases(entry, "endf_file", "endf_path")
         _one({"synthetic_resonance": synthetic, "endf_file": endf_file})
         if synthetic is not None:
             spec = _present(synthetic)
-            if isotope and ("z" not in spec or "a" not in spec):
-                parsed = nereids.parse_isotope_str(str(isotope))
-                if parsed is not None:
-                    spec.setdefault("z", parsed[0])
-                    spec.setdefault("a", parsed[1])
-            resonances = spec.get("resonances")
-            if resonances is None:
-                resonance = spec.get("resonance")
-                resonances = [resonance] if resonance is not None else None
+            if parsed is not None:
+                spec.setdefault("z", parsed[0])
+                spec.setdefault("a", parsed[1])
+            single = spec.get("resonance")
+            resonances = _one({"resonances": spec.get("resonances"),
+                               "resonance": [single] if single is not None else None}, exact=True)
             if resonances is None:
                 raise ValueError(f"synthetic isotope {isotope!r} needs resonances")
             data = nereids.create_resonance_data(
@@ -80,9 +82,6 @@ def _load_isotopes(
                 raise FileNotFoundError(f"ENDF file not found for {isotope}: {path}")
             data = nereids.load_endf_file(str(path))
         else:
-            parsed = None
-            if isotope:
-                parsed = nereids.parse_isotope_str(str(isotope))
             if parsed is None and "z" in entry and "a" in entry:
                 parsed = (int(entry["z"]), int(entry["a"]))
             if parsed is None:
@@ -92,12 +91,12 @@ def _load_isotopes(
                 )
             data = nereids.load_endf(parsed[0], parsed[1], library=entry.get("library", default_library))
 
-        if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
-            found = f"{nereids.element_symbol(data.z)}-{data.a}"
-            if str(isotope).casefold() != found.replace("-", "").casefold():
-                raise ValueError(f"Requested {isotope}, but the resonance data contain {found}.")
+        for requested in (isotope, label):
+            if _nuclide(requested) not in (None, (data.z, data.a)):
+                found = f"{nereids.element_symbol(data.z)}-{data.a}"
+                raise ValueError(f"Requested {requested}, but the resonance data contain {found}.")
         for key, value in (("z", data.z), ("a", data.a)):
-            if key in entry and float(entry[key]) != value:
+            if entry.get(key) is not None and float(entry[key]) != value:
                 raise ValueError(f"Declared {key}={entry[key]}, but the resonance data contain {key}={value}.")
         name = str(isotope or f"{nereids.element_symbol(data.z)}-{data.a}")
         loaded.append((data, initial_density))
@@ -296,7 +295,7 @@ def _pixel_masks(base, meta, arrays, options, files, shape, warnings):
     path = _resolve_path(base, meta.get("mask_path"))
     user = mask({"data.pixel_mask": meta.get("pixel_mask"), "data.dead_pixels": meta.get("dead_pixels"),
                  "fit.dead_pixels": options.get("dead_pixels"), "data.mask_path": np.load(path, allow_pickle=False) if path else None})
-    keys = [meta["mask_key"]] if arrays and "mask_key" in meta else ["dead_pixels", "pixel_mask"]
+    keys = [meta["mask_key"]] if arrays and meta.get("mask_key") is not None else ["dead_pixels", "pixel_mask"]
     stored = _archive("archive mask", lambda: mask({f"NPZ.{k}": arrays.get(k) for k in keys}), user, warnings)
     user = _one({"manifest mask": user}, {"archive mask": stored}, warnings)
     declared = [m for m in (*files, user) if m is not None]
@@ -310,7 +309,9 @@ def _pixel_masks(base, meta, arrays, options, files, shape, warnings):
 
 def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     config = _workflow_config(manifest)
-    meta = _present(_get_data_config(config))
+    data = _get_data_config(config)
+    check_options(data, data=True)
+    meta = _present(data)
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     npz = path is not None and path.suffix == ".npz"
@@ -327,9 +328,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         kind = "transmission"
     if npz:
         keys = ["mask_key"] if kind.startswith("nexus") else ["mask_key", "edges_key"]
-        _require_npz_keys(arrays, [meta[k] for k in keys if k in meta], context="data")
+        _require_npz_keys(arrays, [meta[k] for k in keys if meta.get(k) is not None], context="data")
     fit_config = _get_fit_config(config, base)
     options = {k: fit_config[k] for k in fit_config}
+    check_options(options)
     warnings = notes["overrides"] if notes is not None else []
     options["endf_library"] = _one({"fit.endf_library": options.get("endf_library"),
                                     "endf_library": config.get("endf_library")}, default=config.get("library"))
@@ -337,8 +339,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     def scalar(key, replacement):
         def read():
             value = arrays[key]
-            if value.size != 1 or value.dtype.kind not in ("b" if key in {"detect_pixels", "unweighted"} else "fiu"):
-                raise ValueError(f"{path.name}: {key}, shape {value.shape}, must contain one number.")
+            switch = key in {"detect_pixels", "unweighted"}
+            if value.size != 1 or value.dtype.kind not in ("b" if switch else "fiu"):
+                expected = "true or false" if switch else "one number"
+                raise ValueError(f"{path.name}: {key}, shape {value.shape}, must contain {expected}.")
             return value.item()
 
         if key in arrays:
@@ -346,6 +350,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
 
     def setting(key, option):
         sources = {f"data.{key}": meta.get(key), f"fit.{option}": options.pop(option, None)}
+        if key == "pc_ratio":
+            sources = {k: ratio(v) for k, v in sources.items()}
         value = _one(sources, {f"NPZ.{key}": scalar(key, _one(sources))}, warnings)
         if value is not None:
             options[option] = value
@@ -365,6 +371,9 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
+            if npz and "sample_counts" in arrays:
+                warnings.append("NeXus counts come from sample_path and open_beam_path. data.path cannot replace them.")
+
             def load(key, name):
                 arm = nereids.load_nexus_histogram(str(_resolve_path(base, meta[key])), multi_angle_mode="error")
                 if notes is not None and arm.time_note:
@@ -452,6 +461,15 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     excluded = options.pop("excluded") if spatial and np.ndim(options.get("excluded")) == 3 else None
     args = inputs("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, components | options, selection)
+    if isinstance(fit_config, _Fields):
+        if options.get("fix_densities"):
+            fit_config.ignore("density_bounds")
+        if not options.get("fit_temperature"):
+            fit_config.ignore("temperature_bounds")
+        if input_kind == "counts":
+            fit_config.ignore("energies_ev")
+    if input_kind == "counts" and "energies_ev" in arrays and notes is not None:
+        notes.setdefault("unused", set()).add("NPZ.energies_ev")
     if isinstance(record := options.get("calibration"), _Fields):
         for key in args[4].as_dict():
             record.get(key)
@@ -705,7 +723,7 @@ def _execute(manifest, output_dir, max_pixels=None):
     base = Path(manifest["dataset_path"])
     config = _workflow_config(manifest)
     frontmatter = manifest["frontmatter"]
-    tool = frontmatter.get("tool", config.get("tool", "nereids")).lower()
+    tool = (frontmatter["tool"] if "tool" in frontmatter else config.get("tool", "nereids")).lower()
     if tool not in {"nereids", "nereids-mcp", "smcp-nereids"}:
         raise ValueError(f"unsupported manifest tool {tool!r}")
     for section in (frontmatter, config):
@@ -727,6 +745,7 @@ def _execute(manifest, output_dir, max_pixels=None):
     if notes["overrides"]:
         result["warnings"] = notes["overrides"] + result.get("warnings", [])
     unused = set(frontmatter.unused()) - {"name", "physics"} if isinstance(frontmatter, _Fields) else set()
+    unused.update(notes.get("unused", ()))
     if unused:
         result.setdefault("warnings", []).append("Not used: " + ", ".join(sorted(unused)))
     if notes["time"]:
@@ -760,7 +779,9 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
         default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
         for key in ("path", "sample_path", "open_beam_path", "uncertainty_path", "mask_path"):
-            if path := _resolve_path(Path(manifest["dataset_path"]), dict.get(data, key)):
+            value = dict.get(data, key)
+            if isinstance(value, str):
+                path = _resolve_path(Path(manifest["dataset_path"]), value)
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))

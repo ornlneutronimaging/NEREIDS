@@ -8,6 +8,7 @@ from pathlib import Path
 
 try:
     from fastmcp import FastMCP
+    from pydantic import StrictBool
 except ModuleNotFoundError as exc:
     raise ModuleNotFoundError(
         "fastmcp is required for the MCP server. "
@@ -22,7 +23,7 @@ from .manifest import (
     _read_manifest,
 )
 from .output import publish
-from .settings import inputs
+from .settings import check_options, inputs
 from .workflow import (
     _components,
     _errors,
@@ -46,6 +47,7 @@ def _reference_options(isotopes, config):
     arguments = _Fields(dict(isotopes=isotopes, config=config))
     isotopes, config = arguments["isotopes"], arguments["config"]
     options = {k: config[k] for k in config}
+    check_options(options)
     for component in [*isotopes, *options.get("groups", [])]:
         fields = component if isinstance(component, dict) else {}
         values = [fields[k] for k in ("initial_density", "density") if fields.get(k) is not None]
@@ -57,8 +59,9 @@ def _reference_options(isotopes, config):
     prepared = components | _resolution_kwargs(Path.cwd(), resolution, options)
     if isinstance(selection := options.get("selection"), _Fields):
         for rect in selection.get("Region", []):
-            for key in ("x_start", "x_end", "y_start", "y_end"):
-                rect.get(key)
+            if isinstance(rect, dict):
+                for key in ("x_start", "x_end", "y_start", "y_end"):
+                    rect.get(key)
         selection.get("Pixel")
         selection.get("Map")
     unused = sorted(arguments.unused())
@@ -502,7 +505,7 @@ def process_resonance_dataset(
     dataset_path: str,
     output_dir: str | None = None,
     max_pixels: int | None = None,
-    dry_run: bool = False,
+    dry_run: StrictBool = False,
 ) -> dict:
     """Run a manifest-driven NEREIDS resonance analysis in a new nereids_fit_N folder.
 
@@ -521,6 +524,7 @@ def process_resonance_dataset(
     -------
     JSON-safe summary with absolute paths in fit_dir, summary_json and results.output_npz."""
     try:
+        check_options({"dry_run": dry_run})
         manifest = _read_manifest(dataset_path)
         if dry_run:
             validation = _validate_workflow(manifest, max_pixels, output_dir)

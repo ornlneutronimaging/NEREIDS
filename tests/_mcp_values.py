@@ -79,6 +79,39 @@ def check_values(root, iron):
     same = dict(fit, isotopes=[iron], c=1., t0_us=0., bin_edges_us=edges)
     assert not check(dict(base, input=data, fit=same, fitting=same))
     check(dict(base, fit=dict(fit, detect_pixels=None, calibration=None, t0_us=None), groups=None))
+    for key in ("detect_pixels", "unweighted"):
+        check(dict(base, data=dict(data, **{key: "false"})), key, "true or false")
+    for key in ("fit_temperature", "fix_densities", "baseline", "fit_b0", "fit_b1", "fit_b2",
+                "fit_energy_scale", "uniform_flux", "keep_map_spectra", "density_free"):
+        check(dict(base, fit=dict(fit, **{key: ["false"] if key == "density_free" else "false"})),
+              key, "true or false")
+    assert "dry_run" in server.process_resonance_dataset(str(path), dry_run="false")["error"]
+    check(dict(base, fit=dict(fit, fix_densities={"value": False})), "fix_densities", "true or false")
+    check(dict(base, fit=dict(fit, fit_temperature={"bounds": [250, 280]})), "fit_temperature", "true or false")
+    assert check(dict(base, data=dict(data, sample_path={"path": "missing.nxs"}))) == ["Not used: data.sample_path"]
+    assert check(dict(base, isotopes=[dict(iron, densty=None, a=None)])) == ["Not used: isotopes[0].densty"]
+    assert not check(dict(base, isotopes=[dict(iron, name="Fe-56")]))
+    check(dict(base, fit=dict(fit, density_bounds=[{"lower": 0, "uper": 1}])), "density_bounds", "uper")
+    assert not check(dict(base, data=dict(data, pc_ratio="1e0")))
+    check(dict(base, data=dict(data, pc_ratio="bad")), "pc_ratio")
+    for key, value in (("baseline", True), ("fit_b0", True), ("b1_init", .2), ("b2_bounds", [-1., 1.])):
+        check(dict(base, fit=dict(fit, normalization=[1., 0., 0.], **{key: value})), key, "normalization")
+    unused_bounds = dict(fit, density_bounds=[[0., 1.]], temperature_bounds=[0., 900.])
+    assert check(dict(base, fit=unused_bounds)) == ["Not used: fit.density_bounds, fit.temperature_bounds"]
+    assert check(dict(base, data=dict(data, energy_grid={"start_ev": 20.}, energies_ev=[3., 2., 1.]))) == [
+        "Not used: data.energies_ev, data.energy_grid"]
+    synthetic = dict(iron["synthetic_resonance"], z=26, a=56)
+    for label in ("iron foil", "56Fe"):
+        assert not check(dict(base, isotopes=[dict(name=label, synthetic_resonance=synthetic)]))
+    for wrong in ("Fe-57", "57Fe", "Fe57"):
+        check(dict(base, isotopes=[dict(iron, name=wrong)]), wrong, "Fe-56")
+    synthetic["resonance"] = synthetic["resonances"][0]
+    assert not check(dict(base, isotopes=[dict(iron, synthetic_resonance=synthetic)]))
+    synthetic["resonance"] = [51., .5, .15, .8]
+    check(dict(base, isotopes=[dict(iron, synthetic_resonance=synthetic)]), "resonance", "resonances")
+    for axis in ("x", "y"):
+        with pytest.raises(ValueError, match=axis + "0"):
+            workflow.detector_selection((3, 2, 2), {axis: 1, axis + "0": 0}, None)
     assert not any("NPZ" in w for w in check(dict(base, fit=dict(fit, c=1.0000001))))
     unused = dict(base, memo="test", data=dict(data, dealy_us=.1), resolution=dict(kind="none", flight_pat_m=11.))
     notes = check(unused)
@@ -102,6 +135,11 @@ def check_values(root, iron):
                 energy_grid=dict(star_ev=52.))
     notes = check(dict(base, data=text, name="demo", physics="neutron-resonance"))
     assert notes == ["Not used: data.detect_pixels, data.edges_key, data.energy_grid.star_ev, data.mask_key"]
+    assert check(dict(base, data=dict(path="points.txt", energy_grid=dict(start_ev=40.)))) == [
+        "Not used: data.energy_grid.start_ev"]
+    np.savez(root / "axis.npz", transmission=[.8]*3)
+    check(dict(base, data=dict(kind="transmission", path="axis.npz", unweighted=True, energy_min_ev=40.,
+                               energy_grid=dict(start_ev=45., stop_ev=55.))), "energy_min_ev", "start_ev")
     check(dict(base, fit=dict(fit, t0_us=.5)), "delay_us", "t0_us", "0.5")
     check(dict(base, data=dict(data, delay_us=1000.), fit=dict(fit, t0_us=1000.0005)), "delay_us", "t0_us")
     check(dict(base, fit=dict(fit, c=2.)), "pc_ratio", "fit.c")
@@ -126,8 +164,10 @@ def check_values(root, iron):
     check(base, "pixel mask")
     check(dict(base, data=dict(data, pc_ratio=None)), "pc_ratio")
     check(dict(base, data=dict(data, delay_us=None)), "delay_us")
-    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[51., 50., 49.])
     points = dict(kind="transmission", path=data["path"], unweighted=True)
+    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[51., 50., 49.], unweighted=1)
+    check(dict(base, data=dict(kind="transmission", path=data["path"])), "unweighted", "true or false")
+    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[51., 50., 49.])
     check(dict(base, data=points, fit=dict(fit, unweighted=False)), "data.unweighted", "fit.unweighted")
     np.savetxt(root / "grid.txt", [51., 50., 47.])
     check(dict(base, data=dict(points, energy_grid="grid.txt")), "energies_ev", "energy_grid.path")
@@ -157,6 +197,14 @@ def check_reference(tool, args, config, iron, expected):
     with pytest.raises(server.nereids.AnalysisError, match="positive total density"):
         tool(*args, [iron], config)
     alias = dict(iron, initial_density=None, density=.00015)
+    with pytest.raises(ValueError, match="fit_temperature.*true or false"):
+        tool(*args, [alias], dict(config, fit_temperature="false"))
+    with pytest.raises(ValueError, match="baseline.*true or false"):
+        tool(*args, [alias], dict(config, baseline={"fit_b1": False}))
+    with pytest.raises(ValueError, match="densty"):
+        tool(*args, [dict(alias, densty=None)], config)
+    assert tool(*args, [dict(alias, name="Fe-56")], config) == expected
+    tool(*args, [alias], dict(config, selection={"Region": [[0, 1, 0, 1]]}))
     for time in (1., [1., 0., 2.]):
         with pytest.raises(ValueError, match="nominal_time.*t0_us"):
             tool(*args, [alias], dict(config, nominal_time=0., t0_us=time))

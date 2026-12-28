@@ -7,9 +7,39 @@ import numpy as np
 from .. import analysis as a
 from ..analysis import Calibration, Param, Selection, defaults, _input
 from ..nereids import _resolution
-from .manifest import _one
+from .manifest import _aliases, _one
 
 _policy = a._policy
+
+
+def check_options(options, *, data=False):
+    switches = {"detect_pixels", "unweighted"}
+    if not data:
+        switches.update({"fit_temperature", "fix_densities", "baseline", "fit_b0", "fit_b1", "fit_b2",
+                         "fit_energy_scale", "uniform_flux", "keep_map_spectra", "dry_run"})
+    for key, value in options.items():
+        if value is None and key in {"detect_pixels", "unweighted"}:
+            continue  # Optional dataset flags use the archive value when absent.
+        if key in switches and not isinstance(value, bool):
+            raise ValueError(f"{key} must be true or false.")
+        if data or value is None:
+            continue
+        if options.get("normalization") is not None and (
+            key in ("baseline", "fit_b0", "fit_b1", "fit_b2") or key.startswith(("b0_", "b1_", "b2_"))
+        ):
+            raise ValueError(f"Supply normalization or {key}, not both.")
+        if key == "density_free":
+            if not isinstance(value, list) or not all(isinstance(v, bool) for v in value):
+                raise ValueError("Supply true or false for each density_free entry.")
+        if key in {"excluded", "region_mask"} and np.asarray(value).dtype.kind not in "biu":
+            raise ValueError(f"Supply true or false for each {key} entry.")
+
+
+def ratio(value):
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        raise ValueError("Supply a number for data.pc_ratio or fit.c.") from None
 
 
 def _parameter(value, *, preserve_triple=False):
@@ -95,7 +125,7 @@ def detector_selection(shape, roi, max_pixels):
         raise ValueError("Supply a spectrum or a detector cube.")
     bins, rows, columns = shape
     roi = roi or {}
-    x, y = int(roi.get("x0", roi.get("x", 0))), int(roi.get("y0", roi.get("y", 0)))
+    x, y = (int(_aliases(roi, k + "0", k, default=0)) for k in ("x", "y"))
     w, h = int(roi.get("width", columns - x)), int(roi.get("height", rows - y))
     if min(x, y) < 0 or min(w, h) <= 0 or y + h > rows or x + w > columns:
         raise ValueError("Select a region within the detector.")
@@ -143,6 +173,10 @@ def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, ini
         raise _input("Provide isotopes or groups.")
     if fix_densities and density_free is not None:
         raise _input("Specify fix_densities or density_free.")
+    if density_bounds is not None:
+        for i, pair in enumerate(density_bounds):
+            if isinstance(pair, dict):
+                raise ValueError(f"Supply density_bounds[{i}] as [lower, upper], got {pair}.")
     if calibrating and fit_temperature:
         raise _input("Reference calibration requires a known free-gas effective temperature.")
     widths = delta_t_us, delta_l_m, delta_e_us
@@ -169,7 +203,7 @@ def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, ini
                      bin_edges_us=axis if counts else bin_edges_us, t0_us=nominal_time,
                      flight_path_m=nominal_path, sigma=None if counts else other, unweighted=unweighted,
                      open_beam=other if counts else None, pixel_mask=dead_pixels, detected_pixels=detected_pixels, proton_charges=proton_charges,
-                     exposure_ratio=c, incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
+                     exposure_ratio=ratio(c), incident_flux=incident_flux, detect_pixels=detect_pixels, endf_library=endf_library)
     items = list(groups if isotopes is None else isotopes)
     settings = defaults.fit(data, items, path)
     spec = settings.spectrum
