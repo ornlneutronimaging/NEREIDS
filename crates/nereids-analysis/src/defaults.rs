@@ -177,7 +177,8 @@ pub(crate) fn validate_geometry(
         }
     }
     // With incomplete geometry, detector times use a nominal 1 m path and zero origin.
-    if dataset.axis.unit == crate::SpectrumUnit::EnergyEv {
+    if settings.path == FitPath::Transmission && dataset.axis.unit == crate::SpectrumUnit::EnergyEv
+    {
         let overrides = |param, nominal| matches!(param, Some(Param::Fixed(v)) if v != nominal);
         let missing = match (g.flight_path_m, g.time_zero_us) {
             (Some(_), None) if overrides(settings.flight_path_m, 1.) => "t0_us",

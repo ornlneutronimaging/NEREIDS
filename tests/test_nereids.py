@@ -604,6 +604,21 @@ def test_forward_model(iron):
         else:
             np.testing.assert_allclose(engine.predict_bins(data, [iron], settings), expected, rtol=1e-6)
 
+    beam = np.full(3, 100.)
+    fixed = engine.Param.fixed
+    for path, origin in [(2., None), (None, 2.)]:
+        data = engine.Dataset(beam, open_beam=beam, exposure_ratio=1., energy_edges_ev=[14., 13., 12., 11.],
+                              flight_path_m=path, t0_us=origin)
+        settings = engine.defaults.fit(data, [iron])
+        settings.instrument = "None"
+        settings.spectrum.temperature = fixed(0.)
+        settings.spectrum.groups[0].density = fixed(0.)
+        settings.spectrum.normalization = [fixed(1.), fixed(0.), fixed(0.)]
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings, beam), [beam, beam])
+        settings.flight_path_m = fixed(path) if path is not None else None
+        settings.time_zero_us = fixed(origin) if origin is not None else None
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings, beam), [beam, beam])
+
 
 def test_beer_lambert():
     np.testing.assert_allclose(nr.beer_lambert(np.array([0., 2., 10.]), .1), np.exp([0., -.2, -1.]))
