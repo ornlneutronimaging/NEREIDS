@@ -1,6 +1,7 @@
 use crate::guided::analyze::Selection;
 use crate::notice::Action;
 use crate::notice::Operation;
+use crate::project_calibration::Input;
 use crate::quantity as q;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
 use nereids_analysis::{FitSettings, Geometry};
@@ -63,6 +64,11 @@ pub(crate) fn close_requested(ctx: &egui::Context, s: &mut AppState) {
 }
 
 pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
+    if s.allow_close && s.close_after_save && s.unsaved {
+        s.allow_close = false;
+        s.close_after_save = false;
+        s.confirm = Some(Confirm::Close);
+    }
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         return;
@@ -107,10 +113,16 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             }
             Confirm::Close => {
                 ui.heading("Close project?");
-                ui.label("Unsaved settings, regions and results will be lost.");
                 let reason = crate::jobs::blocked(s, Operation::Save);
-                if s.job.is_some() {
-                    ui.label("Wait for the job to finish or cancel it first.");
+                if s.unsaved {
+                    ui.label("Unsaved settings, regions and results will be lost.");
+                }
+                if let Some(job) = &s.job {
+                    ui.label(if job.can_cancel() {
+                        "Wait for the job to finish or cancel it first."
+                    } else {
+                        "Wait for the file to finish writing."
+                    });
                 } else if reason.is_some() {
                     ui.label("Waiting for the cancelled save to finish.");
                 } else if !crate::guided::can_save(s) {
@@ -177,7 +189,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Inputs {
     geometry: Geometry,
-    calibration: Option<nereids_core::records::SavedCalibration>,
+    calibration: Option<Input>,
     library: String,
     detected_count: usize,
     pulse: Option<PulseInput>,
@@ -208,7 +220,7 @@ impl Inputs {
         };
         Self {
             geometry: s.fit_geometry(),
-            calibration: s.calibration.as_ref().map(crate::project_calibration::save),
+            calibration: s.calibration.clone().map(Input::Live),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
@@ -285,6 +297,7 @@ impl Inputs {
 
 #[derive(Default)]
 pub(crate) struct History {
+    pub(crate) edited_during_save: bool,
     undo: Vec<Change>,
     redo: Vec<Change>,
     editing: Option<egui::Id>,
@@ -657,7 +670,9 @@ pub(crate) fn restored(
             }
             inputs.detected_count = p.detected_count;
             inputs.axis = p.axis.clone();
-            inputs.calibration = p.calibration.clone();
+            if p.calibration != s.calibration.as_ref().map(crate::project_calibration::save) {
+                inputs.calibration = p.calibration.clone().map(Input::Recorded);
+            }
             if changed {
                 inputs.geometry = p.geometry;
                 if settings.is_none_or(|s| !same_fit_settings(&p.settings, s)) {

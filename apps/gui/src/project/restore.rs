@@ -109,7 +109,7 @@ pub(super) fn state_from_snapshot(
         state.apply_calibration(c, snap.reports.calibration);
         state.calibration_source.path = snap.calibration_source.map(Into::into);
     } else {
-        state.calibration_report = snap.reports.calibration;
+        state.calibration_report = snap.reports.calibration.map(Into::into);
     }
     let geometry_changed = state.calibration.is_none()
         && (length != snap.flight_path_m || time.to_bits() != snap.delay_us.to_bits());

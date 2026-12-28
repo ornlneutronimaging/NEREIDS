@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The desktop asks before discarding edits to exposure, reference values and
+  other project settings. A save in progress no longer hides later edits.
 - On macOS, Quit now asks before discarding unsaved work or interrupting a
   job. Windows also asks when a session is ending.
 - **Cancel** no longer waits for a detector response or further trial steps of the counts solver.

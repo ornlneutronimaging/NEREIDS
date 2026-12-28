@@ -72,7 +72,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
                 .and_then(|f| f.report.clone()),
             map: state.spatial_result.as_ref().and_then(|m| m.report.clone()),
             map_rois: state.spatial_result.as_ref().map(|m| regions(&m.rois)),
-            calibration: state.calibration_report.clone(),
+            calibration: state.calibration_report.as_deref().cloned(),
         },
         unweighted: state.unweighted,
         transmission,
@@ -247,4 +247,32 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
     }
 
     snapshot
+}
+
+/// Compare editable project settings without copying measurements or reports.
+pub(crate) fn settings(s: &AppState) -> impl PartialEq + use<> {
+    let mut panels = crate::panel_settings::saved(s);
+    // Opening the reference panel creates empty density fields.
+    for r in panels.iter_mut().filter_map(|p| p.reference.as_mut()) {
+        if r.densities.iter().all(Option::is_none) {
+            r.densities.clear();
+        }
+    }
+    let bounds = crate::panel_settings::temperature_bounds(s);
+    let temperature = (s.fit_temperature, bounds);
+    let fit = (s.fit_input, s.fit_energy_scale, s.baseline_enabled);
+    let options = (s.counts_max_iterations, s.unweighted, s.endf_library);
+    let geometry = (s.acquisition_geometry(), s.calibration.is_some());
+    let pulse = (s.resolution_enabled, s.resolution_mode.clone());
+    let charges = (s.proton_charge_sample, s.proton_charge_ob);
+    let ratio = s.counts_charge_ratio_override;
+    let exposure = (charges, ratio, s.exposure_entered());
+    let rebin = (s.rebin_factor, s.rebin_applied);
+    let bins = (rebin, s.active_binning(), s.axis.unit);
+    // Session serialization includes disabled rows and skips cached evaluations.
+    let isotopes = serde_json::to_vec(&(&s.isotope_entries, &s.isotope_groups)).unwrap();
+    let selection = (s.rois.clone(), s.selected_pixel);
+    let model = (panels, temperature, fit, options);
+    let data = (geometry, pulse, exposure, bins);
+    (model, data, isotopes, selection)
 }

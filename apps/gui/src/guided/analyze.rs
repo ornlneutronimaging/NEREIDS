@@ -50,7 +50,6 @@ struct TickCandidate {
 }
 
 pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
-    ensure_selected_pixel(state);
     let label = match state.target {
         Selection::Pixel => "Fit pixel",
         Selection::Region => "Fit region",
@@ -186,18 +185,19 @@ pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'stati
     if let Some(reason) = crate::jobs::blocked(state, run::operation(target)) {
         return Some(reason);
     }
-    if target == Selection::Region && state.rois.is_empty() {
-        return Some("In Analyze, Shift-drag on the image to draw a region.");
-    }
     if state.missing_pair() {
         return Some(q::RELOAD_COUNTS);
     }
-    super::blocked(state, crate::state::GuidedStep::Analyze).or_else(|| {
-        state
-            .temperature_k
-            .is_none()
-            .then_some("Enter the free-gas effective temperature in kelvin.")
-    })
+    if let Some(reason) = super::blocked(state, crate::state::GuidedStep::Analyze) {
+        return Some(reason);
+    }
+    if target == Selection::Region && state.rois.is_empty() {
+        return Some("In Analyze, Shift-drag on the image to draw a region.");
+    }
+    state
+        .temperature_k
+        .is_none()
+        .then_some("Enter the free-gas effective temperature in kelvin.")
 }
 
 pub(crate) fn run_selected(state: &mut AppState) {
@@ -215,7 +215,7 @@ pub(crate) fn run_selected(state: &mut AppState) {
     }
 }
 
-fn ensure_selected_pixel(state: &mut AppState) {
+pub(crate) fn ensure_selected_pixel(state: &mut AppState) {
     if state.selected_pixel.is_some() {
         return;
     }

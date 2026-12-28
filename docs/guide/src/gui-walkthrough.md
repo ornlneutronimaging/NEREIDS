@@ -12,6 +12,8 @@ shortcuts and lets you change text size, contrast, motion and theme.
 
 If you have unsaved work or a running job, closing the window or choosing
 **Quit** on a Mac opens **Close project?** Choose **Cancel** to keep working.
+Changing a setting back still counts as an edit until you save. If you edit
+while saving, the window stays open so you can save those changes too.
 If the question interrupts logout or shutdown, start it again after closing
 NEREIDS. Save before logging out on Linux, where the desktop may end the
 session without asking applications to close.

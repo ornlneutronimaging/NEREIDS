@@ -161,6 +161,10 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
             page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
+    s.set_counts_charge_ratio_override(Some(2.));
+    let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
+    page.get_by_label("Normalize the data first.");
+    drop(page);
     s.rois = original;
 }
 
@@ -348,7 +352,7 @@ pub(super) fn moderator_refit(
     // The flat fixture cannot move the pulse. Give the previous calibration
     // a distinct storage rate so reusing its kernel would fail the test.
     let s = page.state_mut();
-    let prior = &mut s.calibration_report.as_mut().unwrap().calibration;
+    let prior = &mut std::sync::Arc::make_mut(s.calibration_report.as_mut().unwrap()).calibration;
     let nereids_analysis::SavedResolution::Moderator { beta, .. } = &mut prior.resolution else {
         panic!()
     };
@@ -452,12 +456,7 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
 
-pub(super) fn stopping_save() {
-    let mut gui = start();
-    let dir = tempfile::tempdir().unwrap();
-    let path = copy_fixture(dir.path(), "single-pixel.h5");
-    pick(&mut gui, "Open project", &path);
-    let s = &mut gui.state_mut().state;
+fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (started, ready) = std::sync::mpsc::channel();
     crate::jobs::start(s, crate::notice::Operation::Save, move |_| {
@@ -465,6 +464,17 @@ pub(super) fn stopping_save() {
         let _ = rx.recv_timeout(Duration::from_secs(2));
     });
     ready.recv().unwrap();
+    tx
+}
+
+pub(super) fn save_questions() {
+    use crate::{edits::Confirm, jobs, notice::Operation::Export};
+    let mut gui = start();
+    let dir = tempfile::tempdir().unwrap();
+    let path = copy_fixture(dir.path(), "single-pixel.h5");
+    pick(&mut gui, "Open project", &path);
+    let s = &mut gui.state_mut().state;
+    let tx = hold_save(s);
     assert!(crate::jobs::cancel(s));
     s.notices.route(crate::notice::Notice {
         operation: Some(crate::notice::Operation::Save),
@@ -489,4 +499,106 @@ pub(super) fn stopping_save() {
     assert!(
         s.confirm.is_none() && s.unsaved && !s.allow_close && !s.is_saving && !s.close_after_save
     );
+
+    let s = &mut gui.state_mut().state;
+    let mut home = start();
+    home.state_mut().state.cached_session = crate::state::SessionCache::from_state(s);
+    home.run_steps(2);
+    home.get_by_label_contains("Resume settings").click();
+    home.run_steps(2);
+    assert!(home.state().state.guided_step == GuidedStep::Load && !home.state().state.unsaved);
+    s.unsaved = false;
+    s.guided_step = GuidedStep::Normalize;
+    s.notices = Default::default();
+    let mut other = fixture::material(26, 56);
+    s.isotope_entries[0].resonance_data = Some(other.clone().into());
+    gui.run_steps(3);
+    number(&mut gui, "Exposure ratio", 2.);
+    assert!(gui.state().state.unsaved);
+    other.awr += 1.;
+    gui.state_mut().state.isotope_entries[0].resonance_data = Some(other.into());
+    press(&mut gui, "Clear ratio");
+    assert!(gui.state().state.unsaved);
+    gui.state_mut().state.unsaved = false;
+    step(&mut gui, GuidedStep::Configure);
+    gui.state_mut().state.selected_pixel = None;
+    press(&mut gui, "Calibrate from a reference sample");
+    gui.run_steps(12);
+    assert!(!gui.state().state.unsaved);
+    press(&mut gui, "Use center pixel");
+    let s = &mut gui.state_mut().state;
+    assert!(s.unsaved && s.selected_pixel == Some((0, 0)));
+    s.unsaved = false;
+    check_settings(s);
+    number(&mut gui, "Reference free-gas effective temperature", 321.);
+    let s = &mut gui.state_mut().state;
+    assert!(s.unsaved);
+    let tx = hold_save(s);
+    s.progress.publish().unwrap();
+    s.confirm = Some(Confirm::Close);
+    gui.run_steps(3);
+    gui.get_by_label("Wait for the file to finish writing.");
+    tx.send(()).unwrap();
+    feedback::settle(&mut gui);
+    let s = &mut gui.state_mut().state;
+    assert!(!s.allow_close && !s.unsaved && s.confirm.is_none());
+    jobs::start(s, Export, |w| {
+        w.notices.error(Export, "Failed".into(), "".into(), None)
+    });
+    s.confirm = Some(Confirm::Close);
+    jobs::wait(s);
+    gui.run_steps(2);
+    gui.get_by_label("Close project?");
+    gui.key_press(egui::Key::Escape);
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(!s.allow_close && s.confirm.is_none());
+    s.unsaved = true;
+    s.guided_step = GuidedStep::Normalize;
+    s.close_after_save = true;
+    let tx = hold_save(s);
+    s.periodic_table_open = true;
+    s.periodic_table_selected_z = Some(26);
+    s.periodic_table_selected_isotopes.push((26, 57));
+    gui.run_steps(4);
+    gui.get_by_label("Add selected").click_accesskit();
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(s.isotope_entries.iter().any(|e| e.symbol == "Fe-57"));
+    tx.send(()).unwrap();
+    crate::jobs::wait(s);
+    gui.run_steps(2);
+    let s = &gui.state().state;
+    assert!(s.unsaved && !s.allow_close && !s.close_after_save);
+    gui.get_by_label("Close project?");
+}
+
+fn check_settings(s: &mut crate::state::AppState) {
+    use crate::project::settings;
+    use crate::state::{FitInput, ResolutionMode, RoiSelection};
+    let before = settings(s);
+    macro_rules! check {
+        ($($field:expr => $value:expr),+ $(,)?) => { $({
+            let value = $value;
+            let old = std::mem::replace(&mut $field, value);
+            assert!(before != settings(s), stringify!($field));
+            $field = old;
+        })+ };
+    }
+    check! {
+        s.reference.densities[0] => Some(0.003), s.fit_input => FitInput::NormalizedTransmission,
+        s.temperature_k => Some(432.), s.fit_temperature => !s.fit_temperature,
+        s.fit_energy_scale => !s.fit_energy_scale, s.fit_energy_range => Some((1., 10.)),
+        s.baseline_enabled => !s.baseline_enabled, s.counts_fit_anorm => !s.counts_fit_anorm,
+        s.counts_max_iterations => 123, s.transmission_settings.max_iterations => 321,
+        s.geometry.flight_path_m => Some(19.), s.geometry.time_zero_us => Some(1.5),
+        s.resolution_enabled => !s.resolution_enabled, s.resolution_mode => ResolutionMode::moderator(),
+        s.endf_library => nereids_io::endf::EndfLibrary::Jeff3_3,
+        s.isotope_entries[0].enabled => false, s.isotope_entries[0].initial_density => 0.123,
+        s.proton_charge_sample => Some(2.), s.proton_charge_ob => Some(3.),
+        s.rebin_factor => 2, s.event_n_bins => 77, s.event_tof_min_us => 42., s.event_tof_max_us => 99.,
+        s.event_height => 42, s.event_width => 99, s.normalization_reference_ev => Some(5.),
+        s.axis.unit => nereids_io::spectrum::SpectrumUnit::EnergyEv, s.unweighted => !s.unweighted,
+        s.rois => vec![RoiSelection { y_start: 0, y_end: 0, x_start: 0, x_end: 0 }],
+    }
 }
