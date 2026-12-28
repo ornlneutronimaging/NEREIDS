@@ -36,6 +36,15 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key: {key}")
+        result[key] = value
+    return result
+
+
 def _parse_scalar(value: str) -> Any:
     """Parse a small YAML-ish scalar without making PyYAML a hard dependency."""
     value = value.strip()
@@ -51,7 +60,7 @@ def _parse_scalar(value: str) -> Any:
         return value[1:-1]
     if value.startswith(("[", "{")):
         try:
-            return json.loads(value)
+            return json.loads(value, object_pairs_hook=_unique)
         except json.JSONDecodeError:
             return value
     try:
@@ -70,7 +79,7 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
     if not text:
         return {}
     if text.startswith("{"):
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_unique)
         if not isinstance(data, dict):
             raise ValueError("manifest frontmatter JSON must be an object")
         return data
@@ -80,14 +89,19 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
     except ModuleNotFoundError:
         yaml = None
     if yaml is not None:
-        data = yaml.safe_load(text)
+        class Loader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                _unique((self.construct_object(k), None) for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge")
+                return super().construct_mapping(node, deep)
+
+        data = yaml.load(text, Loader=Loader)
         if data is None:
             return {}
         if not isinstance(data, dict):
             raise ValueError("manifest YAML frontmatter must be a mapping")
         return data
 
-    parsed: dict[str, Any] = {}
+    parsed = []
     unsupported_nested = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -99,12 +113,12 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
         if ":" not in stripped:
             raise ValueError(f"cannot parse manifest frontmatter line: {line!r}")
         key, value = stripped.split(":", 1)
-        parsed[key.strip()] = _parse_scalar(value)
+        parsed.append((key.strip(), _parse_scalar(value)))
     if unsupported_nested:
         raise ValueError(
             "nested YAML frontmatter requires PyYAML, or use JSON frontmatter"
         )
-    return parsed
+    return _unique(parsed)
 
 
 def _find_manifest_path(dataset_path: Path) -> Path:
@@ -179,12 +193,12 @@ def _present(fields):
 
 def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     """Read a manifest file and return metadata, frontmatter, and body."""
-    path = Path(dataset_path).expanduser().resolve()
+    path = Path(dataset_path).expanduser().absolute()
     manifest_path = _find_manifest_path(path)
     dataset_root = manifest_path.parent
 
     if manifest_path.suffix.lower() == ".json":
-        frontmatter = json.loads(manifest_path.read_text())
+        frontmatter = json.loads(manifest_path.read_text(), object_pairs_hook=_unique)
         if not isinstance(frontmatter, dict):
             raise ValueError(f"{manifest_path} must contain a JSON object")
         body = ""
@@ -304,7 +318,7 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
     if not isinstance(fit, dict):
         raise ValueError("workflow fit/fitting section must be an object")
     if isinstance(fit.get("calibration"), str):
-        record = json.loads((base / fit["calibration"]).read_text())
+        record = json.loads((base / fit["calibration"]).read_text(), object_pairs_hook=_unique)
         if not isinstance(record, dict):
             raise ValueError(f"Calibration file {fit['calibration']} must contain a JSON object.")
         if isinstance(fit, _Fields):

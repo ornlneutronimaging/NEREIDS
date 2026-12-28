@@ -55,6 +55,24 @@ def check_values(root, iron):
         assert error in server.validate_resonance_dataset(str(file))["errors"][0]
         assert error in server.process_resonance_dataset(str(file))["error"]
 
+    other = root / "shared"
+    other.mkdir()
+    template = other / "template.json"
+    template.write_text(json.dumps(base))
+    path.unlink()
+    try:
+        path.symlink_to(template)
+    except OSError:  # Windows may require privileges to create a link.
+        path.write_text(template.read_text())
+    markdown.unlink()
+    discovered = server.extract_resonance_manifest(str(root))["manifest_path"]
+    run = server.process_resonance_dataset(discovered)
+    assert run["success"] and Path(run["manifest_path"]) == path and Path(run["fit_dir"]).parent == root / "output"
+    path.unlink()
+    for duplicate in ('{"fit":{"baseline":false,"baseline":true}}', 'baseline: false\nbaseline: true'):
+        markdown.write_text("---\n" + duplicate + "\n---\n")
+        with pytest.raises(ValueError, match="Duplicate.*baseline"):
+            server.extract_resonance_manifest(str(markdown))
     for value in (None, [], 3):
         (root / "scale.json").write_text(json.dumps(value))
         check(dict(base, fit=dict(fit, calibration="scale.json")), "scale.json", "object")
