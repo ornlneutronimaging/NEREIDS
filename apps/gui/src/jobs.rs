@@ -320,7 +320,7 @@ fn commit(
     if !failed && matches!(op, Tiff | Nexus | Axis | Beam | Events | Rebin) {
         w.select_estimator();
     }
-    let saved = (op == Save && !failed).then(|| Box::new(crate::project::settings(&w)));
+    let replaced_evaluation = op == Fetch && w.unsaved;
     let notices = w.notices;
     let publish = !failed || partial;
     let update: Apply = if !publish {
@@ -433,6 +433,7 @@ fn commit(
             }
             let stale = (s.fm_stale, s.detect_stale);
             update(s);
+            s.unsaved |= replaced_evaluation;
             s.fm_stale |= op == Rebin;
             if op == Calibrate || (op == Pulse && s.calibration.is_none()) {
                 s.notices
@@ -467,21 +468,17 @@ fn commit(
                     if let Some(path) = s.project_file_path.clone() {
                         s.remember(path);
                     }
-                    s.history.saved = saved.filter(|v| **v != crate::project::settings(s));
-                    s.unsaved = s.history.saved.is_some();
+                    s.unsaved = op == Save && s.history.edited_during_save;
                     s.saved_bins = s.sample_data.as_ref().map_or(0, |a| a.shape()[0]);
                     if op == Save && s.close_after_save {
-                        s.confirm = Some(crate::edits::Confirm::Close);
-                        s.close_after_save = false;
+                        s.allow_close = true;
                     }
                 }
                 Pixel | Region | Map => {
-                    crate::edits::data_changed(s);
+                    s.unsaved = true;
                     crate::edits::finished(s, op);
                 }
-                Normalize | Calibrate | Pulse | Rebin | Uncertainty => {
-                    crate::edits::data_changed(s)
-                }
+                Normalize | Calibrate | Pulse | Rebin | Uncertainty => s.unsaved = true,
                 _ => {}
             }
             let loaded = matches!(op, Tiff | Nexus | Events | Beam | Axis | Open);
@@ -502,6 +499,9 @@ fn commit(
                     s.fm_stale = true;
                     s.detect_stale = true;
                 }
+            }
+            if !failed && !s.unsaved && matches!(s.confirm, Some(crate::edits::Confirm::Close)) {
+                s.confirm = None;
             }
             if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
                 s.preview_spectrum.take();
@@ -606,6 +606,7 @@ pub(crate) fn start(
     s.paused.remove(&op);
     s.is_fitting = matches!(op, Map | Pixel | Region);
     s.is_saving = op == Save;
+    s.history.edited_during_save = false;
     s.is_fetching_endf = op == Fetch && source == GuidedStep::Configure;
     s.is_fetching_fm_endf = op == Fetch && source == GuidedStep::ForwardModel;
     s.is_fetching_detect_endf = op == Fetch && source == GuidedStep::Detectability;
@@ -662,7 +663,9 @@ pub(crate) fn start(
 }
 
 fn interrupted(s: &mut AppState, pause: Option<Operation>) {
-    s.close_after_save = false;
+    if std::mem::take(&mut s.close_after_save) {
+        s.confirm = Some(crate::edits::Confirm::Close);
+    }
     s.paused.extend(pause);
 }
 

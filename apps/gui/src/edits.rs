@@ -1,6 +1,7 @@
 use crate::guided::analyze::Selection;
 use crate::notice::Action;
 use crate::notice::Operation;
+use crate::project_calibration::Input;
 use crate::quantity as q;
 use crate::state::{AppState, FitInput, GuidedStep, ResolutionMode, RoiSelection};
 use nereids_analysis::{FitSettings, Geometry};
@@ -63,9 +64,10 @@ pub(crate) fn close_requested(ctx: &egui::Context, s: &mut AppState) {
 }
 
 pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
-    if !s.unsaved && s.job.is_none() && matches!(s.confirm, Some(Confirm::Close)) {
-        s.confirm = None;
-        s.allow_close = true;
+    if s.allow_close && s.close_after_save && s.unsaved {
+        s.allow_close = false;
+        s.close_after_save = false;
+        s.confirm = Some(Confirm::Close);
     }
     if s.allow_close {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -126,7 +128,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
-                ui.horizontal(|ui| {
+                let actions = |ui: &mut egui::Ui| {
                     if crate::theme::enabled_ui(
                         ui,
                         reason.is_none() && crate::guided::can_save(s),
@@ -154,7 +156,9 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     if cancel.clicked() {
                         choice = 4;
                     }
-                });
+                };
+                let row = egui::UiBuilder::new().id(id.with("actions"));
+                ui.scope_builder(row, |ui| ui.horizontal(actions));
             }
         }
     });
@@ -185,7 +189,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Inputs {
     geometry: Geometry,
-    calibration: Option<crate::project_calibration::Input>,
+    calibration: Option<Input>,
     library: String,
     detected_count: usize,
     pulse: Option<PulseInput>,
@@ -216,10 +220,7 @@ impl Inputs {
         };
         Self {
             geometry: s.fit_geometry(),
-            calibration: s
-                .calibration
-                .clone()
-                .map(crate::project_calibration::Input::Live),
+            calibration: s.calibration.clone().map(Input::Live),
             library: crate::widgets::design::library_name(s.endf_library).into(),
             detected_count: s.detected_count(),
             pulse: s.resolution_enabled.then(|| match &s.resolution_mode {
@@ -296,7 +297,7 @@ impl Inputs {
 
 #[derive(Default)]
 pub(crate) struct History {
-    pub(crate) saved: Option<Box<crate::project::Settings>>,
+    pub(crate) edited_during_save: bool,
     undo: Vec<Change>,
     redo: Vec<Change>,
     editing: Option<egui::Id>,
@@ -354,16 +355,7 @@ fn push(s: &mut AppState, c: Change) {
     s.history.redo.clear();
 }
 
-// Reverting settings cannot recover replaced arrays or results.
-pub(crate) fn data_changed(s: &mut AppState) {
-    s.history.saved = None;
-    s.unsaved = true;
-}
-
-pub(crate) fn before(s: &mut AppState) -> Option<(Inputs, Change)> {
-    if !s.unsaved {
-        s.history.saved = Some(Box::new(crate::project::settings(s)));
-    }
+pub(crate) fn before(s: &AppState) -> Option<(Inputs, Change)> {
     (matches!(s.guided_step, GuidedStep::Configure | GuidedStep::Analyze) || s.periodic_table_open)
         .then(|| (Inputs::read(s), capture(s)))
 }
@@ -386,12 +378,6 @@ pub(crate) fn after(
             s.unsaved = true;
             s.history.dismissed = None;
             s.settings_changed();
-        }
-    }
-    if let Some(saved) = &s.history.saved {
-        s.unsaved = **saved != crate::project::settings(s);
-        if !s.unsaved {
-            s.history.saved = None;
         }
     }
 }
@@ -685,10 +671,7 @@ pub(crate) fn restored(
             inputs.detected_count = p.detected_count;
             inputs.axis = p.axis.clone();
             if p.calibration != s.calibration.as_ref().map(crate::project_calibration::save) {
-                inputs.calibration = p
-                    .calibration
-                    .clone()
-                    .map(crate::project_calibration::Input::Recorded);
+                inputs.calibration = p.calibration.clone().map(Input::Recorded);
             }
             if changed {
                 inputs.geometry = p.geometry;

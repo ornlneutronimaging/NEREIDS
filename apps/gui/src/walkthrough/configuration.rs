@@ -158,7 +158,7 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
         if step == GuidedStep::Analyze {
             assert!(disabled("Fit region"));
         } else {
-            page.get_by_label("Shift-drag on the image to draw a region.");
+            page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
     s.rois = original;
@@ -452,61 +452,107 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
 
-fn hold_save(s: &mut crate::state::AppState, publishing: bool) -> std::sync::mpsc::Sender<()> {
+fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (started, ready) = std::sync::mpsc::channel();
-    crate::jobs::start(s, crate::notice::Operation::Save, move |w| {
-        if publishing {
-            w.progress.publish().unwrap();
-        }
+    crate::jobs::start(s, crate::notice::Operation::Save, move |_| {
         started.send(()).unwrap();
-        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let _ = rx.recv_timeout(Duration::from_secs(2));
     });
     ready.recv().unwrap();
     tx
 }
 
 pub(super) fn save_questions() {
-    use crate::edits::{Confirm, needs_confirmation};
-    stopping_save();
+    use crate::{edits::Confirm, jobs, notice::Operation::Export};
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
-    gui.state_mut().state.guided_step = GuidedStep::Normalize;
+    let s = &mut gui.state_mut().state;
+    let tx = hold_save(s);
+    assert!(crate::jobs::cancel(s));
+    s.notices.route(crate::notice::Notice {
+        operation: Some(crate::notice::Operation::Save),
+        severity: crate::notice::Severity::Warning,
+        step: s.guided_step,
+        action: None,
+        ..s.notices.latest.clone()
+    });
+    gui.run_steps(2);
+    assert!(!gui.get_by_label("Show log").accesskit_node().is_disabled());
+    let s = &mut gui.state_mut().state;
+    s.unsaved = true;
+    s.confirm = Some(crate::edits::Confirm::Close);
     gui.run_steps(3);
-    assert!(!needs_confirmation(&gui.state().state));
+    gui.get_by_label("Waiting for the cancelled save to finish.");
+    tx.send(()).unwrap();
+    feedback::settle(&mut gui);
+    gui.run_steps(2);
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &gui.state().state;
+    assert!(
+        s.confirm.is_none() && s.unsaved && !s.allow_close && !s.is_saving && !s.close_after_save
+    );
+
+    let s = &mut gui.state_mut().state;
+    let mut home = start();
+    home.state_mut().state.cached_session = crate::state::SessionCache::from_state(s);
+    home.run_steps(2);
+    home.get_by_label_contains("Resume settings").click();
+    home.run_steps(2);
+    assert!(home.state().state.guided_step == GuidedStep::Load && !home.state().state.unsaved);
+    s.unsaved = false;
+    s.guided_step = GuidedStep::Normalize;
+    s.notices = Default::default();
+    let mut other = fixture::material(26, 56);
+    s.isotope_entries[0].resonance_data = Some(other.clone().into());
+    gui.run_steps(3);
     number(&mut gui, "Exposure ratio", 2.);
-    assert_eq!(gui.state().state.counts_charge_ratio_override, Some(2.));
-    assert!(needs_confirmation(&gui.state().state));
+    assert!(gui.state().state.unsaved);
+    other.awr += 1.;
+    gui.state_mut().state.isotope_entries[0].resonance_data = Some(other.into());
     press(&mut gui, "Clear ratio");
+    assert!(gui.state().state.unsaved);
+    gui.state_mut().state.unsaved = false;
     step(&mut gui, GuidedStep::Configure);
-    gui.get_by_label("Calibrate from a reference sample")
-        .click_accesskit();
+    gui.state_mut().state.selected_pixel = None;
+    press(&mut gui, "Calibrate from a reference sample");
     gui.run_steps(12);
-    assert!(!needs_confirmation(&gui.state().state));
-    check_settings(&mut gui.state_mut().state);
+    assert!(!gui.state().state.unsaved);
+    press(&mut gui, "Use center pixel");
+    let s = &mut gui.state_mut().state;
+    assert!(s.unsaved && s.selected_pixel == Some((0, 0)));
+    s.unsaved = false;
+    check_settings(s);
     number(&mut gui, "Reference free-gas effective temperature", 321.);
     let s = &mut gui.state_mut().state;
-    assert_eq!(s.reference.temperature_k, Some(321.));
-    assert!(needs_confirmation(s));
-    let tx = hold_save(s, true);
+    assert!(s.unsaved);
+    let tx = hold_save(s);
+    s.progress.publish().unwrap();
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Wait for the file to finish writing.");
-    assert!(
-        gui.query_by_label("Wait for the job to finish or cancel it first.")
-            .is_none()
-    );
     tx.send(()).unwrap();
+    feedback::settle(&mut gui);
     let s = &mut gui.state_mut().state;
-    crate::jobs::wait(s);
-    gui.step();
+    assert!(!s.allow_close && !s.unsaved && s.confirm.is_none());
+    jobs::start(s, Export, |w| {
+        w.notices.error(Export, "Failed".into(), "".into(), None)
+    });
+    s.confirm = Some(Confirm::Close);
+    jobs::wait(s);
+    gui.run_steps(2);
+    gui.get_by_label("Close project?");
+    gui.key_press(egui::Key::Escape);
+    gui.run_steps(2);
     let s = &mut gui.state_mut().state;
-    assert!(s.allow_close && s.confirm.is_none());
-    s.allow_close = false;
+    assert!(!s.allow_close && s.confirm.is_none());
+    s.unsaved = true;
+    s.guided_step = GuidedStep::Normalize;
     s.close_after_save = true;
-    let tx = hold_save(s, false);
+    let tx = hold_save(s);
     s.periodic_table_open = true;
     s.periodic_table_selected_z = Some(26);
     s.periodic_table_selected_isotopes.push((26, 57));
@@ -524,70 +570,31 @@ pub(super) fn save_questions() {
 }
 
 fn check_settings(s: &mut crate::state::AppState) {
-    use crate::edits;
-    use crate::state::{FitInput, RoiSelection};
-    macro_rules! change {
-        ($field:expr, $value:expr) => {{
-            let edit = edits::before(s);
+    use crate::project::settings;
+    use crate::state::{FitInput, ResolutionMode, RoiSelection};
+    let before = settings(s);
+    macro_rules! check {
+        ($($field:expr => $value:expr),+ $(,)?) => { $({
             let value = $value;
             let old = std::mem::replace(&mut $field, value);
-            edits::after(s, edit, None);
-            assert!(s.unsaved, stringify!($field));
-            let edit = edits::before(s);
+            assert!(before != settings(s), stringify!($field));
             $field = old;
-            edits::after(s, edit, None);
-            assert!(!s.unsaved, stringify!($field));
-        }};
+        })+ };
     }
-    change!(s.reference.densities[0], Some(0.003));
-    change!(s.fit_input, FitInput::NormalizedTransmission);
-    change!(s.temperature_k, Some(432.));
-    change!(s.fit_temperature, !s.fit_temperature);
-    change!(s.fit_energy_scale, !s.fit_energy_scale);
-    change!(s.fit_energy_range, Some((1., 10.)));
-    change!(s.baseline_enabled, !s.baseline_enabled);
-    change!(s.counts_fit_anorm, !s.counts_fit_anorm);
-    change!(s.counts_max_iterations, 123);
-    change!(s.transmission_settings.max_iterations, 321);
-    change!(s.geometry.flight_path_m, Some(19.));
-    change!(s.geometry.time_zero_us, Some(1.5));
-    change!(s.resolution_enabled, !s.resolution_enabled);
-    change!(s.resolution_mode, crate::state::ResolutionMode::moderator());
-    change!(s.endf_library, nereids_io::endf::EndfLibrary::Jeff3_3);
-    change!(s.isotope_entries[0].enabled, false);
-    change!(s.isotope_entries[0].initial_density, 0.123);
-    change!(s.proton_charge_sample, Some(2.));
-    change!(s.proton_charge_ob, Some(3.));
-    change!(s.rebin_factor, 2);
-    change!(s.event_n_bins, 77);
-    change!(s.event_tof_min_us, 42.);
-    change!(s.event_tof_max_us, 99.);
-    change!(s.event_height, 42);
-    change!(s.event_width, 99);
-    change!(s.selected_pixel, Some((1, 2)));
-    change!(s.normalization_reference_ev, Some(5.));
-    change!(s.axis.unit, nereids_io::spectrum::SpectrumUnit::EnergyEv);
-    change!(s.unweighted, !s.unweighted);
-    change!(
-        s.rois,
-        vec![RoiSelection {
-            y_start: 0,
-            y_end: 0,
-            x_start: 0,
-            x_end: 0
-        }]
-    );
-}
-
-fn stopping_save() {
-    let mut gui = start();
-    let s = &mut gui.state_mut().state;
-    let tx = hold_save(s, false);
-    assert!(crate::jobs::cancel(s));
-    s.unsaved = true;
-    s.confirm = Some(crate::edits::Confirm::Close);
-    gui.run_steps(3);
-    gui.get_by_label("Waiting for the cancelled save to finish.");
-    tx.send(()).unwrap();
-    feedback::settle(&mut gui);
+    check! {
+        s.reference.densities[0] => Some(0.003), s.fit_input => FitInput::NormalizedTransmission,
+        s.temperature_k => Some(432.), s.fit_temperature => !s.fit_temperature,
+        s.fit_energy_scale => !s.fit_energy_scale, s.fit_energy_range => Some((1., 10.)),
+        s.baseline_enabled => !s.baseline_enabled, s.counts_fit_anorm => !s.counts_fit_anorm,
+        s.counts_max_iterations => 123, s.transmission_settings.max_iterations => 321,
+        s.geometry.flight_path_m => Some(19.), s.geometry.time_zero_us => Some(1.5),
+        s.resolution_enabled => !s.resolution_enabled, s.resolution_mode => ResolutionMode::moderator(),
+        s.endf_library => nereids_io::endf::EndfLibrary::Jeff3_3,
+        s.isotope_entries[0].enabled => false, s.isotope_entries[0].initial_density => 0.123,
+        s.proton_charge_sample => Some(2.), s.proton_charge_ob => Some(3.),
+        s.rebin_factor => 2, s.event_n_bins => 77, s.event_tof_min_us => 42., s.event_tof_max_us => 99.,
+        s.event_height => 42, s.event_width => 99, s.normalization_reference_ev => Some(5.),
+        s.axis.unit => nereids_io::spectrum::SpectrumUnit::EnergyEv, s.unweighted => !s.unweighted,
+        s.rois => vec![RoiSelection { y_start: 0, y_end: 0, x_start: 0, x_end: 0 }],
+    }
 }

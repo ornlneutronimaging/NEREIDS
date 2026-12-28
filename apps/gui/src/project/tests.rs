@@ -581,7 +581,7 @@ fn independent_panel_settings_and_session_calibration() {
         Some(FitParameter::Fixed(357.))
     );
     resume_and_reopen(&mut restored);
-    let mut cal = restored.calibration.unwrap();
+    let cal = restored.calibration.unwrap();
     assert_eq!(
         cal.energy_scale,
         EnergyScale {
@@ -595,21 +595,6 @@ fn independent_panel_settings_and_session_calibration() {
         panic!()
     };
     assert_eq!((g.delta_t_us(), g.delta_l_m()), (3., 0.01));
-
-    use nereids_physics::resolution::TabulatedResolution;
-    let table = Arc::new(TabulatedResolution::from_text("pulse\n---\n1 0\n0 1", 24.).unwrap());
-    cal.resolution = Resolution::Tabulated(table.clone());
-    restored.calibration = Some(cal);
-    let saved = settings(&restored);
-    assert!(Arc::strong_count(&table) > 2);
-    assert!(saved == settings(&restored));
-    let c = restored.calibration.as_mut().unwrap();
-    c.covariance[0][0] = Some(0.5);
-    assert!(saved != settings(&restored));
-    let c = restored.calibration.as_mut().unwrap();
-    c.covariance[0][0] = Some(0.25);
-    *c = crate::project_calibration::load(crate::project_calibration::save(c)).unwrap();
-    assert!(saved == settings(&restored));
 }
 
 fn resume_and_reopen(state: &mut AppState) {

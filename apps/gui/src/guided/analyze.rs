@@ -50,7 +50,6 @@ struct TickCandidate {
 }
 
 pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
-    ensure_selected_pixel(state);
     let label = match state.target {
         Selection::Pixel => "Fit pixel",
         Selection::Region => "Fit region",
@@ -187,7 +186,7 @@ pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'stati
         return Some(reason);
     }
     if target == Selection::Region && state.rois.is_empty() {
-        return Some("Shift-drag on the image to draw a region.");
+        return Some("In Analyze, Shift-drag on the image to draw a region.");
     }
     if state.missing_pair() {
         return Some(q::RELOAD_COUNTS);
@@ -215,7 +214,7 @@ pub(crate) fn run_selected(state: &mut AppState) {
     }
 }
 
-fn ensure_selected_pixel(state: &mut AppState) {
+pub(crate) fn ensure_selected_pixel(state: &mut AppState) {
     if state.selected_pixel.is_some() {
         return;
     }
