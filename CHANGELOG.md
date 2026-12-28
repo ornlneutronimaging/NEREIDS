@@ -23,15 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - On macOS, Command-Q and Quit from the application or Dock menu ask before
   discarding edits or interrupting a job. This also applies if macOS or Windows
   requests a quit during logout or shutdown. After the prompt, close NEREIDS
-  and try again. We have not tested a real logout.
+  and try again. We have not tested a real logout. On a Mac, Quit restores
+  a hidden or minimized window to show the question.
 - Switching input kind on an empty project no longer prompts you to save.
   If an ordinary save succeeds with no further edits, **Close project?**
-  closes without quitting. **Cancel** keeps focus when the wait message clears.
+  closes without quitting. If focus is lost, it returns to **Cancel**.
 - **Cancel** interrupts detector response construction, spectrum calculations,
   retries and preparation of fits and maps. The desktop logs cancelled
   calculations as information and shows **Stopping** until the job ends.
   It discards a cancelled map and keeps any previous map. Python and Rust
-  can return the completed pixels.
+  can return the completed pixels. Transmission map workers keep a stop
+  request even if another worker finishes its check later.
 - Region fits check that the sample and open beam have the same dimensions
   before summing counts.
 - Normalize, Analyze and Results reuse the last three region spectra across

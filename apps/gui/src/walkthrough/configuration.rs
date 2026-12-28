@@ -474,6 +474,29 @@ pub(super) fn save_questions() {
     let path = copy_fixture(dir.path(), "single-pixel.h5");
     pick(&mut gui, "Open project", &path);
     let s = &mut gui.state_mut().state;
+    s.unsaved = true;
+    s.pause_publish = true;
+    jobs::start(s, crate::notice::Operation::Normalize, |_| {});
+    s.confirm = Some(Confirm::Close);
+    gui.run_steps(3);
+    gui.query_all(By::new().role(Role::Button).label("Save"))
+        .last()
+        .unwrap()
+        .click();
+    gui.run_steps(3);
+    assert!(
+        gui.query_all(By::new().role(Role::Button).label("Cancel"))
+            .last()
+            .unwrap()
+            .is_focused()
+    );
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(s.confirm.is_none() && s.unsaved && !s.allow_close && s.job.is_some());
+    s.pause_publish = false;
+    assert!(jobs::cancel(s));
+    jobs::wait(s);
     let tx = hold_save(s);
     assert!(crate::jobs::cancel(s));
     s.notices.route(crate::notice::Notice {

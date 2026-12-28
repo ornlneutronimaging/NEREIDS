@@ -139,6 +139,7 @@ impl eframe::App for NereidsApp {
         self.memory.refresh(ctx.input(|i| i.time));
         let focus = ctx.memory(|m| m.focused());
         if self.dialog_focus.is_some()
+            && !matches!(self.state.confirm, Some(crate::edits::Confirm::Close))
             && focus.is_none()
             && ctx.memory(|m| m.top_modal_layer().is_some())
         {

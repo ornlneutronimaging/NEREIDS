@@ -6,17 +6,24 @@ thread_local! {
 #[cfg(target_os = "macos")]
 pub(crate) fn install(_: &eframe::CreationContext<'_>) {
     use objc2::runtime::{AnyObject, Imp, Sel};
-    use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
+    use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply, NSWindowStyleMask};
 
     extern "C-unwind" fn should_quit(_: &AnyObject, _: Sel, app: &NSApplication) -> Reply {
         if !GUARDED.get() {
             return Reply::TerminateNow;
         }
+        let Some(window) = app.windows().iter().find(|w| {
+            w.styleMask()
+                .contains(NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable)
+        }) else {
+            return Reply::TerminateNow;
+        };
         app.unhide(None);
-        if let Some(window) = app.windows().iter().find(|w| w.canBecomeMainWindow()) {
-            window.makeKeyAndOrderFront(None);
-            window.performClose(None);
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
         }
+        window.makeKeyAndOrderFront(None);
+        window.performClose(None);
         Reply::TerminateCancel
     }
 
