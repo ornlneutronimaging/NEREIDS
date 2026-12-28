@@ -48,6 +48,11 @@ const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 /// Report logical cube bytes written and return true to cancel before publication.
 pub trait SaveProgress: std::fmt::Debug + Send + Sync {
     fn update(&self, done: usize, total: usize) -> bool;
+
+    /// Stop accepting cancellations immediately before the atomic replacement.
+    fn publish(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// Serialization-friendly snapshot of the full session state.
@@ -471,12 +476,10 @@ pub fn save_project_with_data(
                 builder.permissions(std::fs::Permissions::from_mode(0o666));
                 None
             }
-            Err(e) => return Err(hdf5_err("project permissions", e)),
+            Err(e) => return Err(IoError::Destination(e)),
         }
     };
-    let tmp = builder
-        .tempfile_in(dir)
-        .map_err(|e| hdf5_err("create project", e))?;
+    let tmp = builder.tempfile_in(dir).map_err(IoError::Destination)?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
     let mut cubes = CubeWriter::new(snap, embedded, tmp.path())?;
@@ -485,7 +488,6 @@ pub fn save_project_with_data(
     write_data_links(&file, snap, embedded, &mut cubes)?;
     settings::validate(snap)?;
     write_intermediate(&file, snap, &mut cubes)?;
-    cubes.finish()?;
     write_results(&file, snap)?;
     settings::write_document(&file, snap, embedded.and_then(|e| e.spectrum))?;
     write_endf_cache(&file, snap)?;
@@ -495,12 +497,20 @@ pub fn save_project_with_data(
     if let Some(permissions) = permissions {
         tmp.as_file()
             .set_permissions(permissions)
-            .map_err(|e| hdf5_err("project permissions", e))?;
+            .map_err(IoError::Destination)?;
     }
-    let saved = SavedCubes::capture(path, cubes::Stamp::read(tmp.path()), snap, embedded);
-    tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
-
-    Ok(saved)
+    if let Some(progress) = &snap.save_progress {
+        progress.publish().map_err(IoError::WriteError)?;
+    }
+    let published = tmp
+        .persist(path)
+        .map_err(|e| IoError::Destination(e.error))?;
+    // Rename changes ctime. Use the published handle even if the path is replaced again.
+    let stamp = published
+        .metadata()
+        .ok()
+        .and_then(|m| cubes::Stamp::from_metadata(&m));
+    Ok(SavedCubes::capture(path, stamp, snap, embedded))
 }
 
 fn hdf5_err(context: &str, e: impl std::fmt::Display) -> IoError {

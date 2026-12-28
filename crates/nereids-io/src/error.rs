@@ -77,6 +77,9 @@ pub enum IoError {
     #[error("TIFF encode error: {0}")]
     TiffEncode(String),
 
+    #[error("Cannot create output: {0}")]
+    Destination(#[source] std::io::Error),
+
     /// Generic file write error (not TIFF-specific).
     #[error("Write error: {0}")]
     WriteError(String),
@@ -140,7 +143,7 @@ impl IoError {
             Self::InvalidParameter(_) | Self::InvalidUncertainty { .. } => {
                 "An input value is invalid. Check the selected data and units."
             }
-            Self::TiffEncode(_) | Self::WriteError(_) => {
+            Self::TiffEncode(_) | Self::WriteError(_) | Self::Destination(_) => {
                 "The file could not be written. Check free space and write access."
             }
             Self::ProjectVersion { older: true, .. } => {

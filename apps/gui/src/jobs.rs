@@ -69,6 +69,9 @@ impl nereids_io::project::SaveProgress for Progress {
     fn update(&self, done: usize, total: usize) -> bool {
         self.update(done, total)
     }
+    fn publish(&self) -> Result<(), String> {
+        self.publish()
+    }
 }
 
 type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
