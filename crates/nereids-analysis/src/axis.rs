@@ -102,30 +102,37 @@ pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisE
 
 /// Energies of the fitted spectrum in acquisition order, with NaN before light arrival.
 pub fn fitted_energies(report: &crate::FitReport) -> Result<Vec<f64>, AnalysisError> {
+    let p = &report.provenance;
+    let (_, fitted) = fit_geometries(report);
+    calibrated_energies(
+        &p.axis,
+        energy_scale(p.geometry, false)?,
+        energy_scale(fitted, false)?,
+    )
+}
+
+/// Geometry for selecting detector bins and geometry for displaying the fitted spectrum.
+pub fn fit_geometries(report: &crate::FitReport) -> (Geometry, Geometry) {
     use crate::EstimateRole::{FlightPath, TimeOrigin};
     let p = &report.provenance;
-    let scale = energy_scale(p.geometry, false)?;
-    let mut measured = scale;
-    if let Some(c) = report
-        .fitted_calibration
-        .as_ref()
-        .or(p.calibration.as_ref())
-    {
-        measured.t0_us = c.time_zero_us;
-        measured.flight_path_m = c.flight_path_m;
-    }
+    let geometry = |c: &crate::SavedCalibration| Geometry {
+        time_zero_us: Some(c.time_zero_us),
+        flight_path_m: Some(c.flight_path_m),
+    };
+    let start = p.calibration.as_ref().map_or(p.geometry, geometry);
+    let mut fitted = report.fitted_calibration.as_ref().map_or(start, geometry);
     for (role, value) in [
-        (TimeOrigin, &mut measured.t0_us),
-        (FlightPath, &mut measured.flight_path_m),
+        (TimeOrigin, &mut fitted.time_zero_us),
+        (FlightPath, &mut fitted.flight_path_m),
     ] {
         if let Some(e) = report
             .estimate(role)
             .filter(|e| e.bound != crate::Bound::Fixed)
         {
-            *value = e.value;
+            *value = Some(e.value);
         }
     }
-    calibrated_energies(&p.axis, scale, measured)
+    (start, fitted)
 }
 
 /// Calibrated energies in eV, with NaN for bins at or before light arrival.

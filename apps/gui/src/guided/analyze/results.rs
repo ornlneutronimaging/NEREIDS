@@ -81,9 +81,6 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                             && let Some((y, x)) = state.display_pixel()
                         {
                             ui.strong(format!("Fitted · Pixel ({y}, {x})"));
-                            if let Some(report) = &result.report {
-                                replay_warnings(ui, report);
-                            }
                         } else {
                             fitted_selection(ui, result);
                         }
@@ -92,6 +89,18 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                     }
 
                     convergence_summary(ui, state);
+                    let mut shown = std::collections::HashSet::new();
+                    for warning in state
+                        .last_fit_feedback
+                        .iter()
+                        .flat_map(|f| &f.warnings)
+                        .chain(selected_fit.iter().flat_map(|f| &f.warnings))
+                        .chain(state.spatial_result.iter().flat_map(|m| &m.warnings))
+                    {
+                        if shown.insert(warning) {
+                            crate::guided::warning_label(ui, warning);
+                        }
+                    }
                 });
         });
     state.show_analyze_fit_info = open;
@@ -224,14 +233,6 @@ fn fit_feedback_panel(ui: &mut egui::Ui, state: &AppState) {
                     q::TEMPERATURE.with_unit(t)
                 ));
             }
-
-            for w in &fb.warnings {
-                ui.label(
-                    egui::RichText::new(format!("\u{26A0} {w}"))
-                        .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning)
-                        .size(crate::theme::size(ui, 11.0)),
-                );
-            }
         });
 }
 
@@ -254,14 +255,6 @@ fn convergence_summary(ui: &mut egui::Ui, state: &AppState) {
         ))
         .size(crate::theme::size(ui, 11.0)),
     );
-
-    for w in &result.warnings {
-        ui.label(
-            egui::RichText::new(format!("\u{26A0} {w}"))
-                .color(crate::theme::ThemeColors::from_ctx(ui.ctx()).warning)
-                .size(crate::theme::size(ui, 11.0)),
-        );
-    }
 }
 
 pub(crate) fn fit_results_panel(ui: &mut egui::Ui, state: &AppState, result: &SpectrumDisplay) {
