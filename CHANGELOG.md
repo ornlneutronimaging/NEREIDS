@@ -11,21 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- The MCP server rejects two different values for one quantity in a
-  manifest, such as flight path or time zero. Repeat affected fits from
-  candidate 1, which could give a wrong density without a warning.
+- MCP rejects conflicting values in a manifest, such as two flight paths
+  or time zeros. Flight paths that differ only by rounding are accepted.
+  Repeat affected fits from candidate 1, which could give a wrong density
+  without a warning.
 - MCP opens the exact manifest you name. Candidate 1 could silently use
   another file in the same folder. Relative inputs and outputs use the
   named file’s folder. The search order for directories stays the same.
-- MCP validation, dry runs and processing name unused, misspelled or
-  ineffective settings. Direct tools reject unknown nested arguments
-  that candidate 1 ignored.
+- MCP validation, dry runs and processing report unknown or misspelled
+  settings and most settings that have no effect. These produce a warning
+  or an error. Candidate 1 ignored many of them.
 - MCP switches require `true` or `false`. Candidate 1 read `"false"` as `true`.
 - MCP rejects duplicate JSON or YAML keys, conflicting names for an
   isotope, different values for the same region or resonance under two
   names, and requests to both fix and fit normalization.
-- MCP warns when `energies_ev`, `energy_grid` or `data.bin_edges_us` override
-  file values. A calibrated length may differ from the nominal flight path.
+- MCP warns when `energies_ev`, `energy_grid` or `data.bin_edges_us` replace
+  file values and the difference exceeds rounding error. A calibrated
+  length may differ from the nominal flight path.
 - MCP also reads flight path, time origin, `unweighted` and `detect_pixels`
   from NPZ files.
 - MCP validation reports why a spectrum fit stopped and any region warning.
