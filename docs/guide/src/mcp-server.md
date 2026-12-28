@@ -209,7 +209,7 @@ Paired counts need matching shapes and N+1 increasing time edges. NeXus histogra
 
 Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
 
-Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Repeated manifest lengths, including a free fit’s starting value, must match exactly in metres. A length in `resolution` must also match any file lengths at their stored precision. Omit it when correcting a file.
+Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Lengths agree when they differ by less than one part per million (25 µm at 25 m). This includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
 
 Example NeXus density-map manifest:
 

@@ -362,15 +362,17 @@ impl _Dataset {
     }
 
     #[getter]
+    fn flight_path_m(&self) -> Option<f64> {
+        self.0.geometry.flight_path_m
+    }
+    #[getter]
     fn endf_library(&self) -> Option<&str> {
         self.0.endf_library.as_deref()
     }
-
     #[getter]
     fn detected_count(&self) -> usize {
         self.0.detected_count
     }
-
     #[getter]
     fn exposure_source(&self) -> Option<&str> {
         match self.0.measurement {
