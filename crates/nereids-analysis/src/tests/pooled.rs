@@ -462,6 +462,7 @@ pub(super) fn round_trip(
     nereids_io::project::save_project(&path, project).unwrap();
     let mut saved = load_project(&path).unwrap().reports.map.unwrap();
     let map = Arc::make_mut(&mut saved);
+    changed_observations(data, isotopes, &map.provenance.settings);
     let replay = |m: &MapReport| predict_pixel(data, isotopes, m, 0, 0, &|| false);
     assert!(map.statistic[[0, 0]] < 1e-10, "{:?}", map.statistic);
     replay(map).unwrap();
@@ -469,4 +470,58 @@ pub(super) fn round_trip(
     replay(map).unwrap();
     map.statistic[[0, 0]] += 0.01;
     assert!(replay(map).is_err());
+}
+
+fn changed_observations(data: &Dataset, isotopes: &Isotopes, settings: &FitSettings) {
+    let counts = settings.path == FitPath::Counts;
+    let n = if counts { 64 } else { 3 };
+    let mut d = data.clone();
+    d.axis.values = (0..=n).map(|i| 400. + 10. * i as f64).collect();
+    if !counts {
+        d.axis.values.pop();
+        d.axis.kind = nereids_io::spectrum::SpectrumValueKind::BinCenters;
+    }
+    let pair = |x| {
+        Arc::new(Array3::from_shape_fn((n, 1, 1), |(i, _, _)| {
+            if i == 0 { x } else { 0. }
+        }))
+    };
+    let observations = |changed| {
+        if counts {
+            Measurement::Counts {
+                sample: pair(if changed { 1_000_001. } else { 100. }),
+                open_beam: pair(if changed { 1_000_000. } else { 100. }),
+                exposure: Exposure::Override(1.),
+            }
+        } else {
+            Measurement::Transmission {
+                values: Arc::new(Array3::from_elem(
+                    (n, 1, 1),
+                    if changed { 0.99995 } else { 1. - 1e-9 },
+                )),
+                uncertainty: Uncertainty::Unweighted,
+            }
+        }
+    };
+    d.measurement = observations(false);
+    let mut cfg = settings.clone();
+    cfg.spectrum.groups[0].density = defaults::free(0., Some(0.), Some(2.));
+    let m = map(
+        &d,
+        &ndarray::arr2(&[[true]]),
+        isotopes,
+        &cfg,
+        None,
+        &|_, _, _| false,
+    )
+    .unwrap();
+    let replay = |d: &Dataset| predict_pixel(d, isotopes, &m, 0, 0, &|| false);
+    replay(&d).unwrap();
+    d.measurement = observations(true);
+    assert!(
+        replay(&d)
+            .unwrap_err()
+            .to_string()
+            .contains("original inputs")
+    );
 }

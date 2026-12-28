@@ -83,35 +83,6 @@ pub(crate) fn draw_resonance_dips(
     }
 }
 
-/// Convert resonance energy in eV to the active spectrum axis units.
-pub(crate) fn resonance_energy_to_axis(
-    energy_ev: f64,
-    axis: SpectrumAxis,
-    spectrum_unit: SpectrumUnit,
-    flight_path_m: f64,
-    delay_us: f64,
-) -> Option<f64> {
-    match axis {
-        SpectrumAxis::EnergyEv => Some(energy_ev),
-        SpectrumAxis::TofMicroseconds => {
-            let can_convert = energy_ev > 0.0 && flight_path_m.is_finite() && flight_path_m > 0.0;
-            if can_convert {
-                nereids_analysis::detector_time(
-                    energy_ev,
-                    nereids_analysis::Geometry {
-                        time_zero_us: Some(delay_us),
-                        flight_path_m: Some(flight_path_m),
-                    },
-                )
-            } else if matches!(spectrum_unit, SpectrumUnit::EnergyEv) {
-                Some(energy_ev)
-            } else {
-                None
-            }
-        }
-    }
-}
-
 pub(crate) fn build_fit_lines(
     color: Color32,
     x_values: &[f64],

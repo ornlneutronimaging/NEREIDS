@@ -189,9 +189,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let mut report = fit.as_deref().filter(|r| counts(r) == show_counts);
     let mut energies = state.energies.as_deref();
     let saved;
-    if let Some(r) = report
-        && (results || state.analyze_spectrum_axis == SpectrumAxis::EnergyEv)
-    {
+    if let Some(r) = report {
         saved = nereids_analysis::result_energies(&r.provenance).ok();
         match saved.as_deref() {
             Some(grid) if results && grid.len() == n_tof => energies = Some(grid),
@@ -208,9 +206,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .map_or(state.fit_energy_range, |r| {
             r.provenance.settings.spectrum.energy_range_ev
         });
-    let geometry = report
-        .filter(|_| results)
-        .map_or_else(|| state.fit_geometry(), |r| r.provenance.geometry);
+    let geometry = report.map_or_else(|| state.fit_geometry(), |r| r.provenance.geometry);
     let Some((mut x_values, x_label)) =
         design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
             axis: state.analyze_spectrum_axis,
@@ -311,7 +307,24 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
     // Select the same detector bins as the fit, then plot them at their fitted energies.
-    let mut shifted = false;
+    let (start, fitted_geometry) = report.map_or(
+        (state.geometry, state.geometry),
+        nereids_analysis::fit_geometries,
+    );
+    let time_axis = (x_label == q::TIME_AXIS).then_some(fitted_geometry);
+    let project = |e| {
+        if start == fitted_geometry {
+            return Some(e);
+        }
+        let time = nereids_analysis::detector_time(e, start)?;
+        let x = nereids_analysis::energy_scale(fitted_geometry, true)
+            .ok()?
+            .energy_ev(time);
+        x.is_finite().then_some(x)
+    };
+    let markers = window
+        .filter(|_| x_label == q::ENERGY_AXIS)
+        .and_then(|(lo, hi)| Some((project(lo)?, project(hi)?)));
     if x_label == q::ENERGY_AXIS
         && let Some(r) = report
     {
@@ -319,10 +332,6 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             ui.label(q::AXIS_UNAVAILABLE);
             return;
         };
-        shifted = grid
-            .iter()
-            .zip(&x_values)
-            .any(|(a, b)| a.to_bits() != b.to_bits());
         x_values = grid;
     }
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
@@ -383,7 +392,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !bounds.is_finite() {
             return None;
         }
-        if x_label == q::ENERGY_AXIS && !shifted {
+        if let Some((lo, hi)) = markers {
             bounds.extend_with_x(lo);
             bounds.extend_with_x(hi);
         }
@@ -409,6 +418,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
 
     #[cfg(test)]
     ui.data_mut(|d| {
+        d.insert_temp(egui::Id::new("spectrum markers"), (markers, time_axis));
         d.insert_temp(
             egui::Id::new("spectrum grid"),
             (x_values[0], n_plot, !fit_lines.is_empty()),
@@ -421,7 +431,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let strip_height = crate::theme::size(ui, 18.);
     const MAX_VISIBLE_STRIPS: usize = 6;
     let mut strip_rows: Vec<TickRow<'_>> = Vec::new();
-    if state.show_resonance_dips {
+    if state.show_resonance_dips && (x_label == q::ENERGY_AXIS || time_axis.is_some()) {
         for entry in &state.isotope_entries {
             if entry.enabled
                 && let Some(data) = entry.resonance_data.as_ref()
@@ -480,8 +490,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         0.0
     };
 
+    let range = (x_label, window, start);
     #[derive(Clone)]
     struct View {
+        range: (&'static str, Option<(f64, f64)>, nereids_analysis::Geometry),
         data: std::sync::Weak<crate::state::NormalizedData>,
         limits: Option<egui_plot::PlotBounds>,
         full: bool,
@@ -542,8 +554,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             .show(ui, |plot_ui| {
                 let old = previous.as_ref().filter(|v| v.full == full);
                 let last = old.and_then(|v| v.limits);
-                let reset =
-                    old.is_none() || last.map(|b| b.range_x()) != limits.map(|b| b.range_x());
+                let reset = old.is_none_or(|v| v.range != range)
+                    || last.is_some() != limits.is_some()
+                    || last.is_some_and(|b| {
+                        b.range_x() == plot_ui.plot_bounds().range_x()
+                            && limits.is_some_and(|next| next.range_x() != b.range_x())
+                    });
                 if let Some(bounds) = limits.filter(|_| !full) {
                     if reset {
                         plot_ui.set_plot_bounds(bounds);
@@ -568,9 +584,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     ));
                 }
 
-                if state.analyze_spectrum_axis == SpectrumAxis::EnergyEv
-                    && let Some((min_ev, max_ev)) = window
-                {
+                if let Some((min_ev, max_ev)) = markers {
                     let style = q::Series::Minimum.style();
                     let colour = palette.fg2;
                     plot_ui.add(design::Pattern(
@@ -585,7 +599,13 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             })
     });
     full |= limits.is_some() && plot_response.response.double_clicked();
-    ui.data_mut(|d| d.insert_temp(view_id, View { data, limits, full }));
+    let view = View {
+        data,
+        limits,
+        full,
+        range,
+    };
+    ui.data_mut(|d| d.insert_temp(view_id, view));
     #[cfg(test)]
     ui.data_mut(|d| {
         d.insert_temp(
@@ -603,7 +623,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         for (slot, &source_index) in visible_indices.iter().enumerate() {
             let row = &strip_rows[source_index];
             if let Some(ruler) =
-                draw_aligned_tick_row(ui, slot, row, &plot_response.transform, state)
+                draw_aligned_tick_row(ui, slot, row, &plot_response.transform, time_axis)
             {
                 dragged_ruler = Some(ruler);
             }
@@ -629,7 +649,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         });
     }
     if let Some(ruler) = dragged_ruler {
-        draw_dragged_resonance_ruler(ui, &plot_response.transform, &ruler, state);
+        draw_dragged_resonance_ruler(ui, &plot_response.transform, &ruler, time_axis);
     }
     if open_picker {
         state.show_isotope_track_picker = !state.show_isotope_track_picker;
