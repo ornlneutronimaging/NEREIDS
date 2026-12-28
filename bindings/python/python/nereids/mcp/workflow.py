@@ -455,13 +455,13 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         return plane[..., region.y_start:region.y_end, region.x_start:region.x_end]
 
     failed = result.failed
-    statuses = {"fitted": 0, **result.status_counts.as_dict(), "failed": int(failed.sum())}
+    statuses = result.status_counts.as_dict()
     statuses["masked"] -= result.status.size - crop_plane(result.status).size
     warnings = list(getattr(result.provenance, "warnings", []))
-    outcome = dict(status_counts=statuses, warnings=warnings)
+    outcome = dict(status_counts=statuses, n_failed=int(failed.sum()), warnings=warnings)
     if result.region_warning:
         outcome["region_warning"] = result.region_warning
-    if not statuses["fitted"]:
+    if not statuses.get("fitted"):
         warnings.append("No pixels were fitted. Check the mask and selected region.")
     errors = np.full(result.status.shape, "", dtype=object) if output_dir is not None else None
     for y, x in zip(*np.nonzero(failed)):
@@ -469,8 +469,12 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
             result.pixel(y, x)
         except nereids.AnalysisError as exc:
             if "first_failure" not in outcome:
-                outcome["first_failure"] = dict(row=int(y), column=int(x), message=str(exc))
-                warnings.append(f"Failed pixels: {statuses['failed']}. At row {y}, column {x}: {exc}")
+                outcome["first_failure"] = dict(
+                    detector=dict(row=int(y), column=int(x)),
+                    archive=dict(row=int(y) - region.y_start, column=int(x) - region.x_start),
+                    message=str(exc),
+                )
+                warnings.append(f"Failed pixels: {outcome['n_failed']}. At detector row {y}, column {x}: {exc}")
             if errors is None:
                 break
             errors[y, x] = str(exc)
@@ -619,7 +623,6 @@ def _process_density_map(base, manifest, output_dir, max_pixels, notes=None):
         "map_shape": list(status.shape),
         "n_converged": int(converged.sum()),
         "n_total": int(result.fitted.sum() + result.failed.sum()),
-        "n_failed": statuses["failed"],
         "density_maps": density_stats,
         "limit_counts": limit_counts,
         "crop": crop,
