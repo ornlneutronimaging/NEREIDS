@@ -6,9 +6,9 @@ from typing import Any
 
 import numpy as np
 import nereids
-from nereids.analysis import SpectrumData, _json, _policy, defaults, fit, map as fit_map
+from nereids.analysis import SpectrumData, _flight_path, _json, _policy, defaults, fit, map as fit_map
 from .._adapters import _role
-from .settings import detector_selection, inputs
+from .settings import _parameter, detector_selection, inputs
 
 from .manifest import (
     _array_stats,
@@ -74,9 +74,6 @@ def _load_isotopes(
             if path is None or not path.exists():
                 raise FileNotFoundError(f"ENDF file not found for {isotope}: {path}")
             data = nereids.load_endf_file(str(path))
-            if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
-                found = f"{nereids.element_symbol(data.z)}-{data.a}"
-                raise ValueError(f"Requested {isotope}, but the ENDF file contains {found}.")
         else:
             parsed = None
             if isotope:
@@ -90,28 +87,52 @@ def _load_isotopes(
                 )
             data = nereids.load_endf(parsed[0], parsed[1], library=library)
 
+        if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
+            found = f"{nereids.element_symbol(data.z)}-{data.a}"
+            raise ValueError(f"Requested {isotope}, but the resonance data contain {found}.")
         name = str(isotope or f"{nereids.element_symbol(data.z)}-{data.a}")
         loaded.append((data, initial_density))
         names.append(name)
     return loaded, names
 
 
-def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
-    """Build NEREIDS resolution keyword arguments from manifest config."""
-    resolution_config = config.get("resolution") or {}
-    if not resolution_config:
-        return {}
+def _resolution_kwargs(base, resolution_config, fit=None, paths=None):
+    """Check nominal lengths before constructing a response or applying a calibration."""
+    options = dict(fit or {})
+    resolution_config = resolution_config or {}
     if isinstance(resolution_config, str):
         resolution_config = {"kind": resolution_config}
     if not isinstance(resolution_config, dict):
         raise ValueError("resolution must be an object")
 
+    path = options.get("flight_path_m")
+    length = _flight_path({
+        **(paths or {}), "resolution": resolution_config.get("flight_path_m"),
+        "fit": _parameter(path).start if path is not None else None,
+        "nominal_path": options.get("nominal_path"),
+    })
+    if "calibration" in options:
+        options["nominal_path"] = length
+    elif path is None and length is not None and fit is not None:
+        options["flight_path_m"] = length
+    if not resolution_config:
+        return options
+    instrument = _instrument_kwargs(base, resolution_config, length)
+    if duplicate := options.keys() & instrument.keys():
+        raise ValueError(f"Duplicate resolution settings: {sorted(duplicate)}")
+    if fit is None and "delta_t_us" in instrument:
+        instrument["flight_path_m"] = length
+    return options | instrument
+
+
+def _instrument_kwargs(base, resolution_config, length):
     kind = _normalise_kind(resolution_config.get("kind"), "")
     if kind in {"none", "disabled", "false"}:
         return {"family": "none"}
+    if length is None:
+        raise ValueError("Supply flight_path_m for the instrument response.")
     if kind in {"gaussian", "sammy_gaussian"}:
         return {
-            "flight_path_m": float(resolution_config["flight_path_m"]),
             "delta_t_us": float(resolution_config["delta_t_us"]),
             "delta_l_m": float(resolution_config["delta_l_m"]),
             **({"delta_e_us": float(resolution_config["delta_e_us"])} if "delta_e_us" in resolution_config else {}),
@@ -120,8 +141,7 @@ def _resolution_kwargs(base: Path, config: dict[str, Any]) -> dict[str, Any]:
         path = _resolve_path(base, resolution_config.get("path"))
         if path is None:
             raise ValueError("tabulated resolution requires a path")
-        flight_path_m = float(resolution_config["flight_path_m"])
-        return {"resolution": nereids.load_resolution(str(path), flight_path_m)}
+        return {"resolution": nereids.load_resolution(str(path), length)}
     raise ValueError(f"unknown resolution kind: {kind}")
 
 
@@ -283,12 +303,14 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     else:
         meta.pop("mask_key", None)
     fit_config = _get_fit_config(config, base)
-    options = _resolution_kwargs(base, config) | fit_config
+    options = dict(fit_config)
     options.setdefault("endf_library", config.get("endf_library", config.get("library")))
     keep = options.pop("keep_map_spectra", False)
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
-    length = meta.get("flight_path_m")
+    paths = {"data": meta.get("flight_path_m")}
+    if "flight_path_m" in arrays:
+        paths["NPZ"] = arrays["flight_path_m"][()]
     files = ()
     edges = _measured_edges(meta, arrays)
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
@@ -305,10 +327,9 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
             if edges is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")
             nereids.require_matching_edges(edges, beam.tof_edges_us)
-            if length is None:
-                length = sample.flight_path_m if sample.flight_path_m is not None else beam.flight_path_m
-            if length is None and not any(k in options for k in ("flight_path_m", "calibration", "resolution")):
-                raise ValueError("Supply flight_path_m in metadata or the manifest.")
+            for name, arm in (("NeXus sample", sample), ("NeXus open beam", beam)):
+                for group, value, single in arm._flight_paths:
+                    paths[f"{name} {group}"] = np.float32(value) if single else value
             values, other = sample.counts, beam.counts
             files = sample.dead_pixels, beam.dead_pixels
         else:
@@ -352,10 +373,12 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         raise ValueError("A density map requires a detector cube.")
     if "detect_pixels" in meta:
         options.setdefault("detect_pixels", meta["detect_pixels"])
+    options = _resolution_kwargs(base, config.get("resolution"), options, paths)
     if "calibration" in options:
-        options.update(nominal_path=length, nominal_time=meta.get("delay_us"))
+        options["nominal_time"] = meta.get("delay_us")
     else:
-        options.setdefault("flight_path_m", length)
+        if kind.startswith("nexus") and options.get("flight_path_m") is None:
+            raise ValueError("Supply flight_path_m in metadata or the manifest.")
         options.setdefault("t0_us", meta.get("delay_us"))
     _pixel_masks(base, meta, arrays, options, files, values.shape[1:] or (1, 1))
     selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)

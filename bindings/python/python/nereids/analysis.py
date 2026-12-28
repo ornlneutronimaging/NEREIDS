@@ -535,6 +535,20 @@ def spectrum(dataset, selection):
                         exposure_source=dataset.exposure_source)
 
 
+def _flight_path(sources):
+    paths = {k: v for k, v in sources.items() if v is not None}
+    if len(paths) < 2:
+        return float(next(iter(paths.values()))) if paths else None
+    # Compare each file value at its stored precision. Do not round two explicit inputs.
+    length = float(max(paths.values(), key=lambda v: not isinstance(v, np.float32)))
+    for value in paths.values():
+        expected = np.float32(length) if isinstance(value, np.float32) else length
+        if float(value) != float(expected):
+            details = ", ".join(f"{k} = {float(v)} m" for k, v in paths.items())
+            raise _input(f"Conflicting flight paths (flight_path_m): {details}. Use one nominal length.")
+    return length
+
+
 def _run(mode, dataset, selection, isotopes, settings, calibration, progress, prediction=None, excluded=None):
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
@@ -542,13 +556,19 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
     if settings is None:
         create = defaults.calibration if mode == "calibrate" else defaults.fit
         settings = create(dataset, isotopes)
+    fields = _plain(settings)
+    pulse = fields.get("instrument")
+    if isinstance(pulse, dict):
+        for params in (pulse.get("Measured") or pulse).values():
+            if isinstance(params, dict) and "flight_path_m" in params:
+                _flight_path({"dataset": dataset.geometry.flight_path_m, "resolution": params.pop("flight_path_m")})
     for item in isotopes:
         group = item[0] if isinstance(item, tuple) else item
         if isinstance(group, _native.IsotopeGroup) and group.subset_info is not None:
             if not any(g.get("subset") == group.subset_info and g["name"] == group.name
-                       for g in _plain(settings)["spectrum"]["groups"]):
+                       for g in fields["spectrum"]["groups"]):
                 raise _input(f"Use the subset mode and isotopes of {group.name} in the fit settings.")
-    return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
+    return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(fields), calibration, progress,
                              excluded, prediction)
 
 
@@ -581,7 +601,9 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
 
 def measured_response(resolution):
     """Use a tabulated or moderator response without varying its shape."""
-    return {"Measured": _native._resolution(resolution)}
+    saved = _native._resolution(resolution)
+    next(iter(saved.values()))["flight_path_m"] = resolution.flight_path_m
+    return {"Measured": saved}
 
 
 def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None):

@@ -143,6 +143,8 @@ pub struct NexusHistogramData {
     pub tof_edges_us: Vec<f64>,
     /// Flight path in meters, when recorded.
     pub flight_path_m: Option<f64>,
+    /// Group, length in metres and single-precision flag for each path attribute.
+    pub flight_paths: Vec<(String, f64, bool)>,
     /// Declared mask in row and column order.
     pub dead_pixels: Option<ndarray::Array2<bool>>,
     /// Number of input rotation angles.
@@ -310,8 +312,8 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         )));
     }
 
-    let flight_path_m = read_f64_attr(&hist_group, "flight_path_m")
-        .or_else(|| read_f64_attr(&entry, "flight_path_m"));
+    let flight_paths = flight_paths(&hist_group, &entry);
+    let flight_path_m = flight_paths.first().map(|p| p.1);
 
     let dead_pixels = read_dead_pixel_mask(&entry, (counts_f64.shape()[1], counts_f64.shape()[2]))?;
 
@@ -321,6 +323,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
+        flight_paths,
         dead_pixels,
         n_rotation_angles: n_rot,
         event_stats: None,
@@ -456,8 +459,8 @@ pub fn load_nexus_events(
     }
 
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
-    let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
-        .or_else(|| read_f64_attr(&entry, "flight_path_m"));
+    let flight_paths = flight_paths(&neutrons, &entry);
+    let flight_path_m = flight_paths.first().map(|p| p.1);
 
     let dead_pixels = read_dead_pixel_mask(&entry, (params.height, params.width))?;
 
@@ -478,6 +481,7 @@ pub fn load_nexus_events(
         ),
         tof_edges_us,
         flight_path_m,
+        flight_paths,
         dead_pixels,
         n_rotation_angles: 1,
         event_stats: Some(EventRetentionStats {
@@ -608,6 +612,17 @@ fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f6
         return Ok(Some(offset / 1000.));
     }
     Ok(None)
+}
+
+fn flight_paths(data: &hdf5::Group, entry: &hdf5::Group) -> Vec<(String, f64, bool)> {
+    [data, entry]
+        .into_iter()
+        .filter_map(|group| {
+            let attr = group.attr("flight_path_m").ok()?;
+            let value = attr.read_scalar::<f64>().ok()?;
+            Some((group.name(), value, attr.dtype().ok()?.is::<f32>()))
+        })
+        .collect()
 }
 
 fn read_f64_attr(group: &hdf5::Group, name: &str) -> Option<f64> {

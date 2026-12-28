@@ -207,7 +207,9 @@ Paired counts need matching shapes and N+1 increasing time edges. NeXus histogra
 
 `calibrate_counts` and `calibrate_transmission` hold `config.temperature_k` (free-gas effective temperature in kelvin) and each reference `density` or `initial_density` fixed. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). With scalar inputs, calibration fits geometry and the timing width. To hold the widths fixed, bound the time origin alone, e.g. `"t0_us": [0, -0.2, 0.2]` in `config`. A measured table stays fixed by default.
 
-Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. Otherwise provide the geometry. NeXus metadata can supply the nominal flight path.
+Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
+
+Give the nominal `flight_path_m` once, in `data`, the NPZ or NeXus files, `resolution` or `fit`. Repeated lengths, including both NeXus arms and the start of a free fit parameter, must agree in metres at the precision stored in the file. A disagreement stops validation and processing.
 
 Example NeXus density-map manifest:
 

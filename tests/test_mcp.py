@@ -31,6 +31,10 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         _check_manifest(directory, case, monkeypatch)
 
     if "bad_mode" in cases:
+        for spec in ({"a": 57}, {"z": 26, "a": 57}):
+            wrong = dict(IRON, synthetic_resonance=IRON["synthetic_resonance"] | spec)
+            with pytest.raises(ValueError, match="Fe-56.*Fe-57"):
+                server._components({}, [wrong], tmp_path)
         sections = Path(__file__).parent / "data/endf/sections"
         with pytest.warns(UserWarning, match="K-40 MF=2 MT=151"):
             server._components({}, [{"endf_file": "K-40.endf"}], sections)
@@ -67,7 +71,7 @@ def _check_calibrated_export(root):
     calibration = dict(t0_us=.005, flight_path_m=25., gaussian=[0., 0., 0.],
                        covariance_roles=[], values=[], active_bounds=[], covariance=[])
     config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
-                                            flight_path_m=25., delay_us=0.),
+                                            flight_path_m=25.1, delay_us=0.),
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
                            bin_edges_us=[201., 202., 203., 204., 205.],
                            normalization=[[1., .1, 2.], 0., 0.]))
@@ -119,6 +123,7 @@ def _check_calibrated_export(root):
         assert archive["error_status_labels"][archive["error_status"][i, 0, 0]] == "lower limit"
     config["fit"]["normalization"][0] = [1., .1, 2.]
     del config["fit"]["keep_map_spectra"]
+    config["data"]["flight_path_m"] = 25.
     del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
     config["fit"].update(excluded=[False, True, False, False, False], fit_energy_range=[1., 350.])
@@ -659,6 +664,25 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             assert json.loads(Path(ignored["summary_json"]).read_text())["results"]["data_path"] is None
             del data["path"]
 
+    with h5py.File(tmp_path / "beam.h5", "r+") as f:
+        f["entry"].attrs["flight_path_m"] = np.float32(10.1)
+    with pytest.warns(UserWarning):
+        arm = workflow.nereids.load_nexus_histogram(str(tmp_path / "beam.h5"))
+    assert arm._flight_paths == [("/entry", float(np.float32(10.1)), True)]
+    options = workflow._resolution_kwargs(tmp_path, None, {"flight_path_m": 10.1}, {"file": np.float32(10.1)})
+    assert options["flight_path_m"] == 10.1
+    with pytest.raises(ValueError, match="flight paths"):
+        workflow._resolution_kwargs(tmp_path, None, options, {"data": np.nextafter(10.1, 11.)})
+    for kind in ("gaussian", "tabulated"):
+        pulse = dict(kind=kind, flight_path_m=10.2, delta_t_us=1., delta_l_m=.01)
+        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution=pulse,
+                                        data=data | dict(flight_path_m=10.3), fit=dict(flight_path_m=10.4))))
+        with pytest.warns(UserWarning):
+            error = _check_refusal(path, "Conflicting flight paths")["errors"][0]
+            assert server.process_resonance_dataset(str(path))["error"] == error
+        assert all(k in error for k in ("sample", "open beam", "10.0", "10.1", "10.2", "10.3", "10.4"))
+    with h5py.File(tmp_path / "beam.h5", "r+") as f:
+        f["entry"].attrs["flight_path_m"] = 10.
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
         with pytest.warns(UserWarning, match="Time-of-flight axis unit missing") as caught:
@@ -697,7 +721,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     def load(path, **kwargs):
         sample = Path(path).name == "sample.h5"
         return SimpleNamespace(time_note=None, counts=np.full((4, 1, 4), 10), tof_edges_us=np.arange(97., 102.),
-                               dead_pixels=np.array([[sample, not sample, False, False]]), flight_path_m=None)
+                               dead_pixels=np.array([[sample, not sample, False, False]]), _flight_paths=[])
     monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
         "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
@@ -737,6 +761,8 @@ def _check_reference_density():
         (server.calibrate_counts, ([100, 100], [100, 100], edges), dict(geometry, c=1.)),
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
+        with pytest.raises(ValueError, match="resolution.*10.1.*fit.*10.0"):
+            tool(*args, reference, dict(config, resolution=dict(kind="gaussian", flight_path_m=10.1)))
         expected = tool(*args, reference, config)
         assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
         options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)

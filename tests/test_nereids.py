@@ -605,7 +605,13 @@ def tabulated(tmp_path):
     return nr.load_resolution(str(table), 10.)
 
 
-def test_load_resolution(tabulated):
+def test_load_resolution(tabulated, iron):
+    dataset = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
+    settings = engine.defaults.fit(dataset, [iron])
+    settings.instrument = engine.measured_response(tabulated)
+    with pytest.raises(nr.AnalysisError, match="dataset.*10.1.*resolution.*10.0"):
+        engine.predict_bins(dataset, [iron], settings)
+
     assert tabulated.n_energies == 2
     assert tabulated.energy_range == pytest.approx([50., 100.])
 

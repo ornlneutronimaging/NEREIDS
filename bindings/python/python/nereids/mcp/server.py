@@ -47,15 +47,7 @@ def _reference_options(isotopes, config):
     components, _ = _components({"groups": options.pop("groups", []), "library": options.pop("library", None)},
                                 isotopes, Path.cwd())
     resolution = options.pop("resolution", None)
-    if resolution:
-        instrument = _resolution_kwargs(Path.cwd(), {"resolution": resolution})
-        for key, value in instrument.items():
-            if key == "flight_path_m" and key in options:
-                continue
-            if key in options:
-                raise ValueError(f"duplicate resolution setting {key}")
-            options[key] = value
-    return components | options
+    return components | _resolution_kwargs(Path.cwd(), resolution, options)
 
 
 @mcp.tool()
@@ -271,7 +263,7 @@ def compute_cross_sections(
 
 
 def _prediction_response(resolution):
-    options = _resolution_kwargs(Path.cwd(), {"resolution": resolution})
+    options = _resolution_kwargs(Path.cwd(), resolution)
     if "family" in options:
         options["resolution"] = options.pop("family")
     return options
