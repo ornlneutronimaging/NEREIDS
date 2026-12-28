@@ -108,15 +108,18 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
             Confirm::Close => {
                 ui.heading("Close project?");
                 ui.label("Unsaved settings, regions and results will be lost.");
+                let reason = crate::jobs::blocked(s, Operation::Save);
                 if s.job.is_some() {
                     ui.label("Wait for the job to finish or cancel it first.");
+                } else if reason.is_some() {
+                    ui.label("Waiting for the cancelled save to finish.");
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
-                ui.horizontal(|ui| {
+                let actions = |ui: &mut egui::Ui| {
                     if crate::theme::enabled_ui(
                         ui,
-                        s.job.is_none() && crate::guided::can_save(s),
+                        reason.is_none() && crate::guided::can_save(s),
                         |ui| crate::widgets::design::btn_primary(ui, "Save"),
                     )
                     .inner
@@ -141,7 +144,9 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     if cancel.clicked() {
                         choice = 4;
                     }
-                });
+                };
+                let row = egui::UiBuilder::new().id(id.with("actions"));
+                ui.scope_builder(row, |ui| ui.horizontal(actions));
             }
         }
     });
@@ -562,6 +567,14 @@ pub(crate) fn refit_label(s: &AppState) -> &'static str {
         Selection::Pixel => "Refit pixel",
         Selection::Region => "Refit region",
         Selection::Map => "Refit map",
+    }
+}
+
+pub(crate) fn refit_blocked(s: &AppState) -> Option<&'static str> {
+    match s.guided_step {
+        GuidedStep::ForwardModel => crate::jobs::blocked(s, Operation::Forward),
+        GuidedStep::Detectability => crate::jobs::blocked(s, Operation::Detect),
+        _ => crate::guided::analyze::fit_blocked(s, target(s)),
     }
 }
 

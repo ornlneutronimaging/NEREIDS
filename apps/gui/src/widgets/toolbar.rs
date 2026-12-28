@@ -47,10 +47,14 @@ pub(crate) fn toolbar(ui: &mut egui::Ui, state: &mut AppState) -> Option<egui::I
                 }
                 super::design::trailing(ui, |ui| {
                     if crate::guided::can_save(state) {
-                        let busy = state.job.is_some();
-                        if crate::theme::control(ui, !busy, egui::Button::new("Save").frame(!busy))
-                            .clicked()
-                        {
+                        let reason = crate::jobs::blocked(state, crate::notice::Operation::Save);
+                        let busy = reason.is_some();
+                        let save = crate::theme::control(
+                            ui,
+                            !busy,
+                            egui::Button::new("Save").frame(!busy),
+                        );
+                        if crate::jobs::hint(save, reason).clicked() {
                             crate::project::save_project_dialog(state);
                         }
                         if busy {

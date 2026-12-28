@@ -56,13 +56,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
         Selection::Region => "Fit region",
         Selection::Map => "Fit map",
     };
-    let reason = if state.job.is_some() {
-        Some("Wait for the map to finish.")
-    } else if state.target == Selection::Region && state.rois.is_empty() {
-        Some("Shift-drag on the image to draw a region.")
-    } else {
-        fit_blocked(state)
-    };
+    let reason = fit_blocked(state, state.target);
     if super::title(ui, state, label, reason) {
         run_selected(state);
         return;
@@ -126,7 +120,12 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
                     .selected_text(target_name(state.target))
                     .show_ui(ui, |ui| {
                         for target in [Selection::Pixel, Selection::Region, Selection::Map] {
-                            ui.selectable_value(&mut state.target, target, target_name(target));
+                            if ui
+                                .selectable_value(&mut state.target, target, target_name(target))
+                                .clicked()
+                            {
+                                ui.close();
+                            }
                         }
                     })
                     .response
@@ -183,7 +182,13 @@ fn target_name(target: Selection) -> &'static str {
     }
 }
 
-fn fit_blocked(state: &AppState) -> Option<&'static str> {
+pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'static str> {
+    if let Some(reason) = crate::jobs::blocked(state, run::operation(target)) {
+        return Some(reason);
+    }
+    if target == Selection::Region && state.rois.is_empty() {
+        return Some("In Analyze, Shift-drag on the image to draw a region.");
+    }
     if state.missing_pair() {
         return Some(q::RELOAD_COUNTS);
     }
@@ -196,19 +201,15 @@ fn fit_blocked(state: &AppState) -> Option<&'static str> {
 }
 
 pub(crate) fn run_selected(state: &mut AppState) {
-    if crate::jobs::busy(state) {
+    if crate::jobs::busy(state)
+        || crate::jobs::blocked(state, run::operation(state.target)).is_some()
+    {
         return;
     }
-    if let Some(message) = fit_blocked(state) {
+    if let Some(message) = fit_blocked(state, state.target) {
         state
             .notices
             .refuse(state.guided_step, None, message.into());
-    } else if state.target == Selection::Region && state.rois.is_empty() {
-        state.notices.refuse(
-            state.guided_step,
-            None,
-            "Shift-drag on the image to draw a region.".into(),
-        );
     } else {
         run(state, state.target);
     }
@@ -491,17 +492,17 @@ pub(super) fn reference(ui: &mut egui::Ui, state: &mut AppState) {
     if state.missing_pair() {
         ui.label(q::RELOAD_COUNTS);
     }
-    if crate::theme::control(
+    let reason = crate::jobs::blocked(state, crate::notice::Operation::Calibrate);
+    let button = crate::theme::control(
         ui,
         selection.is_ok()
-            && state.job.is_none()
+            && reason.is_none()
             && !state.response_missing()
             && complete
             && !state.missing_pair(),
         egui::Button::new("Calibrate reference"),
-    )
-    .clicked()
-    {
+    );
+    if crate::jobs::hint(button, reason).clicked() {
         crate::jobs::start(state, crate::notice::Operation::Calibrate, move |state| {
             if state.input_mode == InputMode::TransmissionTiff {
                 super::normalize::prepare_transmission(state);

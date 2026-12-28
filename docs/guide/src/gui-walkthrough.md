@@ -177,6 +177,7 @@ The status bar names the step and the reason for a warning.
 If you change an input, the previous result stays visible. Here the flight
 path changed. Choose **Refit pixel**, **Refit region** or **Refit map** to use
 the new settings, or undo the edit with Cmd/Ctrl + Z outside a text field.
+If you cleared the last region, draw one in Analyze to enable **Refit region**.
 Changing the pulse settings, calibrated
 flight path or time origin clears the calibration. Check the notice for both
 values. Restoring the pre-calibration settings can leave either value unset.
