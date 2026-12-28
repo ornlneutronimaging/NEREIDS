@@ -36,6 +36,15 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+def _unique(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate key: {key}")
+        result[key] = value
+    return result
+
+
 def _parse_scalar(value: str) -> Any:
     """Parse a small YAML-ish scalar without making PyYAML a hard dependency."""
     value = value.strip()
@@ -51,7 +60,7 @@ def _parse_scalar(value: str) -> Any:
         return value[1:-1]
     if value.startswith(("[", "{")):
         try:
-            return json.loads(value)
+            return json.loads(value, object_pairs_hook=_unique)
         except json.JSONDecodeError:
             return value
     try:
@@ -70,7 +79,7 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
     if not text:
         return {}
     if text.startswith("{"):
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_unique)
         if not isinstance(data, dict):
             raise ValueError("manifest frontmatter JSON must be an object")
         return data
@@ -80,14 +89,19 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
     except ModuleNotFoundError:
         yaml = None
     if yaml is not None:
-        data = yaml.safe_load(text)
+        class Loader(yaml.SafeLoader):
+            def construct_mapping(self, node, deep=False):
+                _unique((self.construct_object(k), None) for k, _ in node.value if k.tag != "tag:yaml.org,2002:merge")
+                return super().construct_mapping(node, deep)
+
+        data = yaml.load(text, Loader=Loader)
         if data is None:
             return {}
         if not isinstance(data, dict):
             raise ValueError("manifest YAML frontmatter must be a mapping")
         return data
 
-    parsed: dict[str, Any] = {}
+    parsed = []
     unsupported_nested = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -99,25 +113,28 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
         if ":" not in stripped:
             raise ValueError(f"cannot parse manifest frontmatter line: {line!r}")
         key, value = stripped.split(":", 1)
-        parsed[key.strip()] = _parse_scalar(value)
+        parsed.append((key.strip(), _parse_scalar(value)))
     if unsupported_nested:
         raise ValueError(
             "nested YAML frontmatter requires PyYAML, or use JSON frontmatter"
         )
-    return parsed
+    return _unique(parsed)
 
 
 def _find_manifest_path(dataset_path: Path) -> Path:
     """Find a supported sMCP/NEREIDS manifest file."""
-    if dataset_path.is_file() and dataset_path.name in _MANIFEST_NAMES:
-        return dataset_path
-    root = dataset_path if dataset_path.is_dir() else dataset_path.parent
+    if not dataset_path.exists():
+        raise FileNotFoundError(f"No such manifest file or folder: {dataset_path}")
+    if not dataset_path.is_dir():
+        if dataset_path.is_file() and dataset_path.suffix.lower() in {".json", ".md"}:
+            return dataset_path
+        raise ValueError(f"Expected a JSON or Markdown manifest file or a folder, got {dataset_path}.")
     for name in _MANIFEST_NAMES:
-        candidate = root / name
+        candidate = dataset_path / name
         if candidate.exists():
             return candidate
     raise FileNotFoundError(
-        f"No NEREIDS sMCP manifest found in {root}. "
+        f"No NEREIDS sMCP manifest found in {dataset_path}. "
         f"Expected one of: {', '.join(_MANIFEST_NAMES)}"
     )
 
@@ -126,27 +143,66 @@ class _Fields(dict):
     """Track consumed fields without maintaining a separate list of keys."""
     def __init__(self, values):
         super().__init__(values)
-        self.read = set()
+        self.read = {}
 
     def __getitem__(self, key):
-        self.read.add(key)
         value = super().__getitem__(key)
-        if type(value) is dict:
-            self[key] = value = _Fields(value)
-        return value
+        if key not in self.read:
+            if isinstance(value, dict):
+                self.read[key] = _Fields(value)
+            elif isinstance(value, list) and any(isinstance(v, dict) for v in value):
+                self.read[key] = [_Fields(v) if isinstance(v, dict) else v for v in value]
+            else:
+                self.read[key] = None
+        child = self.read[key]
+        return value if child is None else child
 
     def get(self, key, default=None):
-        return self[key] if key in self else default
+        if key in self:
+            return self[key]
+        self.read[key] = None
+        return default
+
+    def unused(self, prefix=""):
+        # Equal aliases can be compared without parsing the duplicate object.
+        for key in self.keys() - self.read.keys():
+            yield prefix + str(key)
+        for key, value in self.read.items():
+            path = prefix + str(key)
+            if isinstance(value, _Fields) and value.read:
+                yield from value.unused(path + ".")
+            elif isinstance(value, list):
+                for i, item in enumerate(value):
+                    if isinstance(item, _Fields) and item.read:
+                        yield from item.unused(f"{path}[{i}].")
+
+    def require_used(self):
+        if unused := sorted(self.unused()):
+            raise ValueError("Not used: " + ", ".join(unused))
+
+    def ignore(self, *keys):
+        for key in keys:
+            if dict.get(self, key) is not None:
+                self.read.pop(key, None)
+
+
+def _present(fields):
+    """Keep tracking reads when null entries are treated as absent."""
+    values = {k: v for k, v in fields.items() if v is not None}
+    if isinstance(fields, _Fields):
+        values = _Fields(values)
+        values.read = fields.read
+    return values
 
 
 def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     """Read a manifest file and return metadata, frontmatter, and body."""
-    path = Path(dataset_path).expanduser().resolve()
+    path = Path(dataset_path).expanduser().absolute()
     manifest_path = _find_manifest_path(path)
     dataset_root = manifest_path.parent
 
-    if manifest_path.suffix == ".json":
-        frontmatter = json.loads(manifest_path.read_text())
+    if manifest_path.suffix.lower() == ".json":
+        frontmatter = json.loads(manifest_path.read_text(), object_pairs_hook=_unique)
         if not isinstance(frontmatter, dict):
             raise ValueError(f"{manifest_path} must contain a JSON object")
         body = ""
@@ -266,11 +322,21 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
     if not isinstance(fit, dict):
         raise ValueError("workflow fit/fitting section must be an object")
     if isinstance(fit.get("calibration"), str):
-        record = json.loads((base / fit["calibration"]).read_text())
+        record = json.loads((base / fit["calibration"]).read_text(), object_pairs_hook=_unique)
         if not isinstance(record, dict):
             raise ValueError(f"Calibration file {fit['calibration']} must contain a JSON object.")
-        return {**fit, "calibration": record}
+        if isinstance(fit, _Fields):
+            fit.read["calibration"] = _Fields(record)
+        else:
+            return {**fit, "calibration": record}
     return fit
+
+
+def _nuclide(label):
+    text = str(label).strip()
+    if match := re.fullmatch(r"(\d+)-?([a-zA-Z]+)", text):
+        text = f"{match[2]}-{match[1]}"
+    return nereids.parse_isotope_str(re.sub(r"^([a-zA-Z]+)(\d+)$", r"\1-\2", text))
 
 
 def _get_isotope_entries(config: dict[str, Any], frontmatter: dict[str, Any]) -> list[Any]:
@@ -377,11 +443,14 @@ def _load_energy_grid(base, data, arrays, size, edges, fit, warnings):
     path = _resolve_path(base, grid.get("path"))
     files = {f"file.{key}": arrays.get(key), "energy_grid.path": np.loadtxt(path) if path else None}
     explicit = {"data.energies_ev": data.get("energies_ev"), "fit.energies_ev": fit.get("energies_ev")}
-    start, stop = grid.get("start_ev"), grid.get("stop_ev")
+    start = stop = None
     if edges is None and all(v is None for v in (*files.values(), *explicit.values())):
         tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
-        start = _one({"grid.start_ev": start, "data.start": data.get("energy_max_ev" if tiff else "energy_min_ev")})
-        stop = _one({"grid.stop_ev": stop, "data.stop": data.get("energy_min_ev" if tiff else "energy_max_ev")})
+        first, last = ("energy_max_ev", "energy_min_ev") if tiff else ("energy_min_ev", "energy_max_ev")
+        start = _one({"energy_grid.start_ev": grid.get("start_ev"), f"data.{first}": data.get(first)})
+        stop = _one({"energy_grid.stop_ev": grid.get("stop_ev"), f"data.{last}": data.get(last)})
+    elif dict.get(grid, "start_ev") is not None and dict.get(grid, "stop_ev") is not None:
+        start, stop = grid["start_ev"], grid["stop_ev"]
     if start is not None and stop is not None:
         n = _one({"grid.n_points": grid.get("n_points"), "data.n_points": data.get("n_points")}, default=size)
         start, stop = float(start), float(stop)

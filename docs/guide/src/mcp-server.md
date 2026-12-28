@@ -97,7 +97,7 @@ Workflow tools operate on a dataset directory or a manifest path:
 
 ## Dataset Manifests
 
-The workflow tools look for one of these files in the dataset directory:
+Give the exact path to a JSON (`.json`) or Markdown (`.md`) manifest, or a dataset directory. Relative input and output paths start in the manifest’s directory, even when the manifest is a symbolic link. Only a directory triggers a search. The first file found in this order wins.
 
 - `manifest_intermediate.md`
 - `smcp_manifest.md`
@@ -209,11 +209,13 @@ Paired counts need matching shapes and N+1 increasing time edges. NeXus histogra
 
 `calibrate_counts` and `calibrate_transmission` hold `config.temperature_k` (free-gas effective temperature in kelvin) and each reference `density` or `initial_density` fixed. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). With scalar inputs, calibration fits geometry and the timing width. To hold the widths fixed, bound the time origin alone, e.g. `"t0_us": [0, -0.2, 0.2]` in `config`. A measured table stays fixed by default.
 
-Supply a finite reference density for each isotope or group. A component can be zero. The total density must be positive. If both `nominal_time` and `t0_us` are supplied, their starting values must agree. Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration file must contain a JSON object. An inline `null` leaves the calibration unset. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
+Supply a finite reference density for each isotope or group. A component can be zero. The total density must be positive. If both `nominal_time` and `t0_us` are supplied, their starting values must agree. Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration file must contain a JSON object. An inline `null` leaves the calibration unset. For measured times, the calibration replaces the nominal flight path and time origin (`data.delay_us`) with its fitted values.
 
 Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Repeated lengths agree when they differ by less than one part per million (25 µm at 25 m). Time origins, switches and integer settings must match exactly. The length rule includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
 
-Check `Not used` warnings for misspelled settings. Give each setting once. Repeated sections or values must agree, including `data.delay_us` and the start of `fit.t0_us`, component lists, densities, exposure, detection, weighting and bin edges. Choose a synthetic resonance or an evaluation file. A grid file and an archive energy column must agree. To correct file metadata, give the value in the manifest. Check the warnings for overrides, including masks and a `pc_ratio` that differs from the ratio of the charges.
+Use booleans (`true` or `false`) for switches. Quoted strings such as `"false"` are errors. Give each JSON or YAML key once. Set `fit.normalization` directly or use the individual baseline controls (`baseline`, `fit_b0`, `b0_init`, `b0_bounds` and their counterparts for b1 and b2). Combining the two forms is an error. With measured counts, time edges define the fit bins. Any centres in `fit.energies_ev` are checked against those bins but do not set the fit axis.
+
+Check `Not used` warnings for misspelled or misplaced manifest settings, including entries such as `isotopes[0].densty`. Direct tool arguments reject unknown fields. Put density on the group and fractions on its members. Give each setting once. Repeated sections or values must agree, including `data.delay_us` and the start of `fit.t0_us`, component lists, densities, exposure, detection, weighting and bin edges. Choose a synthetic resonance or an evaluation file. A grid file and an archive energy column must agree. To correct file metadata, give the value in the manifest. Check the warnings for overrides, including masks and a `pc_ratio` that differs from the ratio of the charges.
 
 Example NeXus density-map manifest:
 
