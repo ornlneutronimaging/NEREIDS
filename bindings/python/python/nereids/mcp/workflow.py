@@ -42,7 +42,7 @@ def _load_isotopes(
         raise ValueError("at least one isotope must be configured")
 
     for raw_entry in entries:
-        entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else dict(raw_entry)
+        entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else {k: v for k, v in raw_entry.items() if v is not None}
         isotope = entry.get("isotope") or entry.get("name")
         library = entry.get("library", default_library)
         initial_density = float(_aliases(entry, "initial_density", "density", default=defaults.density))
@@ -50,7 +50,7 @@ def _load_isotopes(
         endf_file = _aliases(entry, "endf_file", "endf_path")
         _one({"synthetic_resonance": synthetic, "endf_file": endf_file})
         if synthetic is not None:
-            spec = dict(synthetic)
+            spec = {k: v for k, v in synthetic.items() if v is not None}
             if isotope and ("z" not in spec or "a" not in spec):
                 parsed = nereids.parse_isotope_str(str(isotope))
                 if parsed is not None:
@@ -91,7 +91,8 @@ def _load_isotopes(
 
         if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
             found = f"{nereids.element_symbol(data.z)}-{data.a}"
-            raise ValueError(f"Requested {isotope}, but the resonance data contain {found}.")
+            if str(isotope).casefold() != found.replace("-", "").casefold():
+                raise ValueError(f"Requested {isotope}, but the resonance data contain {found}.")
         for key, value in (("z", data.z), ("a", data.a)):
             if key in entry and float(entry[key]) != value:
                 raise ValueError(f"Declared {key}={entry[key]}, but the resonance data contain {key}={value}.")
@@ -111,16 +112,16 @@ def _resolution_kwargs(base, resolution_config, fit=None, data_path=None, files=
         raise ValueError("resolution must be an object")
 
     path = options.get("flight_path_m")
-    if "calibration" in options and path is not None:
+    if options.get("calibration") is not None and path is not None:
         raise ValueError("With a calibration, use data.flight_path_m for a nominal length, not fit.flight_path_m.")
     disabled = _normalise_kind(resolution_config.get("kind"), "") in {"none", "disabled", "false"}
     correct = data_path is not None or np.isscalar(path)
     length = _flight_path({
-        "data": data_path, "resolution": None if disabled else resolution_config.get("flight_path_m"),
-        "fit": _parameter(path).start if path is not None else None,
         "nominal_path": options.get("nominal_path"),
+        "fit": _parameter(path).start if path is not None else None,
+        "data": data_path, "resolution": None if disabled else resolution_config.get("flight_path_m"),
     }, files, correct=correct, warnings=warnings)
-    if "calibration" in options:
+    if options.get("calibration") is not None:
         options["nominal_path"] = length
     elif path is None and length is not None and fit is not None:
         options["flight_path_m"] = length
@@ -144,7 +145,7 @@ def _instrument_kwargs(base, resolution_config, length):
         return {
             "delta_t_us": float(resolution_config["delta_t_us"]),
             "delta_l_m": float(resolution_config["delta_l_m"]),
-            **({"delta_e_us": float(resolution_config["delta_e_us"])} if "delta_e_us" in resolution_config else {}),
+            **({"delta_e_us": float(resolution_config["delta_e_us"])} if resolution_config.get("delta_e_us") is not None else {}),
         }
     if kind in {"tabulated", "file", "resolution_file"}:
         path = _resolve_path(base, resolution_config.get("path"))
@@ -305,7 +306,7 @@ def _pixel_masks(base, meta, arrays, options, files, shape, warnings):
 
 def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     config = _workflow_config(manifest)
-    meta = {k: v for k, v in _get_data_config(config).items() if v is not None or not k.endswith("_key")}
+    meta = {k: v for k, v in _get_data_config(config).items() if v is not None}
     if notes is not None:
         notes["data"] = meta = _Fields(meta)
     path = _resolve_path(base, meta.get("path"))
@@ -429,7 +430,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     time = _one({"data.delay_us": meta.get("delay_us"), "fit.nominal_time": options.get("nominal_time"),
                  "fit.t0_us": _parameter(t0).start if t0 is not None else None},
                 {"NPZ.delay_us": scalar("delay_us"), "NPZ.t0_us": scalar("t0_us")}, warnings)
-    if "calibration" in options:
+    if options.get("calibration") is not None:
         options["nominal_time"] = time
     else:
         if kind.startswith("nexus") and options.get("flight_path_m") is None:
