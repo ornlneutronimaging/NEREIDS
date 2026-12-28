@@ -627,6 +627,14 @@ pub(crate) fn replay_warning(mut s: crate::state::AppState) {
     s.map_cursor = s.selected_pixel;
     s.fit_input = crate::state::FitInput::NormalizedTransmission;
     s.pixel_fit_result = None;
+    let pixel = &mut s.map_pixel_cache.get_mut().as_mut().unwrap().2;
+    let pulse = "Pulse outside the tabulated range.";
+    std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(pixel).provenance)
+        .warnings
+        .push(pulse.into());
+    std::sync::Arc::make_mut(s.spatial_result.as_mut().unwrap())
+        .warnings
+        .push(pulse.into());
     let mut gui = start();
     gui.state_mut().state = s;
     for step in [GuidedStep::Results, GuidedStep::Analyze] {
@@ -636,6 +644,7 @@ pub(crate) fn replay_warning(mut s: crate::state::AppState) {
     }
     gui.state_mut().state.show_analyze_fit_info = true;
     gui.run_steps(3);
-    gui.get_by_label("Fit Details")
-        .get_by_label_contains("nuclear data for this curve cannot be checked");
+    let details = gui.get_by_label("Fit Details");
+    details.get_by_label_contains("nuclear data for this curve cannot be checked");
+    assert_eq!(details.query_all_by_label_contains(pulse).count(), 1);
 }
