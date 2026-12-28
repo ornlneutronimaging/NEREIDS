@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Desktop saves reuse unchanged data, compress changed data in parallel and show the percentage saved.
 - The desktop asks before discarding changes to exposure, reference values
   and other project settings. Changing a value back still counts as an edit.
   Changes during a save keep the project open and unsaved.
