@@ -561,7 +561,7 @@ fn set_banner(s: &mut AppState, step: GuidedStep, fit: Option<Selection>, text: 
         s.notices.source = step;
         s.notices.warn(
             &text,
-            "The displayed result retains its original settings.".into(),
+            "The stored result retains its original settings.".into(),
             Action::Fit(fit),
         );
         s.notices.source = s.guided_step;

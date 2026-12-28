@@ -172,8 +172,38 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
         if state.results_tab == 0 {
             ui.label("Current data only.");
             analyze::spectrum_view(ui, state, height);
+            if paused
+                && let Some(map) = state
+                    .spatial_result
+                    .as_ref()
+                    .and_then(|m| m.report.as_ref())
+            {
+                ui.label(q::quality(
+                    map.provenance.settings.path == nereids_analysis::FitPath::Counts,
+                    map.pixel_statistic((y, x))
+                        .reduced(map.degrees_of_freedom[(y, x)]),
+                    map.unweighted,
+                ));
+                for group in &map.provenance.settings.spectrum.groups {
+                    if let Some(d) = map.estimate(nereids_analysis::EstimateRole::Density(group)) {
+                        ui.label(format!(
+                            "{}   {}",
+                            group.name,
+                            q::DENSITY.with_unit(d.value[(y, x)])
+                        ));
+                    }
+                }
+            }
         }
         return;
+    }
+    if state.inspecting_map()
+        && let Some((y, x)) = state.display_pixel()
+        && let Some(report) = analyze::map_pixel(state, y, x)
+    {
+        for warning in &report.provenance.warnings {
+            crate::guided::warning_label(ui, warning);
+        }
     }
     if state.results_tab == 1 {
         let report = state

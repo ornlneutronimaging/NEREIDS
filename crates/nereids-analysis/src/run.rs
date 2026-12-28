@@ -719,6 +719,7 @@ pub(super) fn replay(
         settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
     }
     let mut inputs = Inputs::new(&dataset, isotopes, &settings, cal.as_ref())?;
+    report::check_replay(provenance, Arc::make_mut(&mut inputs.provenance))?;
     if let Some(mask) = excluded {
         if mask.len() != bins {
             return Err(AnalysisError::Input(

@@ -3,6 +3,7 @@
 Fitted temperatures and their uncertainties refer to the free-gas effective temperature in kelvin.
 """
 
+import hashlib
 import json
 from copy import deepcopy
 
@@ -108,7 +109,7 @@ def _cube(values):
     return a[:, None, None] if a.ndim == 1 else a
 
 
-def _float_chunks(a):
+def _float_chunks(a, digest):
     for chunk in np.nditer(a, order="C", flags=["external_loop", "buffered", "zerosize_ok"],
                            buffersize=65536):
         values = np.ascontiguousarray(chunk, dtype=np.float64)
@@ -116,6 +117,7 @@ def _float_chunks(a):
             with np.errstate(invalid="ignore"):
                 if not np.array_equal(chunk, values.astype(a.dtype)):
                     raise _input("Supply detector counts exactly representable in double precision.")
+        digest.update(values)
         yield values
 
 
@@ -151,17 +153,25 @@ class Dataset(_Record):
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
+        axis_json = _json(axis)
+        digest = hashlib.sha256(axis_json.encode())
         self._data = _native._Dataset(
-            _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
+            axis_json, _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
             proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
-            _float_chunks, endf_library)
+            lambda a: _float_chunks(a, digest), endf_library)
         super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
                          endf_library=self._data.endf_library,
                          sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
                          detected_count=self._data.detected_count, exposure_source=self._data.exposure_source,
                          proton_charges=proton_charges, exposure_ratio=exposure_ratio, incident_flux=flux)
+        if self.pixel_mask is not None:
+            digest.update(np.ascontiguousarray(self.pixel_mask))
+        self._observations = (digest.digest(), cube.shape, open_cube is not None, unweighted,
+                              t0_us, flight_path_m, self.exposure_source,
+                              tuple(proton_charges) if proton_charges is not None else None, exposure_ratio,
+                              tuple(flux or ()))
 
     @classmethod
     def counts(cls, sample, open_beam, bin_edges_us, **kwargs):
@@ -360,6 +370,8 @@ class MapReport(_Result):
 
     def pixel(self, row, column, dataset=None):
         """Replay a pixel without covariance and include observations only when given the dataset."""
+        if dataset is not None and dataset._observations != self._observations:
+            raise _input("Supply the original dataset for this map or omit it for the prediction alone.")
         return FitReport(**self._replay.pixel(row, column, dataset._data if dataset is not None else None))
 
 
@@ -568,7 +580,8 @@ def map(dataset, mask, isotopes, settings=None, calibration=None, progress=None,
             raise _input(message)
     if not isinstance(mask, Selection):
         mask = Selection.map(mask)
-    return MapReport(**_run("map", dataset, mask, isotopes, settings, calibration, progress, excluded=excluded))
+    return MapReport(_observations=dataset._observations,
+                     **_run("map", dataset, mask, isotopes, settings, calibration, progress, excluded=excluded))
 
 
 def calibrate(dataset, selection, reference, settings=None, progress=None, *, calibration=None):

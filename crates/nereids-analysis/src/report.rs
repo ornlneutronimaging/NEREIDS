@@ -299,6 +299,31 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
     )
 }
 
+pub(super) fn check_replay(
+    recorded: &Provenance,
+    supplied: &mut Provenance,
+) -> Result<(), AnalysisError> {
+    let saved = &recorded.evaluations;
+    let current = &supplied.evaluations;
+    if (!saved.is_empty() && saved.len() != current.len())
+        || saved.iter().zip(current).any(|(a, b)| {
+            a.isotope != b.isotope
+                || (a.evaluation.sha256.is_some() && a.evaluation.sha256 != b.evaluation.sha256)
+        })
+    {
+        return Err(AnalysisError::Input(
+            "Nuclear data differ from this map. Load the original evaluation or refit the map."
+                .into(),
+        ));
+    }
+    if (saved.is_empty() && !current.is_empty())
+        || saved.iter().any(|m| m.evaluation.sha256.is_none())
+    {
+        supplied.warnings.push("No digest was saved for one or more evaluations. The nuclear data for this curve cannot be checked.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn evaluation_library(
     members: &[MemberEvaluation],
     dataset: &Dataset,

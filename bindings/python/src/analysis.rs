@@ -228,11 +228,6 @@ fn _energy_grid(low: f64, high: f64, n: usize, spacing: &str) -> PyResult<Vec<f6
 }
 
 fn cube(data: &Bound<'_, PyAny>, chunks: &Bound<'_, PyAny>) -> PyResult<ndarray::Array3<f64>> {
-    if data.getattr("dtype")?.getattr("isnative")?.is_truthy()?
-        && let Ok(a) = data.extract::<PyReadonlyArray3<f64>>()
-    {
-        return Ok(a.as_array().to_owned());
-    }
     let shape: (usize, usize, usize) = data.getattr("shape")?.extract()?;
     let size: usize = data.getattr("size")?.extract()?;
     let mut values = Vec::with_capacity(size);

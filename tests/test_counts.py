@@ -302,6 +302,10 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     np.testing.assert_equal(result.pixel(0, 0).as_dict(), direct.pixel(0, 0).as_dict())
     assert result.pixel(0, 0).covariance is None
     observed = direct.pixel(0, 0, data)
+    for beam, ratio in [(101, 2.), (100, 1.)]:
+        other = a.Dataset.counts([[[80, 0]]], [[[beam, 0]]], edges, exposure_ratio=ratio, t0_us=0., flight_path_m=10.)
+        with pytest.raises(a.AnalysisError, match="original dataset"):
+            direct.pixel(0, 0, other)
     replay = direct.pixel(0, 0)
     assert observed.count_errors is None and replay.count_errors is None
     np.testing.assert_equal(observed.counts.sample, [80])

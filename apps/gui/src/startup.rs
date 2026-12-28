@@ -629,16 +629,13 @@ fn confirm_free_temperature(fixture: &std::path::Path) {
 }
 
 fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
+    use crate::guided::analyze::run::inspect;
+    use std::sync::Arc;
     let mut old = nereids_analysis::load_project(fixture).unwrap();
     old.exposure_entered = Some(true);
     old.counts_charge_ratio_override = Some(1.);
-    let expected = state
-        .pixel_fit_result
-        .as_ref()
-        .unwrap()
-        .report
-        .clone()
-        .unwrap();
+    let single = state.pixel_fit_result.as_ref().unwrap();
+    let expected = single.report.clone().unwrap();
     run(state, Selection::Map);
     crate::jobs::wait(state);
     let mut snapshot = crate::project::snapshot_from_state(state);
@@ -646,8 +643,10 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     old.normalized_uncertainty = snapshot.normalized_uncertainty;
     old.energies = snapshot.energies;
     let map = std::sync::Arc::make_mut(snapshot.reports.map.as_mut().unwrap());
-    std::sync::Arc::make_mut(&mut map.provenance).exposure =
-        Some(nereids_analysis::Exposure::Override(1.));
+    let p = Arc::make_mut(&mut map.provenance);
+    p.exposure = Some(nereids_analysis::Exposure::Override(1.));
+    p.evaluations[0].evaluation.sha256 = Some("a".repeat(64));
+    old.endf_cache[0].1.evaluation.sha256 = Some("a".repeat(64));
     old.reports = snapshot.reports;
     let path = fixture.with_file_name("prior.nrd.h5");
     nereids_io::project::save_project(&path, &old).unwrap();
@@ -664,7 +663,7 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     );
     assert_eq!(reopened.guided_step, crate::state::GuidedStep::Results);
     reopened.map_cursor = Some((0, 0));
-    crate::guided::analyze::run::inspect(&mut reopened, 0, 0).unwrap();
+    inspect(&mut reopened, 0, 0).unwrap();
     let pixel = crate::guided::analyze::map_pixel(&reopened, 0, 0).unwrap();
     assert_eq!(
         pixel.provenance.settings.path,
@@ -688,6 +687,24 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
         let (image, _) = nereids_io::tiff::load(&file, None, &Default::default()).unwrap();
         assert_eq!(image[[0, 0, 0]] as f32, value as f32);
     }
+    old.endf_cache[0].1.evaluation.sha256 = Some("b".repeat(64));
+    nereids_io::project::save_project(&path, &old).unwrap();
+    crate::project::load_project_from_path(&mut reopened, &path);
+    crate::jobs::wait(&mut reopened);
+    let err = inspect(&mut reopened, 0, 0).unwrap_err();
+    assert!(err.to_string().contains("original evaluation or refit"));
+    assert!(crate::guided::analyze::map_pixel(&reopened, 0, 0).is_none());
+    let stored = reopened.spatial_result.as_ref().unwrap();
+    assert_eq!(
+        stored.density_plane(0, false).unwrap()[[0, 0]],
+        pixel.estimates[0].value
+    );
+    assert_eq!(
+        stored.chi_squared_map[[0, 0]],
+        pixel.statistic.reduced(pixel.degrees_of_freedom).unwrap()
+    );
+    let map = Arc::make_mut(old.reports.map.as_mut().unwrap());
+    Arc::make_mut(&mut map.provenance).evaluations.clear();
     old.sample_data.as_mut().unwrap()[[0, 0, 0]] += 0.5;
     old.transmission.spectrum.energy_range_ev = Some((1., 100.));
     nereids_io::project::save_project(&path, &old).unwrap();
@@ -695,6 +712,10 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     crate::jobs::wait(&mut reopened);
     assert_eq!(reopened.fit_input, FitInput::NormalizedTransmission);
     assert_eq!(reopened.fit_energy_range, Some((1., 100.)));
+    inspect(&mut reopened, 0, 0).unwrap();
+    let legacy = crate::guided::analyze::map_pixel(&reopened, 0, 0).unwrap();
+    let warnings = &legacy.provenance.warnings;
+    assert!(warnings.iter().any(|w| w.contains("cannot be checked")));
     assert!(
         !reopened
             .notices

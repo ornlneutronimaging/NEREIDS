@@ -97,8 +97,13 @@ def check_ratio_warning(reference):
     with pytest.warns(UserWarning, match="1 pixel meets the low-count condition") as messages:
         result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
     assert len(messages)==1 and result.fitted.all()
-    assert not result.pixel(0, 2).provenance.as_dict().get("warnings")
-    assert not result.pixel(0, 0).provenance.as_dict().get("warnings")
+    for other, errors, axis in [(cube + .1, sigma, times), (cube, sigma * 2, times), (cube, sigma, times + 1.)]:
+        changed = analysis.Dataset.transmission(other, errors, times_us=axis, t0_us=0., flight_path_m=10.)
+        with pytest.raises(analysis.AnalysisError, match="original dataset"):
+            result.pixel(0, 0, changed)
+    for col in (2, 0):
+        warnings = result.pixel(0, col).provenance.warnings
+        assert len(warnings) == 1 and "cannot be checked" in warnings[0]
     geometry = dict(family="none", temperature_k=0., t0_us=(.02, -.3, .3), flight_path_m=10.)
     with pytest.warns(UserWarning, match="may bias the fit") as messages:
         cal = analysis.calibrate(*transmission("calibrate", t, y, y/2, items, **geometry))

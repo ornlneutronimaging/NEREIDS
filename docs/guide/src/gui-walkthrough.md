@@ -172,6 +172,9 @@ Fe-56 averages about 0.00025 atoms/barn on the left and 0.00065 on the right.
 Choose **Fit status** and select a pixel to read its status. **Summary**
 reports convergence across the detector. While the pixel report loads, **Fit** shows
 current data only. After cancellation, select the pixel again to retry.
+If nuclear data differ from the saved fit, the map, densities and fit quality
+remain available. Load the original evaluation and select the pixel again,
+or refit the map. A warning marks curves whose evaluations cannot be checked.
 The status bar names the step and the reason for a warning.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)
