@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- MCP rejects conflicting nominal flight paths and isotope labels that disagree with the resonance data. Python checks the measured response against the dataset length. A calibrated length can differ from the nominal length.
+- MCP rejects conflicting flight paths in a manifest and isotope labels that disagree with the resonance data. A length in data or a scalar fit length can correct file metadata with a warning. Python checks the measured response against the dataset length. A calibrated length can differ from the nominal length.
 - The desktop asks before discarding changes to exposure, reference values
   and other project settings. Changing a value back still counts as an edit.
   Changes during a save keep the project open and unsaved.

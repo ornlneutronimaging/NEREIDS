@@ -535,17 +535,20 @@ def spectrum(dataset, selection):
                         exposure_source=dataset.exposure_source)
 
 
-def _flight_path(sources):
-    paths = {k: v for k, v in sources.items() if v is not None}
-    if len(paths) < 2:
-        return float(next(iter(paths.values()))) if paths else None
-    # Compare each file value at its stored precision. Do not round two explicit inputs.
+def _flight_path(sources, files=None, *, correct=False, warnings=None):
+    explicit = {k: float(v) for k, v in sources.items() if v is not None}
+    paths = explicit | (files or {})
+    if not paths:
+        return None
+    # Only a single-precision file value may differ by rounding.
     length = float(max(paths.values(), key=lambda v: not isinstance(v, np.float32)))
-    for value in paths.values():
-        expected = np.float32(length) if isinstance(value, np.float32) else length
-        if float(value) != float(expected):
-            details = ", ".join(f"{k} = {float(v)} m" for k, v in paths.items())
+    if any(float(v) != float(np.float32(length) if isinstance(v, np.float32) else length)
+           for v in paths.values()):
+        details = ", ".join(f"{k} = {float(v)} m" for k, v in paths.items())
+        if not correct or len(set(explicit.values())) != 1:
             raise _input(f"Conflicting flight paths (flight_path_m): {details}. Use one nominal length.")
+        if warnings is not None:
+            warnings.append(f"Overriding the file flight path: {details}. Using {length} m.")
     return length
 
 

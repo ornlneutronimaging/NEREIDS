@@ -96,7 +96,7 @@ def _load_isotopes(
     return loaded, names
 
 
-def _resolution_kwargs(base, resolution_config, fit=None, paths=None):
+def _resolution_kwargs(base, resolution_config, fit=None, data_path=None, files=None, warnings=None):
     """Check nominal lengths before constructing a response or applying a calibration."""
     options = dict(fit or {})
     resolution_config = resolution_config or {}
@@ -106,11 +106,12 @@ def _resolution_kwargs(base, resolution_config, fit=None, paths=None):
         raise ValueError("resolution must be an object")
 
     path = options.get("flight_path_m")
+    correct = (data_path is not None or np.isscalar(path)) and resolution_config.get("flight_path_m") is None
     length = _flight_path({
-        **(paths or {}), "resolution": resolution_config.get("flight_path_m"),
+        "data": data_path, "resolution": resolution_config.get("flight_path_m"),
         "fit": _parameter(path).start if path is not None else None,
         "nominal_path": options.get("nominal_path"),
-    })
+    }, files, correct=correct, warnings=warnings)
     if "calibration" in options:
         options["nominal_path"] = length
     elif path is None and length is not None and fit is not None:
@@ -308,7 +309,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     keep = options.pop("keep_map_spectra", False)
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
-    paths = {"data": meta.get("flight_path_m")}
+    paths = {}
     if "flight_path_m" in arrays:
         paths["NPZ"] = arrays["flight_path_m"][()]
     files = ()
@@ -319,7 +320,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
             def load(key, name):
                 arm = nereids.load_nexus_histogram(str(_resolve_path(base, meta[key])), multi_angle_mode="error")
                 if notes is not None and arm.time_note:
-                    notes.append(f"{name}. {arm.time_note}")
+                    notes["time"].append(f"{name}. {arm.time_note}")
                 return arm
             sample = load("sample_path", "Sample")
             beam = load("open_beam_path", "Open beam")
@@ -373,7 +374,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         raise ValueError("A density map requires a detector cube.")
     if "detect_pixels" in meta:
         options.setdefault("detect_pixels", meta["detect_pixels"])
-    options = _resolution_kwargs(base, config.get("resolution"), options, paths)
+    options = _resolution_kwargs(base, config.get("resolution"), options, meta.get("flight_path_m"),
+                                 paths, notes["path"] if notes is not None else None)
     if "calibration" in options:
         options["nominal_time"] = meta.get("delay_us")
     else:
@@ -622,7 +624,7 @@ def _execute(manifest, output_dir, max_pixels=None):
         if any(k in section for k in ("solver", "fit_domain")):
             raise ValueError("choose the fitting path with data.kind")
     mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
-    notes = []
+    notes = {"time": [], "path": []}
     try:
         if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
             result = _process_single_spectrum(base, manifest, output_dir, notes)
@@ -631,13 +633,16 @@ def _execute(manifest, output_dir, max_pixels=None):
         else:
             raise ValueError(f"unsupported analysis mode {mode!r}")
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
-        if notes:
-            raise ValueError(" ".join([*notes, str(exc)])) from exc
+        if messages := notes["time"] + notes["path"]:
+            raise ValueError(" ".join([*messages, str(exc)])) from exc
         raise
-    if notes:
+    if notes["path"]:
+        result["warnings"] = notes["path"] + result.get("warnings", [])
+    if notes["time"]:
         if output_dir is None:
-            return {"warnings": notes + result["warnings"]}
-        result["provenance"]["time_notes"] = notes
+            result["warnings"] = notes["time"] + result["warnings"]
+        else:
+            result["provenance"]["time_notes"] = notes["time"]
     return result
 
 

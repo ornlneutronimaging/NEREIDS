@@ -147,15 +147,6 @@ pub fn load(cal: SavedCalibration) -> Result<Calibration, AnalysisError> {
             "Check the calibration metadata and covariance dimensions.".into(),
         ));
     }
-    if cal.flight_path_m != cal.resolution_path_m {
-        return Err(AnalysisError::Geometry(
-            format!(
-                "Calibration flight_path_m = {} m conflicts with resolution_path_m = {} m.",
-                cal.flight_path_m, cal.resolution_path_m
-            )
-            .into(),
-        ));
-    }
     let resolution = resolution(cal.resolution, cal.resolution_path_m)?;
     let roles = [
         TimeZero,

@@ -436,6 +436,12 @@ def _check_manifest(tmp_path, case, monkeypatch):
             rejection = _check_refusal(path, "one density")
             assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
         if case == "counts":
+            np.savez(tmp_path / "measurement.npz", flight_path_m=10.1, **arrays)
+            fixed = server.process_resonance_dataset(str(path))
+            warning = fixed["results"]["warnings"][0]
+            assert "NPZ = 10.1 m" in warning and "Using 10.0 m" in warning
+            assert warning in server.validate_resonance_dataset(str(path))["warnings"]
+            np.savez(tmp_path / "measurement.npz", **arrays)
             del config["data"]["flight_path_m"]
             for key in ("selection", "unknown_setting"):
                 config["fit"] = {key: None, "resolution": "none"}
@@ -664,25 +670,8 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             assert json.loads(Path(ignored["summary_json"]).read_text())["results"]["data_path"] is None
             del data["path"]
 
-    with h5py.File(tmp_path / "beam.h5", "r+") as f:
-        f["entry"].attrs["flight_path_m"] = np.float32(10.1)
-    with pytest.warns(UserWarning):
-        arm = workflow.nereids.load_nexus_histogram(str(tmp_path / "beam.h5"))
-    assert arm._flight_paths == [("/entry", float(np.float32(10.1)), True)]
-    options = workflow._resolution_kwargs(tmp_path, None, {"flight_path_m": 10.1}, {"file": np.float32(10.1)})
-    assert options["flight_path_m"] == 10.1
-    with pytest.raises(ValueError, match="flight paths"):
-        workflow._resolution_kwargs(tmp_path, None, options, {"data": np.nextafter(10.1, 11.)})
-    for kind in ("gaussian", "tabulated"):
-        pulse = dict(kind=kind, flight_path_m=10.2, delta_t_us=1., delta_l_m=.01)
-        path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution=pulse,
-                                        data=data | dict(flight_path_m=10.3), fit=dict(flight_path_m=10.4))))
-        with pytest.warns(UserWarning):
-            error = _check_refusal(path, "Conflicting flight paths")["errors"][0]
-            assert server.process_resonance_dataset(str(path))["error"] == error
-        assert all(k in error for k in ("sample", "open beam", "10.0", "10.1", "10.2", "10.3", "10.4"))
-    with h5py.File(tmp_path / "beam.h5", "r+") as f:
-        f["entry"].attrs["flight_path_m"] = 10.
+    from _mcp_geometry import check_lengths
+    check_lengths(tmp_path, path, mode, data, fit, IRON, _check_refusal)
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
         with pytest.warns(UserWarning, match="Time-of-flight axis unit missing") as caught:
