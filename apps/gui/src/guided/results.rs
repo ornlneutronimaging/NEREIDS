@@ -177,18 +177,32 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     .as_ref()
                     .and_then(|m| m.report.as_ref())
             {
-                ui.label(q::quality(
+                let p = (y, x);
+                let dof = map.degrees_of_freedom[p];
+                let quality = q::quality(
                     map.provenance.settings.path == nereids_analysis::FitPath::Counts,
-                    map.pixel_statistic((y, x))
-                        .reduced(map.degrees_of_freedom[(y, x)]),
+                    map.pixel_statistic(p).reduced(dof),
                     map.unweighted,
-                ));
+                );
+                ui.label(format!("{quality} · {dof} degrees of freedom"));
+                if let Some(message) = map.stop_messages.get(&(y * map.status.ncols() + x)) {
+                    ui.label(message);
+                } else if map.termination[p] == nereids_analysis::ROUNDOFF_CODE {
+                    ui.label(nereids_analysis::ROUNDOFF);
+                }
                 for group in &map.provenance.settings.spectrum.groups {
                     if let Some(d) = map.estimate(nereids_analysis::EstimateRole::Density(group)) {
+                        let flag = match d.bound[p] {
+                            1 => "Lower limit",
+                            2 => "Upper limit",
+                            3 => "Fixed",
+                            _ if d.determined[p] == 0 => "Undetermined",
+                            _ => "Free",
+                        };
                         ui.label(format!(
-                            "{}   {}",
+                            "{}   {} · {flag}",
                             group.name,
-                            q::DENSITY.with_unit(d.value[(y, x)])
+                            q::DENSITY.with_unit(d.value[p])
                         ));
                     }
                 }
@@ -200,9 +214,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
         && let Some((y, x)) = state.display_pixel()
         && let Some(report) = analyze::map_pixel(state, y, x)
     {
-        for warning in &report.provenance.warnings {
-            crate::guided::warning_label(ui, warning);
-        }
+        analyze::results::replay_warnings(ui, &report);
     }
     if state.results_tab == 1 {
         let report = state

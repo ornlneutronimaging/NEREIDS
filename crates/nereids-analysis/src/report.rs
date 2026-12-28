@@ -301,7 +301,7 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
 
 pub(super) fn wrong_observations() -> AnalysisError {
     AnalysisError::Input(
-        "The observations differ from this map. Load the original dataset or refit the map.".into(),
+        "Map replay failed. The observations, nuclear evaluations or exclusion mask may differ. Reopen the saved project, restore the original inputs or refit the map.".into(),
     )
 }
 

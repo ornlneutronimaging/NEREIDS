@@ -549,10 +549,9 @@ impl _Dataset {
                     .map_err(error)?;
                 warn_fit(py, &map.provenance)?;
                 let d = planes(py, &map)?;
-                d.set_item(
-                    "region_fit",
-                    fit.as_ref().map(|f| fit_record(py, f)).transpose()?,
-                )?;
+                let gaps = map.dropped_bins.iter().any(|&n| n > 0);
+                let region = fit.as_ref().map(|f| fit_record(py, f)).transpose()?;
+                d.set_item("region_fit", region)?;
                 d.set_item("held_nuisance", held)?;
                 d.set_item(
                     "_replay",
@@ -561,7 +560,7 @@ impl _Dataset {
                             Measurement::Transmission {
                                 values,
                                 uncertainty,
-                            } if map.dropped_bins.iter().any(|&n| n > 0) => {
+                            } if gaps => {
                                 let sigma = uncertainty.supplied();
                                 pack(values.indexed_iter().map(|(p, &v)| {
                                     nereids_io::reduce::missing_transmission(
@@ -569,6 +568,11 @@ impl _Dataset {
                                         sigma.map_or(1., |s| s[p]),
                                     )
                                 }))
+                            }
+                            Measurement::Counts { open_beam, .. }
+                                if gaps && settings.path == analysis::FitPath::Transmission =>
+                            {
+                                pack(open_beam.iter().map(|&beam| beam == 0.))
                             }
                             _ => Vec::new(),
                         },
@@ -598,20 +602,14 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
     d.set_item(
-        "uniform_fallback_bins",
-        map.uniform_fallback_bins.to_pyarray(py),
-    )?;
-    d.set_item(
         "max_pre_origin_fraction",
         map.max_pre_origin_fraction
             .as_ref()
             .map(|m| m.to_pyarray(py)),
     )?;
     if map.provenance.settings.path == analysis::FitPath::Counts {
-        d.set_item(
-            "half_deviance",
-            analysis::counts_statistic_maps(map).0.to_pyarray(py),
-        )?;
+        let (half, _) = analysis::counts_statistic_maps(map);
+        d.set_item("half_deviance", half.to_pyarray(py))?;
     }
     macro_rules! planes {
         ($($key:ident),*) => {$(
@@ -624,6 +622,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         degrees_of_freedom,
         iterations,
         refinement_level,
+        uniform_fallback_bins,
         termination,
         max_shift,
         reference_ev,

@@ -288,6 +288,7 @@ def test_density_map_and_cancellation():
     assert a.map(whole, mask, isotope, settings, excluded=excluded).region_fit is not None
     assert a.map(pair(sample + .5), mask, isotope, settings).region_fit is not None
     mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
+    cases.check_paired_replay(counts, settings, isotope, mask, times, sample, beam, partial)
     restored = a.FitSettings.from_dict(settings.as_dict())
     assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
     with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
