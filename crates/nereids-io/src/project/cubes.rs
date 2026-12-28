@@ -186,6 +186,7 @@ impl<'a> CubeWriter<'a> {
             || !ds.dtype().ok()?.is::<f64>()
             || ds.shape() != array.shape()
             || (rows, cols) != (array.dim().1, array.dim().2)
+            || frames.checked_mul(rows)?.checked_mul(cols)? > (128 << 20) / size_of::<f64>()
             || ds.num_chunks()? != array.dim().0.div_ceil(frames)
         {
             return None;

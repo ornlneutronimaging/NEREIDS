@@ -8,7 +8,6 @@ mod controls;
 mod cubes;
 use cubes::CubeWriter;
 pub use cubes::SavedCubes;
-use std::sync::Arc;
 mod fields;
 mod map;
 mod reports;
@@ -31,6 +30,7 @@ use write::{
 use write_results::write_results;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
@@ -487,7 +487,7 @@ pub fn save_project_with_data(
     write_intermediate(&file, snap, &mut cubes)?;
     cubes.finish()?;
     write_results(&file, snap)?;
-    settings::write_document(&file, snap)?;
+    settings::write_document(&file, snap, embedded.and_then(|e| e.spectrum))?;
     write_endf_cache(&file, snap)?;
     write_provenance(&file, snap)?;
     file.close().map_err(|e| hdf5_err("close project", e))?;

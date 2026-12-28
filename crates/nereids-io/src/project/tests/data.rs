@@ -22,10 +22,11 @@ fn test_roundtrip_embedded_sample_only() {
 #[test]
 fn test_roundtrip_embedded_full() {
     resave_cubes();
-    let snap = minimal_snapshot();
+    let mut snap = minimal_snapshot();
     let sample = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
     let ob = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
     let spectrum = vec![10.0, 20.0, 30.0, 40.0, 50.0];
+    snap.measured_edges_us = Some(spectrum.clone());
     let emb = EmbeddedData {
         sample: Some(&sample),
         open_beam: Some(&ob),
@@ -36,6 +37,7 @@ fn test_roundtrip_embedded_full() {
     assert_eq!(loaded.data_mode, "embedded");
     assert_eq!(*loaded.sample_data.unwrap(), sample);
     assert_eq!(*loaded.open_beam_data.unwrap(), ob);
+    assert_eq!(loaded.measured_edges_us.unwrap(), spectrum);
     assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
 }
 
