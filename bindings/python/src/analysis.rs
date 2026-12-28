@@ -720,7 +720,8 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         .detach(|| analysis::load_project(std::path::Path::new(path)))
         .map_err(error)?;
     let out = PyDict::new(py);
-    let library = EndfLibrary::from_name(&project.endf_library).unwrap_or_default();
+    let name = project.endf_library.as_str();
+    let library = super::core::parse_library_name((!name.is_empty()).then_some(name))?;
     out.set_item("endf_library", library.name())?;
     out.set_item("transmission", record(py, &project.transmission)?)?;
     out.set_item("counts", record(py, &project.counts)?)?;

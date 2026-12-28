@@ -209,7 +209,9 @@ Paired counts need matching shapes and N+1 increasing time edges. NeXus histogra
 
 Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
 
-Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Lengths agree when they differ by less than one part per million (25 µm at 25 m). This includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
+Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Repeated lengths and other floating-point measurements agree when they differ by less than one part per million (25 µm at 25 m). Switches and integer settings must match exactly. The length rule includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
+
+Check `Not used` warnings for misspelled settings. Give each setting once. Repeated sections or values must agree, including `data.delay_us` and the start of `fit.t0_us`, component lists, densities, exposure, detection, weighting and bin edges. Choose a synthetic resonance or an evaluation file. A grid file and an archive energy column must agree. To correct file metadata, give the value in the manifest. Check the warnings for overrides, including masks and a `pc_ratio` that differs from the ratio of the charges.
 
 Example NeXus density-map manifest:
 
@@ -277,7 +279,7 @@ pixel keeps its energy. The JSON field `results.energy_range_ev` spans
 retained bins. In single-spectrum exports, excluded observations also have
 NaN `transmission` and infinite `uncertainty`.
 
-Map validation, dry runs and processing count each pixel in the crop once in `status_counts` as fitted, masked, unvisited or by failure cause. Missing counts are zero. The total number of failures is `n_failed`. Check warnings even on success. Read `first_failure.message` and its zero-based row and column in `detector` and `archive`. The archive keeps individual messages in `fit_errors`.
+For a single spectrum, validation and dry runs include `termination` and any `region_warning`. For maps, validation, dry runs and processing count each pixel in the crop once in `status_counts` as fitted, masked, unvisited or by failure cause. Missing counts are zero. The total number of failures is `n_failed`. Check warnings even on success. Read `first_failure.message` and its zero-based row and column in `detector` and `archive`. The archive keeps individual messages in `fit_errors`.
 
 For density and uncertainty array names, each run of characters other than ASCII letters, digits and underscores becomes one underscore. Leading and trailing underscores disappear. An empty result becomes `isotope`. Choose labels that remain distinct.
 

@@ -122,6 +122,23 @@ def _find_manifest_path(dataset_path: Path) -> Path:
     )
 
 
+class _Fields(dict):
+    """Track consumed fields without maintaining a separate list of keys."""
+    def __init__(self, values):
+        super().__init__(values)
+        self.read = set()
+
+    def __getitem__(self, key):
+        self.read.add(key)
+        value = super().__getitem__(key)
+        if type(value) is dict:
+            self[key] = value = _Fields(value)
+        return value
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+
 def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     """Read a manifest file and return metadata, frontmatter, and body."""
     path = Path(dataset_path).expanduser().resolve()
@@ -148,20 +165,46 @@ def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     return {
         "dataset_path": str(dataset_root),
         "manifest_path": str(manifest_path),
-        "frontmatter": frontmatter,
+        "frontmatter": _Fields(frontmatter),
         "body": body,
     }
+
+
+def _one(declared, files=None, warnings=None, default=None):
+    """Compare declarations before applying a documented file override."""
+    values = {k: v for k, v in declared.items() if v is not None}
+    known = {k: v for k, v in (files or {}).items() if v is not None}
+    if not values and not known:
+        return default
+    source, chosen = next(iter((values or known).items()))
+    for key, other in (values | known).items():
+        if key == source or np.array_equal(chosen, other):
+            continue
+        a, b = np.asarray(chosen), np.asarray(other)
+        pair = f"{source} = {chosen}, {key} = {other}"
+        if a.shape == b.shape and a.dtype.kind in "bfiu" and b.dtype.kind in "bfiu":
+            differ = a != b
+            if "f" in (a.dtype.kind, b.dtype.kind):
+                differ &= ~(abs(a - b) < 1e-6 * np.maximum(abs(a), abs(b)))
+            if not np.any(differ):
+                continue
+            if a.ndim:
+                i = np.argmax(differ)
+                pair = f"{source}[{i}] = {a.flat[i]}, {key}[{i}] = {b.flat[i]}"
+        if warnings is None or key in values or not values:
+            raise ValueError(f"Conflicting inputs: {pair}.")
+        warnings.append(f"Using {source} instead of {key}: {pair}.")
+    return chosen
+
+
+def _aliases(config, *keys, default=None):
+    return _one({k: config.get(k) for k in keys}, default=default)
 
 
 def _workflow_config(manifest: dict[str, Any]) -> dict[str, Any]:
     """Return the workflow config object from a parsed manifest."""
     frontmatter = manifest["frontmatter"]
-    config = (
-        frontmatter.get("analysis")
-        or frontmatter.get("workflow")
-        or frontmatter.get("processing")
-        or frontmatter
-    )
+    config = _aliases(frontmatter, "analysis", "workflow", "processing", default=frontmatter)
     if not isinstance(config, dict):
         raise ValueError("manifest analysis/workflow section must be an object")
     return config
@@ -186,7 +229,7 @@ def _normalise_kind(kind: Any, default: str) -> str:
 
 
 def _get_data_config(config: dict[str, Any]) -> dict[str, Any]:
-    data = config.get("data") or config.get("input") or {}
+    data = _aliases(config, "data", "input", default={})
     if isinstance(data, str):
         return {"path": data}
     if not isinstance(data, dict):
@@ -195,7 +238,7 @@ def _get_data_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
-    fit = config.get("fit") or config.get("fitting") or {}
+    fit = _aliases(config, "fit", "fitting", default={})
     if not isinstance(fit, dict):
         raise ValueError("workflow fit/fitting section must be an object")
     if isinstance(fit.get("calibration"), str):
@@ -205,7 +248,7 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
 
 
 def _get_isotope_entries(config: dict[str, Any], frontmatter: dict[str, Any]) -> list[Any]:
-    entries = config.get("isotopes") or config.get("nuclides")
+    entries = _aliases(config, "isotopes", "nuclides")
     if entries is None and "isotope" in config:
         entries = [{"isotope": config["isotope"]}]
     if entries is None and "isotope" in frontmatter:
@@ -292,56 +335,32 @@ def _require_npz_keys(
         )
 
 
-def _measured_edges(data, arrays):
-    available = {} if arrays is None else arrays
-    key = data.get("edges_key", "tof_edges_us")
-    edges = data.get("bin_edges_us", available.get(key, available.get("bin_edges_us")))
-    return None if edges is None else _validate_array("bin_edges_us", edges, ndim=1)
-
-
-def _load_energy_grid(
-    base: Path,
-    data_config: dict[str, Any],
-    arrays: dict[str, np.ndarray] | None,
-    n_expected: int | None = None,
-) -> np.ndarray | None:
-    """Load or synthesize an energy grid from manifest config and data arrays."""
-    grid_config = data_config.get("energy_grid") or data_config.get("energies") or {}
-    if isinstance(grid_config, str):
-        grid_config = {"path": grid_config}
-    if not isinstance(grid_config, dict):
+def _load_energy_grid(base, data, arrays, size, edges, fit, warnings):
+    """Resolve an explicit grid and any energy columns supplied by files."""
+    grid = _aliases(data, "energy_grid", "energies", default={})
+    if isinstance(grid, str):
+        grid = {"path": grid}
+    if not isinstance(grid, dict):
         raise ValueError("energy_grid/energies must be an object or path string")
-
-    key = (
-        grid_config.get("key")
-        or data_config.get("energy_key")
-        or data_config.get("energies_key")
-    )
-    if key and arrays is not None:
-        if key not in arrays:
-            raise ValueError(f"energy key {key!r} not found in data file")
-        return _validate_array("energies", arrays[key], ndim=1)
-
-    if arrays is not None and "energies_ev" in arrays:
-        return _validate_array("energies", arrays["energies_ev"], ndim=1)
-
-    path = _resolve_path(base, grid_config.get("path"))
-    if path is not None:
-        return _validate_array("energies", np.loadtxt(path), ndim=1)
-
-    measured = _measured_edges(data_config, arrays)
-    if measured is not None and not grid_config:
+    key = _one({"energy_grid.key": grid.get("key"), "energy_key": data.get("energy_key"),
+                "energies_key": data.get("energies_key")})
+    if key and key not in arrays:
+        raise ValueError(f"energy key {key!r} not found in data file")
+    key = key or "energies_ev"
+    path = _resolve_path(base, grid.get("path"))
+    files = {f"file.{key}": arrays.get(key), "energy_grid.path": np.loadtxt(path) if path else None}
+    tiff = _normalise_kind(data.get("kind"), "") in {"transmission_tiff", "tiff"}
+    start = _one({"grid.start_ev": grid.get("start_ev"), "data.start": data.get("energy_max_ev" if tiff else "energy_min_ev")})
+    stop = _one({"grid.stop_ev": grid.get("stop_ev"), "data.stop": data.get("energy_min_ev" if tiff else "energy_max_ev")})
+    explicit = {"data.energies_ev": data.get("energies_ev"), "fit.energies_ev": fit.get("energies_ev")}
+    if start is not None and stop is not None:
+        n = _one({"grid.n_points": grid.get("n_points"), "data.n_points": data.get("n_points")}, default=size)
+        start, stop = float(start), float(stop)
+        values = nereids.analysis.energy_grid(min(start, stop), max(start, stop), int(n))
+        explicit["energy_grid"] = values if start < stop else values[::-1]
+    energies = _one(explicit, files, warnings)
+    if energies is not None:
+        return _validate_array("energies", energies, ndim=1)
+    if edges is not None and not grid:
         return None
-
-    tiff = _normalise_kind(data_config.get("kind"), "") in {"transmission_tiff", "tiff"}
-    start = grid_config.get("start_ev", data_config.get("energy_max_ev" if tiff else "energy_min_ev"))
-    stop = grid_config.get("stop_ev", data_config.get("energy_min_ev" if tiff else "energy_max_ev"))
-    n_points = grid_config.get("n_points", data_config.get("n_points", n_expected))
-    if start is None or stop is None or n_points is None:
-        raise ValueError(
-            "energy grid is required: provide energies_ev in the data file or "
-            "energy_grid with start_ev, stop_ev, and n_points"
-        )
-    start, stop = float(start), float(stop)
-    grid = nereids.analysis.energy_grid(min(start, stop), max(start, stop), int(n_points))
-    return grid if start < stop else grid[::-1]
+    raise ValueError("energy grid is required: provide energies_ev in the data file or energy_grid with start_ev, stop_ev, and n_points")

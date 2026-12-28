@@ -119,7 +119,25 @@ def _float_chunks(a):
         yield values
 
 
-class Dataset(_Record):
+def _readonly(value):
+    if isinstance(value, np.ndarray):
+        value = value.view()
+        value.setflags(write=False)
+    return tuple(value) if isinstance(value, list) else value
+
+
+class _DatasetFields(_Record):
+    def __init__(self, **fields):
+        self.__dict__.update({k: _readonly(v) for k, v in fields.items()})
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Dataset fields are read-only. Make a new Dataset to change the measurement.")
+
+    def __delattr__(self, name):
+        self.__setattr__(name, None)
+
+
+class Dataset(_DatasetFields):
     """A detector measurement with 1-D count background templates interpreted per pixel.
 
     Use endf_library for hand-built evaluations. Named library loads carry their own source.
@@ -151,13 +169,13 @@ class Dataset(_Record):
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
-        self._data = _native._Dataset(
+        self.__dict__["_data"] = _native._Dataset(
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
             proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
             _float_chunks, endf_library)
-        super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
+        super().__init__(axis=_DatasetFields(**axis), geometry=_DatasetFields(**geometry), values=cube, open_beam=open_cube,
                          endf_library=self._data.endf_library,
                          sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
                          detected_count=self._data.detected_count, exposure_source=self._data.exposure_source,
@@ -173,7 +191,7 @@ class Dataset(_Record):
 
     @property
     def energies_ev(self):
-        return np.asarray(self._data.energies())
+        return _readonly(np.asarray(self._data.energies()))
 
 
 def _isotopes(items):

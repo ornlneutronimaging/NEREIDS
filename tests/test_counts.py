@@ -770,6 +770,11 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     fixture.write_bytes((root / "apps/gui/tests/data/single-pixel.h5").read_bytes())
     project = analysis._native._project_inputs(str(fixture))
     assert project["endf_library"] == "ENDF/B-VIII.1"
+    import h5py
+    with h5py.File(fixture, "r+") as f:
+        f["config"].attrs["endf_library"] = "misspelled"
+    with pytest.raises(ValueError, match="Unknown library.*misspelled"):
+        analysis._native._project_inputs(str(fixture))
     dataset = analysis.Dataset.counts(project["sample"], project["open"], project["edges"],
                                       t0_us=project["time"], flight_path_m=project["path"],
                                       endf_library=project["endf_library"],

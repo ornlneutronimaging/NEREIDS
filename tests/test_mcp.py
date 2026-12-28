@@ -41,6 +41,8 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
+        from _mcp_values import check_values
+        check_values(tmp_path, IRON)
         _check_calibrated_export(tmp_path)
         _check_temperatures(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
@@ -73,7 +75,7 @@ def _check_calibrated_export(root):
     config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
                                             flight_path_m=25.1, delay_us=0.),
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
-                           bin_edges_us=[201., 202., 203., 204., 205.],
+                           bin_edges_us=[.086, 100., 101., 102., 103.],
                            normalization=[[1., .1, 2.], 0., 0.]))
     manifest = root / "analysis.json"
     expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
@@ -137,7 +139,7 @@ def _check_calibrated_export(root):
         assert np.isnan(archive["energies_ev"][:2]).all()
     config["fit"]["isotopes"] = []
     manifest.write_text(json.dumps(config))
-    validation = _check_refusal(manifest, "one density")
+    validation = _check_refusal(manifest, "fit.isotopes")
     assert server.process_resonance_dataset(str(manifest))["error"] == validation["errors"][0]
     del config["fit"]["excluded"], config["fit"]["isotopes"]
     manifest.write_text(json.dumps(config))
@@ -436,7 +438,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
         if case == "counts_map":
             fit["isotopes"] = []
             path.write_text("---\n" + json.dumps(config) + "\n---\n")
-            rejection = _check_refusal(path, "one density")
+            rejection = _check_refusal(path, "fit.isotopes")
             assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
         if case == "counts":
             for value in (["10.1"], [10., 10.1]):
@@ -563,6 +565,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
+    dry = workflow._process_single_spectrum(tmp_path, manifest, None)
+    assert dry["region_warning"] == fit["region_warning"] and dry["termination"] == fit["termination"]
     assert fit["errors_scaled_by_residual_variance"]
     with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
         assert "scattering_warning" not in archive

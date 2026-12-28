@@ -606,10 +606,18 @@ def tabulated(tmp_path):
 
 
 def test_load_resolution(tabulated, iron):
-    dataset = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
+    observations = np.ones(3)
+    dataset = engine.Dataset.transmission(observations, np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
+    assert observations.flags.writeable and np.shares_memory(observations, dataset.values)
     settings = engine.defaults.fit(dataset, [iron])
     settings.instrument = engine.measured_response(tabulated)
-    dataset.geometry.flight_path_m = 10.
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.geometry.flight_path_m = 10.
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.exposure_ratio = 5.
+    for field in (dataset.values, dataset.sigma, dataset.axis.values, dataset.energies_ev):
+        with pytest.raises(ValueError, match="read-only"):
+            field.flat[0] = 1.
     with pytest.raises(nr.AnalysisError, match="dataset.*10.1.*resolution.*10.0"):
         engine.predict_bins(dataset, [iron], settings)
 

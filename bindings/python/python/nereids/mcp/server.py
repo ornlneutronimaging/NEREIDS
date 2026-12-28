@@ -45,7 +45,7 @@ def _reference_options(isotopes, config):
         if not isinstance(component, dict) or not {"initial_density", "density"}.intersection(component):
             raise ValueError("each reference isotope or group requires initial_density or density in atoms/barn")
     components, _ = _components({"groups": options.pop("groups", []), "library": options.pop("library", None)},
-                                isotopes, Path.cwd())
+                                isotopes, Path.cwd(), options)
     resolution = options.pop("resolution", None)
     return components | _resolution_kwargs(Path.cwd(), resolution, options)
 

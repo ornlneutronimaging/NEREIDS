@@ -11,13 +11,16 @@ from .._adapters import _role
 from .settings import _parameter, detector_selection, inputs
 
 from .manifest import (
+    _Fields,
     _array_stats,
     _finite_float_or_none,
     _get_data_config,
     _get_fit_config,
     _get_isotope_entries,
     _load_energy_grid,
-    _measured_edges,
+    _aliases,
+    _one,
+    _validate_array,
     _normalise_kind,
     _normalise_mode,
     _npz_arrays,
@@ -42,11 +45,10 @@ def _load_isotopes(
         entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else dict(raw_entry)
         isotope = entry.get("isotope") or entry.get("name")
         library = entry.get("library", default_library)
-        initial_density = float(
-            entry.get("initial_density", entry.get("density", defaults.density))
-        )
-        synthetic = entry.get("synthetic_resonance") or entry.get("resonance_data")
-        endf_file = entry.get("endf_file") or entry.get("endf_path")
+        initial_density = float(_aliases(entry, "initial_density", "density", default=defaults.density))
+        synthetic = _aliases(entry, "synthetic_resonance", "resonance_data")
+        endf_file = _aliases(entry, "endf_file", "endf_path")
+        _one({"synthetic_resonance": synthetic, "endf_file": endf_file})
         if synthetic is not None:
             spec = dict(synthetic)
             if isotope and ("z" not in spec or "a" not in spec):
@@ -152,8 +154,20 @@ def _instrument_kwargs(base, resolution_config, length):
     raise ValueError(f"unknown resolution kind: {kind}")
 
 
-def _components(config, entries, base):
-    library = config.get("library")
+def _components(config, entries, base, options=None):
+    if options is not None:
+        groups = config.get("groups", [])
+        for key, declared in (("isotopes", entries), ("groups", groups)):
+            _one({key: declared, f"fit.{key}": options.pop(key, None)})
+        densities = options.get("initial_densities")
+        if densities is not None:
+            if len(densities) != len(entries) + len(groups):
+                raise ValueError("Supply one density per isotope or group.")
+            for i, entry in enumerate([*entries, *groups]):
+                if isinstance(entry, dict):
+                    _one({f"fit.initial_densities[{i}]": densities[i],
+                          "density": _aliases(entry, "initial_density", "density")})
+    library = _aliases(config, "library", "endf_library")
     if not config.get("groups"):
         isotopes, names = _load_isotopes(entries, base, library)
         return {"isotopes": isotopes}, names
@@ -172,7 +186,7 @@ def _components(config, entries, base):
         name = str(spec["name"])
         groups.append(nereids.IsotopeGroup.from_data(name, members))
         names.append(name)
-        initial.append(float(spec.get("initial_density", spec.get("density", defaults.density))))
+        initial.append(float(_aliases(spec, "initial_density", "density", default=defaults.density)))
     return {"groups": groups, "initial_densities": initial}, names
 
 
@@ -248,6 +262,8 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                    errors_scaled_by_residual_variance=getattr(result, "errors_scaled_by_residual_variance", False),
                    statistic=result.statistic, degrees_of_freedom=result.degrees_of_freedom, normalization=[estimates[f"Normalization({i})"] for i in range(3)],
                    reference_energy_ev=result.reference_energy_ev, background=[estimates[f"Background({i})"] for i in range(5)])
+    if result.region_warning:
+        summary["region_warning"] = result.region_warning
     if result.counts is not None:
         if (errors := result.count_errors) is not None:
             sensitivity = result.counts.sensitivity
@@ -258,8 +274,6 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
                        half_deviance=result.counts.half_deviance,
                        fitted_background=[estimates.get(k) for k in ("OpenBackground", "SampleBackground")])
     else:
-        if result.region_warning:
-            summary["region_warning"] = result.region_warning
         summary.update(undetermined=[k for e, k in zip(result.estimates, result.parameter_names or [e.name for e in result.estimates]) if e.name in result.undetermined],
                        dropped_infinite_sigma=result.dropped_bins,
                        bin_averaged=result.grid.bin_averaged, chi_square=result.statistic,
@@ -268,30 +282,32 @@ def _fit_result_summary(result: Any, names: list[str]) -> dict[str, Any]:
     return summary
 
 
-def _pixel_masks(base, meta, arrays, options, files, shape):
-    def mask(*values):
-        masks = [np.asarray(v) for v in values if v is not None]
-        if any(m.shape != shape or m.dtype.kind not in "biu" or ((m != 0) & (m != 1)).any() for m in masks):
+def _pixel_masks(base, meta, arrays, options, files, shape, warnings):
+    def mask(sources):
+        masks = {k: np.asarray(v) for k, v in sources.items() if v is not None}
+        if any(m.shape != shape or m.dtype.kind not in "biu" or ((m != 0) & (m != 1)).any() for m in masks.values()):
             raise ValueError(f"Supply a pixel mask of shape {shape} with booleans or integers 0 and 1.")
-        if any(not np.array_equal(masks[0], m) for m in masks[1:]):
-            raise ValueError("Conflicting pixel masks. Specify one mask per source.")
-        return masks[0].astype(bool, copy=False) if masks else None
+        return _one(masks).astype(bool, copy=False) if masks else None
 
     path = _resolve_path(base, meta.get("mask_path"))
-    user = mask(meta.get("pixel_mask"), meta.get("dead_pixels"), options.get("dead_pixels"),
-                np.load(path, allow_pickle=False) if path else None)
-    if user is None:
-        user = (mask(arrays[meta["mask_key"]]) if "mask_key" in meta else
-                mask(arrays.get("dead_pixels"), arrays.get("pixel_mask")))
+    user = mask({"data.pixel_mask": meta.get("pixel_mask"), "data.dead_pixels": meta.get("dead_pixels"),
+                 "fit.dead_pixels": options.get("dead_pixels"), "data.mask_path": np.load(path, allow_pickle=False) if path else None})
+    keys = [meta["mask_key"]] if "mask_key" in meta else ["dead_pixels", "pixel_mask"]
+    stored = mask({f"NPZ.{k}": arrays.get(k) for k in keys})
+    user = _one({"manifest mask": user}, {"archive mask": stored}, warnings)
     declared = [m for m in (*files, user) if m is not None]
     options["dead_pixels"] = np.logical_or.reduce(declared) if declared else None
-    detected = mask(meta.get("detected_dead_pixels"), options.get("detected_pixels"))
-    options["detected_pixels"] = detected if detected is not None else mask(arrays.get("detected_dead_pixels"))
+    detected = mask({"data.detected_dead_pixels": meta.get("detected_dead_pixels"),
+                     "fit.detected_pixels": options.get("detected_pixels")})
+    options["detected_pixels"] = _one({"manifest detected mask": detected},
+                                      {"archive detected mask": mask({"NPZ.detected_dead_pixels": arrays.get("detected_dead_pixels")})}, warnings)
 
 
 def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     config = _workflow_config(manifest)
     meta = {k: v for k, v in _get_data_config(config).items() if v is not None or not k.endswith("_key")}
+    if notes is not None:
+        notes["data"] = meta = _Fields(meta)
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     arrays = _npz_arrays(path) if path and path.suffix == ".npz" else {}
@@ -311,18 +327,33 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         meta.pop("mask_key", None)
     fit_config = _get_fit_config(config, base)
     options = dict(fit_config)
-    options.setdefault("endf_library", config.get("endf_library", config.get("library")))
+    warnings = notes["overrides"] if notes is not None else []
+    options["endf_library"] = _one({"fit.endf_library": options.get("endf_library"),
+                                    "library": _aliases(config, "endf_library", "library")})
+
+    def scalar(key):
+        value = arrays.get(key)
+        if value is None:
+            return None
+        if value.size != 1 or value.dtype.kind not in ("b" if key in {"detect_pixels", "unweighted"} else "fiu"):
+            raise ValueError(f"{path.name}: {key}, shape {value.shape}, must contain one number.")
+        return value.item()
+
+    def setting(key, option):
+        value = _one({f"data.{key}": meta.get(key), f"fit.{option}": options.get(option)},
+                     {f"NPZ.{key}": scalar(key)}, warnings)
+        if value is not None:
+            options[option] = value
+
     keep = options.pop("keep_map_spectra", False)
     if "fit_energy_range" in options:
         options["fit_energy_range"] = _fit_energy_range(options["fit_energy_range"])
     paths = {}
     if "flight_path_m" in arrays:
-        value = arrays["flight_path_m"]
-        if value.size != 1 or value.dtype.kind not in "fiu":
-            raise ValueError(f"{path.name}: flight_path_m, shape {value.shape}, must contain one number.")
-        paths["NPZ"] = float(value.item())
+        paths["NPZ"] = float(scalar("flight_path_m"))
     files = ()
-    edges = _measured_edges(meta, arrays)
+    edge_key = meta.get("edges_key", "tof_edges_us")
+    recorded = {f"NPZ.{edge_key}": arrays.get(edge_key), "NPZ.bin_edges_us": arrays.get("bin_edges_us")}
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
@@ -333,10 +364,9 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
                 return arm
             sample = load("sample_path", "Sample")
             beam = load("open_beam_path", "Open beam")
-            edges = sample.tof_edges_us
-            if edges is None or beam.tof_edges_us is None:
+            if sample.tof_edges_us is None or beam.tof_edges_us is None:
                 raise ValueError("NeXus counts require measured time-bin edges.")
-            nereids.require_matching_edges(edges, beam.tof_edges_us)
+            recorded.update({"NeXus sample edges": sample.tof_edges_us, "NeXus beam edges": beam.tof_edges_us})
             for name, arm in (("NeXus sample", sample), ("NeXus open beam", beam)):
                 for group, value in arm._flight_paths:
                     paths[f"{name} {group}"] = value
@@ -346,14 +376,19 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
             keys = [meta.get("sample_key", "sample_counts"), meta.get("open_beam_key", "open_beam_counts")]
             _require_npz_keys(arrays, keys, context="paired counts")
             values, other = [arrays[k] for k in keys]
-        ratio = meta.get("pc_ratio", arrays.get("pc_ratio"))
-        if ratio is not None:
-            options.setdefault("c", float(ratio))
-        charges = [meta.get(k, arrays.get(k)) for k in ("proton_charge_sample", "proton_charge_ob")]
-        if any(v is not None for v in charges) and None in charges:
+        setting("pc_ratio", "c")
+        pair = options.get("proton_charges")
+        if pair is not None and len(pair) != 2:
             raise ValueError("Supply both sample and open-beam proton charges.")
-        if all(v is not None for v in charges):
-            options.setdefault("proton_charges", tuple(float(v) for v in charges))
+        sample, beam = [_one({f"data.{k}": meta.get(k), f"fit.proton_charges[{i}]": pair[i] if pair else None},
+                             {f"NPZ.{k}": scalar(k)}, warnings)
+                        for i, k in enumerate(("proton_charge_sample", "proton_charge_ob"))]
+        if (sample is None) != (beam is None):
+            raise ValueError("Supply both sample and open-beam proton charges.")
+        if sample is not None:
+            options["proton_charges"] = (float(sample), float(beam))
+            if beam:
+                _one({"exposure ratio": options.get("c")}, {"charge ratio": float(sample) / float(beam)}, warnings)
     elif kind in {"transmission_npz", "transmission", "spectrum", "transmission_tiff", "tiff"}:
         input_kind = "transmission"
         tiff = kind in {"transmission_tiff", "tiff"}
@@ -369,31 +404,43 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
             other = arrays.get(meta.get("uncertainty_key", "uncertainty"))
         if other is None and "uncertainty" in meta:
             other = np.full(values.shape, float(meta["uncertainty"]))
-        if "unweighted" in meta:
-            options["unweighted"] = meta["unweighted"]
-        energies = _load_energy_grid(base, meta, arrays, n_expected=len(values))
+        setting("unweighted", "unweighted")
+    else:
+        raise ValueError(f"Unsupported data kind: {kind}")
+    explicit = {"data.bin_edges_us": meta.get("bin_edges_us"), "fit.bin_edges_us": options.pop("bin_edges_us", None)}
+    if input_kind == "counts" and explicit["data.bin_edges_us"] is None and all(v is None for v in recorded.values()):
+        raise ValueError("Supply measured detector time-bin edges in microseconds.")
+    edges = _one(explicit, recorded, warnings)
+    if edges is not None:
+        edges = _validate_array("bin_edges_us", edges, ndim=1)
+    if input_kind == "transmission":
+        energies = _load_energy_grid(base, meta, arrays, len(values), edges, options, warnings)
         if tiff and energies is not None and any(a <= b for a, b in zip(energies, energies[1:])):
             raise ValueError("Set energy_grid in frame order with descending energies.")
         if tiff and edges is not None and any(a >= b for a, b in zip(edges, edges[1:])):
             raise ValueError("Supply ascending time-bin edges in frame order.")
         options.update(bin_edges_us=edges, energies_ev=energies)
-    else:
-        raise ValueError(f"Unsupported data kind: {kind}")
     if spatial and values.ndim != 3:
         raise ValueError("A density map requires a detector cube.")
-    if "detect_pixels" in meta:
-        options.setdefault("detect_pixels", meta["detect_pixels"])
+    setting("detect_pixels", "detect_pixels")
     options = _resolution_kwargs(base, config.get("resolution"), options, meta.get("flight_path_m"),
-                                 paths, notes["path"] if notes is not None else None)
+                                 paths, warnings)
+    t0 = options.get("t0_us")
+    time = _one({"data.delay_us": meta.get("delay_us"), "fit.nominal_time": options.get("nominal_time"),
+                 "fit.t0_us": _parameter(t0).start if t0 is not None else None},
+                {"NPZ.delay_us": scalar("delay_us"), "NPZ.t0_us": scalar("t0_us")}, warnings)
     if "calibration" in options:
-        options["nominal_time"] = meta.get("delay_us")
+        options["nominal_time"] = time
     else:
         if kind.startswith("nexus") and options.get("flight_path_m") is None:
             raise ValueError("Supply flight_path_m in metadata or the manifest.")
-        options.setdefault("t0_us", meta.get("delay_us"))
-    _pixel_masks(base, meta, arrays, options, files, values.shape[1:] or (1, 1))
-    selection, crop = detector_selection(values.shape, meta.get("roi") or config.get("roi"), max_pixels)
-    components, names = _components(config, _get_isotope_entries(config, manifest["frontmatter"]), base)
+        if t0 is None:
+            options["t0_us"] = time
+    _pixel_masks(base, meta, arrays, options, files, values.shape[1:] or (1, 1), warnings)
+    roi = _one({"data.roi": meta.get("roi"), "roi": config.get("roi")})
+    selection, crop = detector_selection(values.shape, roi, max_pixels)
+    entries = _get_isotope_entries(config, manifest["frontmatter"])
+    components, names = _components(config, entries, base, options)
     excluded = options.pop("excluded") if spatial and np.ndim(options.get("excluded")) == 3 else None
     args = inputs("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, components | options, selection)
@@ -414,7 +461,10 @@ def _process_single_spectrum(base, manifest, output_dir, notes=None):
     result = fit(*args)
     energies, observed = _fit_observations(args)
     if output_dir is None:
-        return {"warnings": getattr(result.provenance, "warnings", [])}
+        summary = dict(warnings=getattr(result.provenance, "warnings", []), termination=result.termination_code)
+        if result.region_warning:
+            summary["region_warning"] = result.region_warning
+        return summary
     densities = result.estimates[:len(names)]
     output_dir.mkdir(parents=True, exist_ok=True)
     result_npz = output_dir / "nereids_spectrum_fit.npz"
@@ -647,8 +697,8 @@ def _execute(manifest, output_dir, max_pixels=None):
     for section in (frontmatter, config):
         if any(k in section for k in ("solver", "fit_domain")):
             raise ValueError("choose the fitting path with data.kind")
-    mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
-    notes = {"time": [], "path": []}
+    mode = _normalise_mode(_aliases(config, "mode", "analysis_mode"))
+    notes = {"time": [], "overrides": []}
     try:
         if mode in {"single_spectrum", "fit_spectrum", "spectrum"}:
             result = _process_single_spectrum(base, manifest, output_dir, notes)
@@ -657,11 +707,17 @@ def _execute(manifest, output_dir, max_pixels=None):
         else:
             raise ValueError(f"unsupported analysis mode {mode!r}")
     except (ValueError, RuntimeError, TypeError, OSError, KeyError, IndexError) as exc:
-        if messages := notes["time"] + notes["path"]:
+        if messages := notes["time"] + notes["overrides"]:
             raise ValueError(" ".join([*messages, str(exc)])) from exc
         raise
-    if notes["path"]:
-        result["warnings"] = notes["path"] + result.get("warnings", [])
+    if notes["overrides"]:
+        result["warnings"] = notes["overrides"] + result.get("warnings", [])
+    sections = [("", frontmatter), ("data.", notes.get("data")), ("resolution.", config.get("resolution"))]
+    if config is not frontmatter:
+        sections.append(("analysis.", config))
+    unused = [prefix + k for prefix, d in sections if isinstance(d, _Fields) for k in d.keys() - d.read]
+    if unused:
+        result.setdefault("warnings", []).append("Not used: " + ", ".join(sorted(unused)))
     if notes["time"]:
         if output_dir is None:
             result["warnings"] = notes["time"] + result["warnings"]
@@ -689,7 +745,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
     try:
         config = _workflow_config(manifest)
         data = _get_data_config(config)
-        mode = _normalise_mode(config.get("mode", config.get("analysis_mode")))
+        mode = _normalise_mode(_aliases(config, "mode", "analysis_mode"))
         default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
         for key in ("path", "sample_path", "open_beam_path", "uncertainty_path", "mask_path"):
