@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   one positive value. A named calibration file must contain a JSON object.
 - Python checks the flight path of a measured response and rejects unknown
   nuclear library names when reading project inputs.
+- Python rejects fixed settings that would shift an energy spectrum because the dataset lacks a flight path or time origin.
 - Desktop saves verify and reuse unchanged image data when saving in the
   same folder, compress changes in parallel and show the percentage saved.
 - Spectra and residuals use the fitted time origin and flight path. The same

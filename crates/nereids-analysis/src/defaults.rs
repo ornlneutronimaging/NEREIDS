@@ -155,6 +155,42 @@ const MODERATOR_BOUNDS: [Bounds; 6] = [
     (Some(0.), None),
 ];
 
+pub(crate) fn validate_geometry(
+    dataset: &crate::Dataset,
+    settings: &FitSettings,
+) -> Result<(), crate::AnalysisError> {
+    use crate::AnalysisError::Geometry;
+    let g = dataset.geometry;
+    for (param, measured, name, tolerance) in [
+        (settings.time_zero_us, g.time_zero_us, "time origin", 0.),
+        (settings.flight_path_m, g.flight_path_m, "flight path", 1e-6),
+    ] {
+        if let Some(param) = param
+            && !measured.is_some_and(|value| {
+                let start = param.start();
+                value == start || (value - start).abs() < tolerance * value.abs().max(start.abs())
+            })
+        {
+            return Err(Geometry(
+                format!("Use the dataset {name} as the fixed value or starting point.").into(),
+            ));
+        }
+    }
+    // With incomplete geometry, detector times use a nominal 1 m path and zero origin.
+    if dataset.axis.unit == crate::SpectrumUnit::EnergyEv {
+        let overrides = |param, nominal| matches!(param, Some(Param::Fixed(v)) if v != nominal);
+        let missing = match (g.flight_path_m, g.time_zero_us) {
+            (Some(_), None) if overrides(settings.flight_path_m, 1.) => "t0_us",
+            (None, Some(_)) if overrides(settings.time_zero_us, 0.) => "flight_path_m",
+            _ => return Ok(()),
+        };
+        return Err(Geometry(
+            format!("Supply {missing} for the dataset as well.").into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_pulse(settings: &FitSettings) -> Result<(), crate::AnalysisError> {
     use crate::TransmissionInstrument::{Gaussian, Moderator};
     let message = match &settings.instrument {

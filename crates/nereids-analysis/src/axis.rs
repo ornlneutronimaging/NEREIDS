@@ -125,8 +125,11 @@ pub fn fit_geometries(report: &crate::FitReport) -> (Geometry, Geometry) {
         (TimeOrigin, &mut fitted.time_zero_us),
         (FlightPath, &mut fitted.flight_path_m),
     ] {
-        if let (Some(recorded), Some(e)) = (value, report.estimate(role)) {
-            *recorded = e.value;
+        if let Some(e) = report
+            .estimate(role)
+            .filter(|e| e.bound != crate::Bound::Fixed)
+        {
+            *value = Some(e.value);
         }
     }
     (start, fitted)

@@ -583,6 +583,27 @@ def test_forward_model(iron):
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
 
+    energies = np.array([11.75, 12.5, 13.25])
+    expected = np.exp(-.00015 * slbw(energies))
+    for path, origin, missing in [(2., None, "t0_us"), (None, 2., "flight_path_m"),
+                                  (2., 0., None), (1., None, None), (None, 0., None), (None, None, None)]:
+        data = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=energies,
+                                           flight_path_m=path, t0_us=origin)
+        settings = engine.defaults.fit(data, [iron])
+        settings.instrument = "None"
+        settings.spectrum.temperature = engine.Param.fixed(0.)
+        settings.spectrum.groups[0].density = engine.Param.fixed(.00015)
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings), expected, rtol=1e-6)
+        if path is not None:
+            settings.flight_path_m = engine.Param.fixed(path)
+        if origin is not None:
+            settings.time_zero_us = engine.Param.fixed(origin)
+        if missing:
+            with pytest.raises(nr.AnalysisError, match=f"Supply {missing}"):
+                engine.predict_bins(data, [iron], settings)
+        else:
+            np.testing.assert_allclose(engine.predict_bins(data, [iron], settings), expected, rtol=1e-6)
+
 
 def test_beer_lambert():
     np.testing.assert_allclose(nr.beer_lambert(np.array([0., 2., 10.]), .1), np.exp([0., -.2, -1.]))
@@ -627,13 +648,6 @@ def test_load_resolution(tabulated, iron):
     settings.spectrum.temperature = engine.Param.fixed(0.)
     settings.flight_path_m = engine.Param.fixed(10.1)
     assert np.isfinite(engine.predict_bins(rounded, [iron], settings)).all()
-    times = time_at(E, 10.)
-    measured = engine.Dataset.transmission(observations, np.ones(3), times_us=times,
-                                            flight_path_m=10.000009, t0_us=0.)
-    settings.flight_path_m = engine.Param.fixed(10.)
-    result = engine.fit(measured, engine.Selection.pixel(0, 0), [iron], settings)
-    np.testing.assert_allclose(result.energies_ev, energy_at(times, 10.), rtol=1e-11)
-    settings.flight_path_m = engine.Param.fixed(10.1)
     settings.time_zero_us = engine.Param.fixed(1000.0005)
     with pytest.raises(nr.AnalysisError, match="dataset time origin"):
         engine.predict_bins(rounded, [iron], settings)

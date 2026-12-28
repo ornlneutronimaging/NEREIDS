@@ -136,23 +136,7 @@ impl<'a> Inputs<'a> {
                 "Set pre_origin_limit strictly between zero and one.".into(),
             ));
         }
-        let g = dataset.geometry;
-        for (param, measured, name, tolerance) in [
-            (settings.time_zero_us, g.time_zero_us, "time origin", 0.),
-            (settings.flight_path_m, g.flight_path_m, "flight path", 1e-6),
-        ] {
-            if let Some(param) = param
-                && !measured.is_some_and(|value| {
-                    let start = param.start();
-                    value == start
-                        || (value - start).abs() < tolerance * value.abs().max(start.abs())
-                })
-            {
-                return Err(AnalysisError::Geometry(
-                    format!("Use the dataset {name} as the fixed value or starting point.").into(),
-                ));
-            }
-        }
+        defaults::validate_geometry(dataset, settings)?;
         if settings.path == FitPath::Counts {
             if settings.uniform_flux && dataset.incident_flux.is_some() {
                 return Err(AnalysisError::Input(
