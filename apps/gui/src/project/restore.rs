@@ -26,7 +26,6 @@ pub(super) fn state_from_snapshot(
     state.is_saving = false;
     state.clear_loaded_results();
 
-    state.saved_cubes = snap.saved_cubes;
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;

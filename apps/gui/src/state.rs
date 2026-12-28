@@ -271,7 +271,6 @@ pub(crate) struct AppState {
     pub(crate) save_data_mode: SaveDataMode,
     /// Data mode used in the last explicit save (for Cmd+S re-save).
     pub(crate) last_save_mode: SaveDataMode,
-    pub(crate) saved_cubes: Option<nereids_io::project::SavedCubes>,
     pub(crate) saved_bins: usize,
     /// Whether a background save is in progress.
     pub(crate) is_saving: bool,
@@ -778,7 +777,6 @@ impl Default for AppState {
             show_save_modal: false,
             save_data_mode: SaveDataMode::Linked,
             last_save_mode: SaveDataMode::Linked,
-            saved_cubes: None,
             saved_bins: 0,
             is_saving: false,
             text_was_focused: false,

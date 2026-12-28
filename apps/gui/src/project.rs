@@ -269,8 +269,6 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
         let mut snap = snapshot_from_state(state);
         snap.save_progress = Some(Arc::new(state.progress.clone()));
         let save = if mode == SaveDataMode::Embedded {
-            snap.sample_data.clone_from(&state.sample_data);
-            snap.open_beam_data.clone_from(&state.open_beam_data);
             let data = EmbeddedData {
                 sample: state.sample_data.as_deref(),
                 open_beam: state.open_beam_data.as_deref(),
@@ -281,8 +279,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
             nereids_io::project::save_project(&path, &snap)
         };
         match save {
-            Ok(saved) => {
-                state.saved_cubes = saved;
+            Ok(()) => {
                 state.project_file_path = Some(path);
                 state.last_save_mode = mode;
                 state.notices.info("Project saved".into());

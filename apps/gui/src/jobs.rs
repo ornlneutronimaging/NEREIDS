@@ -69,6 +69,9 @@ impl nereids_io::project::SaveProgress for Progress {
     fn update(&self, done: usize, total: usize) -> bool {
         self.update(done, total)
     }
+    fn cancelled(&self) -> bool {
+        self.stopped()
+    }
     fn publish(&self) -> Result<(), String> {
         self.publish()
     }
@@ -220,7 +223,6 @@ macro_rules! session {
                 project_file_path,
                 save_data_mode,
                 last_save_mode,
-                saved_cubes,
                 saved_bins,
                 analyze_tof_slice_index,
                 tof_slice_index
@@ -407,7 +409,7 @@ fn commit(
                 before_calibration
             ),
             Export => Box::new(|_| {}),
-            Save => apply!(w, project_file_path, last_save_mode, saved_cubes),
+            Save => apply!(w, project_file_path, last_save_mode),
             Open => {
                 let tools = apply!(
                     w,

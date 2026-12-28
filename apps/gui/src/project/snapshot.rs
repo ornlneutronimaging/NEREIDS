@@ -141,7 +141,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         spectrum_kind: spectrum_kind.into(),
         rebin_factor: state.rebin_factor.min(u32::MAX as usize) as u32,
         rebin_applied: state.rebin_applied,
-        saved_cubes: state.saved_cubes.clone(),
+        project_path: state.project_file_path.clone(),
         normalized,
         normalized_uncertainty,
         energies: state.energies.clone(),

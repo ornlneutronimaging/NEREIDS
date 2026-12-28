@@ -7,7 +7,6 @@
 mod controls;
 mod cubes;
 use cubes::CubeWriter;
-pub use cubes::SavedCubes;
 mod fields;
 mod map;
 mod reports;
@@ -48,6 +47,11 @@ const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 /// Report logical cube bytes written and return true to cancel before publication.
 pub trait SaveProgress: std::fmt::Debug + Send + Sync {
     fn update(&self, done: usize, total: usize) -> bool;
+
+    /// Poll during compression of a large chunk without reporting it complete.
+    fn cancelled(&self) -> bool {
+        false
+    }
 
     /// Stop accepting cancellations immediately before the atomic replacement.
     fn publish(&self) -> Result<(), String> {
@@ -153,7 +157,8 @@ pub struct ProjectSnapshot {
     pub rebin_applied: bool,
 
     pub save_progress: Option<Arc<dyn SaveProgress>>,
-    pub saved_cubes: Option<SavedCubes>,
+    /// Optional source for byte-verified chunks, independent of the save destination.
+    pub project_path: Option<std::path::PathBuf>,
     pub sample_data: Option<Arc<Array3<f64>>>,
     pub open_beam_data: Option<Arc<Array3<f64>>>,
     pub spectrum_values: Option<Vec<f64>>,
@@ -239,6 +244,14 @@ pub struct ProjectMember {
 }
 
 impl ProjectSnapshot {
+    fn embedded_data(&self) -> Option<EmbeddedData<'_>> {
+        (self.data_mode == "embedded").then_some(EmbeddedData {
+            sample: self.sample_data.as_deref(),
+            open_beam: self.open_beam_data.as_deref(),
+            spectrum: self.spectrum_values.as_deref(),
+        })
+    }
+
     pub fn isotope_compositions(&self) -> Result<Vec<Vec<ProjectMember>>, IoError> {
         let n = self.isotope_z.len();
         let m = self.isotope_group_z.len();
@@ -358,7 +371,7 @@ impl Default for ProjectSnapshot {
             rebin_factor: 0,
             rebin_applied: false,
             save_progress: None,
-            saved_cubes: None,
+            project_path: None,
             sample_data: None,
             open_beam_data: None,
             spectrum_values: None,
@@ -442,13 +455,8 @@ pub fn estimate_embedded_size(
 }
 
 /// Write a project snapshot to an HDF5 file at `path`.
-pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<Option<SavedCubes>, IoError> {
-    let embedded = (snap.data_mode == "embedded").then_some(EmbeddedData {
-        sample: snap.sample_data.as_deref(),
-        open_beam: snap.open_beam_data.as_deref(),
-        spectrum: snap.spectrum_values.as_deref(),
-    });
-    save_project_with_data(path, snap, embedded.as_ref())
+pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
+    save_project_with_data(path, snap, snap.embedded_data().as_ref())
 }
 
 /// Write a project snapshot with optional embedded raw data.
@@ -460,8 +468,9 @@ pub fn save_project_with_data(
     path: &Path,
     snap: &ProjectSnapshot,
     embedded: Option<&EmbeddedData<'_>>,
-) -> Result<Option<SavedCubes>, IoError> {
+) -> Result<(), IoError> {
     snap.isotope_compositions()?;
+    settings::validate(snap, embedded)?;
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -482,11 +491,10 @@ pub fn save_project_with_data(
     let tmp = builder.tempfile_in(dir).map_err(IoError::Destination)?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
-    let mut cubes = CubeWriter::new(snap, embedded, tmp.path())?;
+    let mut cubes = CubeWriter::new(snap, embedded, path)?;
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded, &mut cubes)?;
-    settings::validate(snap)?;
     write_intermediate(&file, snap, &mut cubes)?;
     write_results(&file, snap)?;
     settings::write_document(&file, snap, embedded.and_then(|e| e.spectrum))?;
@@ -502,15 +510,9 @@ pub fn save_project_with_data(
     if let Some(progress) = &snap.save_progress {
         progress.publish().map_err(IoError::WriteError)?;
     }
-    let published = tmp
-        .persist(path)
+    tmp.persist(path)
         .map_err(|e| IoError::Destination(e.error))?;
-    // Rename changes ctime. Use the published handle even if the path is replaced again.
-    let stamp = published
-        .metadata()
-        .ok()
-        .and_then(|m| cubes::Stamp::from_metadata(&m));
-    Ok(SavedCubes::capture(path, stamp, snap, embedded))
+    Ok(())
 }
 
 fn hdf5_err(context: &str, e: impl std::fmt::Display) -> IoError {
@@ -582,7 +584,6 @@ pub fn read_project(
     _migration_settings: impl Fn(FitPath) -> FitSettings,
 ) -> Result<ProjectSnapshot, IoError> {
     std::fs::File::open(path).map_err(|e| IoError::FileNotFound(path.display().to_string(), e))?;
-    let stamp = cubes::Stamp::read(path);
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
@@ -662,14 +663,7 @@ pub fn read_project(
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;
 
-    if stamp.is_some() && stamp == cubes::Stamp::read(path) {
-        let embedded = EmbeddedData {
-            sample: snap.sample_data.as_deref(),
-            open_beam: snap.open_beam_data.as_deref(),
-            spectrum: None,
-        };
-        snap.saved_cubes = SavedCubes::capture(path, stamp, &snap, Some(&embedded));
-    }
+    snap.project_path = Some(path.to_owned());
     Ok(snap)
 }
 

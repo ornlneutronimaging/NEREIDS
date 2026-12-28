@@ -32,8 +32,23 @@ fn test_roundtrip_embedded_full() {
         open_beam: Some(&ob),
         spectrum: Some(&spectrum),
     };
-    let loaded = roundtrip(&snap, Some(&emb));
-
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counts.h5");
+    save_project(&path, &snap).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let short = Array3::zeros((3, 2, 3));
+    for (sample, beam) in [(&short, &ob), (&sample, &short)] {
+        let invalid = EmbeddedData {
+            sample: Some(sample),
+            open_beam: Some(beam),
+            spectrum: Some(&spectrum),
+        };
+        let error = save_project_with_data(&path, &snap, Some(&invalid)).unwrap_err();
+        assert!(error.to_string().contains("bin_edges_us"));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert_eq!(loaded.data_mode, "embedded");
     assert_eq!(*loaded.sample_data.unwrap(), sample);
     assert_eq!(*loaded.open_beam_data.unwrap(), ob);
@@ -426,6 +441,28 @@ fn test_roundtrip_workflow_mode_and_event_params() {
     assert_eq!(loaded.event_width, 512);
 }
 
+fn literal_chunk(values: &[f64]) -> Vec<u8> {
+    use std::io::Write;
+    let mut stream = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
+    stream.write_all(bytemuck::cast_slice(values)).unwrap();
+    stream.finish().unwrap()
+}
+
+fn replace_chunk(ds: &hdf5::Dataset, frame: u64, mask: u32, raw: &[u8]) {
+    // SAFETY: rank-three test dataset, valid chunk offset and live byte buffer.
+    hdf5::sync::sync(|| unsafe {
+        hdf5::h5check(hdf5_metno_sys::h5d::H5Dwrite_chunk(
+            ds.id(),
+            0,
+            mask,
+            [frame, 0, 0].as_ptr(),
+            raw.len(),
+            raw.as_ptr().cast(),
+        ))
+    })
+    .unwrap();
+}
+
 fn resave_cubes() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.h5");
@@ -443,17 +480,18 @@ fn resave_cubes() {
     snap.normalized_uncertainty = Some(cube(0.1));
     save_project(&first, &snap).unwrap();
     let beam = "data/embedded/open_beam";
+    let literal = literal_chunk(snap.open_beam_data.as_ref().unwrap().as_slice().unwrap());
     {
         let f = hdf5::File::open_rw(&first).unwrap();
         f.unlink(beam).unwrap();
-        f.new_dataset::<f64>()
+        let ds = f
+            .new_dataset::<f64>()
             .shape((7, 2, 3))
             .chunk((7, 2, 3))
             .deflate(4)
             .create(beam)
-            .unwrap()
-            .write_raw(snap.open_beam_data.as_ref().unwrap().as_slice().unwrap())
             .unwrap();
+        replace_chunk(&ds, 0, 0, &literal);
     }
     let read = |path: &Path| read_project(path, |_| unreachable!()).unwrap();
     let mut s = read(&first);
@@ -488,50 +526,65 @@ fn resave_cubes() {
     let check = |path: &Path, expected: &ProjectSnapshot| {
         let loaded = read(path);
         assert_eq!(loaded.sample_data, expected.sample_data);
-        assert_eq!(loaded.open_beam_data, expected.open_beam_data);
+        let bits = |a: &Option<Arc<Array3<f64>>>| a.as_ref().map(|v| v.mapv(f64::to_bits));
+        assert_eq!(bits(&loaded.open_beam_data), bits(&expected.open_beam_data));
         assert_eq!(loaded.normalized, expected.normalized);
         assert_eq!(
             loaded.normalized_uncertainty,
             expected.normalized_uncertainty
         );
     };
-    snap.open_beam_data = Some(cube(18.));
-    save_project(&second, &snap).unwrap();
-    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
-    s.saved_cubes = save_project(&second, &s).unwrap();
-    check(&second, &s);
-    assert_eq!(std::fs::read(&first).unwrap(), original);
     let copied = || {
         hdf5::File::open(&second)
             .unwrap()
             .dataset(beam)
             .unwrap()
-            .filters()
-            == [hdf5::filters::Filter::Deflate(4)]
+            .chunk_info(0)
+            .unwrap()
+            .size
+            == literal.len() as u64
     };
-    assert_eq!(copied(), cfg!(unix));
+    let other = dir.path().join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    let remote = other.join("remote.h5");
+    std::fs::write(&remote, &original).unwrap();
+    save_project(&second, &read(&remote)).unwrap();
+    assert!(!copied());
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link.h5");
+        std::os::unix::fs::symlink(&remote, &link).unwrap();
+        save_project(&second, &read(&link)).unwrap();
+        assert!(!copied());
+    }
+    snap.open_beam_data = Some(cube(18.));
+    save_project(&second, &snap).unwrap();
+    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
+    save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    s.project_path = Some(second.clone());
+    assert!(copied());
     s.normalized = Some(cube(0.75));
     s.normalized_uncertainty = Some(cube(0.2));
-    s.saved_cubes = save_project(&second, &s).unwrap();
+    save_project(&second, &s).unwrap();
     check(&second, &s);
-    assert_eq!(copied(), cfg!(unix));
+    assert!(copied());
     save_project(&second, &snap).unwrap();
     save_project(&second, &s).unwrap();
     check(&second, &s);
     assert!(!copied());
     std::fs::remove_file(&second).unwrap();
-    s.saved_cubes = save_project(&second, &s).unwrap();
+    save_project(&second, &s).unwrap();
     check(&second, &s);
-    let resave = |mut project: ProjectSnapshot| {
-        for _ in 0..2 {
-            project.saved_cubes = save_project(&second, &project).unwrap();
-            check(&second, &project);
-            assert!(!copied());
-        }
+    let resave = |project: &ProjectSnapshot| {
+        save_project(&second, project).unwrap();
+        check(&second, project);
+        save_project(&second, &read(&second)).unwrap();
+        check(&second, project);
     };
     let source = read(&first);
     let meta = first.metadata().unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(10));
     hdf5::File::open_rw(&first)
         .unwrap()
         .dataset(beam)
@@ -549,7 +602,7 @@ fn resave_cubes() {
         meta.modified().unwrap()
     );
     assert_ne!(read(&first).open_beam_data, source.open_beam_data);
-    resave(source);
+    resave(&source);
 
     let beam_values = Array3::from_shape_fn((257, 2, 3), |(t, y, x)| (6 * t + 3 * y + x) as f64);
     for unlimited in [true, false] {
@@ -570,7 +623,7 @@ fn resave_cubes() {
         }
         let project = read(&first);
         assert_eq!(project.open_beam_data.as_deref(), Some(&beam_values));
-        resave(project);
+        resave(&project);
     }
 
     std::fs::write(&first, &original).unwrap();
@@ -579,29 +632,128 @@ fn resave_cubes() {
         let ds = f.dataset(beam).unwrap();
         let values = cube(9.);
         let raw: &[u8] = bytemuck::cast_slice(values.as_slice().unwrap());
-        // SAFETY: a full rank-three chunk with deflate skipped is stored as native f64.
-        hdf5::sync::sync(|| unsafe {
-            hdf5::h5check(hdf5_metno_sys::h5d::H5Dwrite_chunk(
-                ds.id(),
-                0,
-                1,
-                [0, 0, 0].as_ptr(),
-                raw.len(),
-                raw.as_ptr().cast(),
-            ))
-        })
-        .unwrap();
+        replace_chunk(&ds, 0, 1, raw);
     }
     let masked = read(&first);
     assert_eq!(masked.open_beam_data, Some(cube(9.)));
-    resave(masked);
+    resave(&masked);
+
+    let external = dir.path().join("linked.h5");
+    save_project(&external, &snap).unwrap();
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        f.link_external("linked.h5", "/data/embedded/open_beam", beam)
+            .unwrap();
+    }
+    let linked = read(&first);
+    assert_eq!(linked.open_beam_data, snap.open_beam_data);
+    snap.open_beam_data = Some(cube(25.));
+    save_project(&external, &snap).unwrap();
+    assert_ne!(read(&first).open_beam_data, linked.open_beam_data);
+    resave(&linked);
+
+    let mut values = beam_values;
+    values[[0, 0, 0]] = f64::from_bits(0x7ff8_0000_0000_0042);
+    values[[256, 1, 2]] = -0.0;
+    let prefix = literal_chunk(&values.as_slice().unwrap()[..256 * 6]);
+    snap.open_beam_data = Some(Arc::new(values));
+    save_project(&first, &snap).unwrap();
+    {
+        let ds = hdf5::File::open_rw(&first).unwrap().dataset(beam).unwrap();
+        replace_chunk(&ds, 0, 0, &prefix);
+    }
+    let original_values = read(&first);
+    let mut last = vec![0.; 256 * 6];
+    last[..6]
+        .copy_from_slice(&snap.open_beam_data.as_ref().unwrap().as_slice().unwrap()[256 * 6..]);
+    last[5] = 0.;
+    {
+        let ds = hdf5::File::open_rw(&first).unwrap().dataset(beam).unwrap();
+        replace_chunk(&ds, 256, 0, &literal_chunk(&last));
+    }
+    assert_eq!(
+        read(&first).open_beam_data.unwrap()[[256, 1, 2]].to_bits(),
+        0
+    );
+    resave(&original_values);
+    let stored = || {
+        hdf5::File::open(&second)
+            .unwrap()
+            .dataset(beam)
+            .unwrap()
+            .chunk_info(0)
+            .unwrap()
+            .size
+    };
+    assert_eq!(stored(), prefix.len() as u64);
+
+    let intact = read(&first);
+    let mut changed_nan =
+        intact.open_beam_data.as_ref().unwrap().as_slice().unwrap()[..256 * 6].to_vec();
+    changed_nan[0] = f64::from_bits(0x7ff8_0000_0000_0043);
+    let different_bits = literal_chunk(&changed_nan);
+    changed_nan[0] = f64::from_bits(0x7ff8_0000_0000_0042);
+    changed_nan.push(0.);
+    let oversized = literal_chunk(&changed_nan);
+    let mut damaged = prefix;
+    *damaged.last_mut().unwrap() ^= 1;
+    for invalid in [different_bits, oversized, damaged] {
+        {
+            let ds = hdf5::File::open_rw(&first).unwrap().dataset(beam).unwrap();
+            replace_chunk(&ds, 0, 0, &invalid);
+        }
+        resave(&intact);
+        assert_ne!(stored(), invalid.len() as u64);
+    }
+
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        let ds = f
+            .new_dataset::<f64>()
+            .shape((257, 2, 3))
+            .chunk((256, 2, 3))
+            .deflate(3)
+            .create(beam)
+            .unwrap();
+        replace_chunk(&ds, 256, 0, &literal_chunk(&last));
+    }
+    resave(&intact);
+    let ds = hdf5::File::open(&second).unwrap().dataset(beam).unwrap();
+    assert_eq!(
+        ds.chunk_info(1).unwrap().size,
+        literal_chunk(&last).len() as u64
+    );
+    drop(ds);
+
+    let values = Array3::from_shape_fn((257, 33, 32), |(t, y, x)| (t + y + x) as f64);
+    let prefix = literal_chunk(&values.as_slice().unwrap()[..256 * 33 * 32]);
+    snap.open_beam_data = Some(Arc::new(values));
+    save_project(&first, &snap).unwrap();
+    let large = read(&first);
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        let ds = f
+            .new_dataset::<f64>()
+            .shape((257, 33, 32))
+            .chunk((256, 33, 32))
+            .deflate(4)
+            .create(beam)
+            .unwrap();
+        // The first chunk spans two decode blocks. The final chunk is missing.
+        replace_chunk(&ds, 0, 0, &prefix);
+    }
+    resave(&large);
+    assert_eq!(stored(), prefix.len() as u64);
 
     #[derive(Debug)]
     struct MoveSource(std::path::PathBuf);
     impl SaveProgress for MoveSource {
         fn update(&self, done: usize, total: usize) -> bool {
             assert!(done <= total);
-            if done > 0 && self.0.exists() {
+            if (done > 0 || cfg!(windows)) && self.0.exists() {
                 std::fs::rename(&self.0, self.0.with_extension("moved")).unwrap();
             }
             false
@@ -611,7 +763,7 @@ fn resave_cubes() {
     let mut moved = read(&first);
     moved.sample_data = None;
     moved.save_progress = Some(Arc::new(MoveSource(first.clone())));
-    resave(moved);
+    resave(&moved);
     assert!(!first.exists());
     s = read(&second);
     s.save_progress = Some(Arc::new(MoveSource(second.clone())));
@@ -622,7 +774,8 @@ fn resave_cubes() {
     s.normalized_uncertainty = None;
     s.rebin_applied = true;
     s.rebin_factor = 7;
-    s.saved_cubes = save_project(&first, &s).unwrap();
+    save_project(&first, &s).unwrap();
+    s.project_path = Some(first.clone());
     check(&first, &s);
     assert!(!second.exists());
     save_project(&first, &s).unwrap();

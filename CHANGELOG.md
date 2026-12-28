@@ -18,13 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - MCP validation reports why a spectrum fit stopped and any region warning.
   For maps, validation and processing report failed pixels and empty maps.
   Labels that would overwrite another density or uncertainty array are rejected.
-- MCP reference densities must be finite numbers. A named calibration file
-  must contain a JSON object.
+- MCP reference densities must be finite and nonnegative, with at least
+  one positive value. A named calibration file must contain a JSON object.
 - Python checks the flight path of a measured response and rejects unknown
   nuclear library names when reading project inputs.
-- Desktop saves compress images in parallel and show progress in the status
-  bar and **Close project?** On Unix, a save can reuse unchanged images
-  from a project on the same filesystem. Windows recompresses all images.
+- Desktop saves verify and reuse unchanged image data when saving in the
+  same folder, compress changes in parallel and show the percentage saved.
 - Spectra and residuals use the fitted time origin and flight path. The same
   energies are available in `fit.json`, Python fit reports and single-spectrum
   MCP archives. The fit window selects the original detector bins.
@@ -160,9 +159,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cancellation. Pass `(level, order)` together to `stencil_quadrature`.
   The new `doppler::broaden_with_stop` also takes a final stop check and
   returns `Ok(None)` on cancellation. `doppler::broaden` keeps its signature.
-- In Rust, `save_project` and `save_project_with_data` now return
-  `Result<Option<SavedCubes>, IoError>`. `ProjectSnapshot` holds its image
-  arrays in `Arc` and adds `saved_cubes` and `save_progress`. Handle
+- In Rust, `ProjectSnapshot` holds its image arrays in `Arc` and adds
+  `project_path` and `save_progress`. Handle
   `IoError::Destination` for output errors. `NexusHistogramData` adds
   `flight_paths` for the lengths recorded in different groups.
 - Use `nereids_analysis::fitted_energies` for the displayed spectrum and
