@@ -7,6 +7,7 @@ import numpy as np
 from .. import analysis as a
 from ..analysis import Calibration, Param, Selection, defaults, _input
 from ..nereids import _resolution
+from .manifest import _one
 
 _policy = a._policy
 
@@ -156,8 +157,8 @@ def _prepare(mode, path, values, other, axis, isotopes=None, *, groups=None, ini
             nominal_path = calibration.flight_path_m
     if flight_path_m is None and resolution is not None:
         flight_path_m = resolution.flight_path_m
-    if nominal_time is None and t0_us is not None:
-        nominal_time = _parameter(t0_us).start
+    if t0_us is not None:
+        nominal_time = _one({"nominal_time": nominal_time, "t0_us": _parameter(t0_us).start}, exact=True)
     if nominal_path is None and flight_path_m is not None:
         nominal_path = _parameter(flight_path_m).start
     if mode == "map" and np.ndim(values) != 3:

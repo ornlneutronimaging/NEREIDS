@@ -75,7 +75,7 @@ def _check_calibrated_export(root):
     config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
                                             flight_path_m=25.1, delay_us=0.),
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
-                           bin_edges_us=[.086, 100., 101., 102., 103.],
+                           bin_edges_us=[201., 202., 203., 204., 205.],
                            normalization=[[1., .1, 2.], 0., 0.]))
     manifest = root / "analysis.json"
     expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
@@ -92,7 +92,7 @@ def _check_calibrated_export(root):
                  tof_edges_us=[.086, 100., 101., 102., 103.])
         before = set(root.glob("output/nereids_fit_*"))
         validation = server.validate_resonance_dataset(str(manifest))
-        assert validation["valid"], (mode, validation)
+        assert validation["valid"] and "data.bin_edges_us" in validation["warnings"][0], (mode, validation)
         assert server.process_resonance_dataset(str(manifest), dry_run=True)["success"]
         assert set(root.glob("output/nereids_fit_*")) == before
         run = server.process_resonance_dataset(str(manifest))
@@ -420,6 +420,7 @@ def _check_manifest(tmp_path, case, monkeypatch):
     assert validation["valid"] == dry["success"] == run["success"] == accepted, (validation, run)
     if accepted:
         result = run["results"]
+        assert not any(w.startswith("Not used") for w in result["provenance"].get("warnings", []))
         assert validation["warnings"] == dry["validation"]["warnings"] == result.get("warnings", [])
         assert validation["mode"] == mode
         assert ("count_errors" in result) == (case == "counts")
@@ -443,10 +444,9 @@ def _check_manifest(tmp_path, case, monkeypatch):
         if case == "counts":
             for value in (["10.1"], [10., 10.1]):
                 np.savez(tmp_path / "measurement.npz", flight_path_m=value, **arrays)
-                _check_refusal(path, "flight_path_m, shape")
+                assert "Discarded invalid NPZ.flight_path_m" in server.validate_resonance_dataset(str(path))["warnings"][0]
             np.savez(tmp_path / "measurement.npz", flight_path_m=[10.1], **arrays)
-            fixed = server.process_resonance_dataset(str(path))
-            warning = fixed["results"]["warnings"][0]
+            warning = server.process_resonance_dataset(str(path))["results"]["warnings"][0]
             assert "NPZ = 10.1 m" in warning and "Using 10.0 m" in warning
             assert warning in server.validate_resonance_dataset(str(path))["warnings"]
             np.savez(tmp_path / "measurement.npz", **arrays)

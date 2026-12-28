@@ -149,7 +149,7 @@ Minimal single-spectrum manifest:
 ---
 ```
 
-Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
+Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Choose the evaluation with `library` on the isotope or in `analysis`. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
 
 Fits, maps and calibrations require an instrument response. To choose no broadening explicitly, use this manifest setting.
 
@@ -201,13 +201,15 @@ Supply transmission uncertainties or choose `"unweighted": true` in `data` for e
 For N transmission planes, supply N energies in frame order for point samples
 or N+1 increasing detector time edges in `data.bin_edges_us` for bin means.
 An `energy_grid` with `start_ev`, `stop_ev` and `n_points` is linear in energy.
+Bare `energy_min_ev` and `energy_max_ev` apply only without a measured axis.
+An explicit grid or `energies_ev` list can correct an energy column in the same order, with a warning.
 For evenly spaced flight times, supply the actual energies or measured edges.
 
-Paired counts need matching shapes and N+1 increasing time edges. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
+Paired counts need matching shapes and N+1 increasing time edges. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree before a correction. Use `data.bin_edges_us` to correct them. A different `fit.bin_edges_us` leaves the measured edges in use and gives a warning.
 
 `calibrate_counts` and `calibrate_transmission` hold `config.temperature_k` (free-gas effective temperature in kelvin) and each reference `density` or `initial_density` fixed. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). With scalar inputs, calibration fits geometry and the timing width. To hold the widths fixed, bound the time origin alone, e.g. `"t0_us": [0, -0.2, 0.2]` in `config`. A measured table stays fixed by default.
 
-Supply a finite reference density for each isotope or group. A component can be zero in a mixture with positive total density. Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration file must contain a JSON object. An inline `null` leaves the calibration unset. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
+Supply a finite reference density for each isotope or group. A component can be zero. The total density must be positive. If both `nominal_time` and `t0_us` are supplied, their starting values must agree. Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration file must contain a JSON object. An inline `null` leaves the calibration unset. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
 
 Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Repeated lengths agree when they differ by less than one part per million (25 µm at 25 m). Time origins, switches and integer settings must match exactly. The length rule includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
 

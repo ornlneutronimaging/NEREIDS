@@ -490,17 +490,19 @@ fn calibrate_reference(
         ));
     }
     for (group, density) in groups.iter_mut().zip(known.densities) {
-        group.density = Param::Fixed(density.filter(|d| d.is_finite() && *d >= 0.).ok_or_else(
-            || {
-                AnalysisError::Input(
-                    format!(
-                        "Enter the reference density of {} in atoms/barn.",
-                        group.name
-                    )
-                    .into(),
-                )
-            },
-        )?);
+        let Some(value) = density.filter(|d| d.is_finite() && *d >= 0.) else {
+            let message = format!(
+                "Enter the reference density of {} in atoms/barn.",
+                group.name
+            );
+            return Err(AnalysisError::Input(message.into()));
+        };
+        group.density = Param::Fixed(value);
+    }
+    if groups.iter().all(|group| group.density.start() == 0.) {
+        return Err(AnalysisError::Input(
+            "Supply a reference with positive total density.".into(),
+        ));
     }
     let mut inputs =
         Inputs::for_operation(dataset, reference, &settings, prior, Operation::Calibration)?;

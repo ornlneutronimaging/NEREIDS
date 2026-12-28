@@ -726,8 +726,10 @@ def test_normalize():
         ratio = charges[0] / charges[1]
         measured, _ = nr.normalize(sample, beam, *charges)
         np.testing.assert_allclose(measured, sample / beam / ratio)
-        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=charges,
-                                          detect_pixels=False)
+        pair = [np.array(charge) for charge in charges]
+        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=pair, detect_pixels=False)
+        pair[0][...] = 0.
+        assert data.proton_charges == charges and all(type(c) is float for c in data.proton_charges)
         pixel = nr.analysis.spectrum(data, nr.analysis.Selection.pixel(0, 0))
         assert pixel.exposure_source == "charges"
         np.testing.assert_allclose(pixel.values, sample[:, 0, 0] / 100 / ratio)
