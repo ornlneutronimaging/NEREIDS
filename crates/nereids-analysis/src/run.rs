@@ -149,7 +149,10 @@ impl<'a> Inputs<'a> {
             ),
         ] {
             if let Some(param) = param
-                && measured != Some(param.start())
+                && !measured.is_some_and(|value| {
+                    let start = param.start();
+                    value == start || (value - start).abs() < 1e-6 * value.abs().max(start.abs())
+                })
             {
                 return Err(AnalysisError::Geometry(
                     format!("Use the dataset {name} as the fixed value or starting point.").into(),
