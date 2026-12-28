@@ -437,7 +437,12 @@ pub(super) fn replay(
         stop,
     )
     .map_err(error)?;
-    if !observed {
+    if observed {
+        crate::report::check_statistic(
+            report.statistic,
+            result.residuals.iter().map(|x| x * x).sum(),
+        )?;
+    } else {
         data.open.clear();
         data.sample.clear();
         result.open.clear();

@@ -299,6 +299,21 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
     )
 }
 
+pub(super) fn wrong_observations() -> AnalysisError {
+    AnalysisError::Input(
+        "The observations differ from this map. Load the original dataset or refit the map.".into(),
+    )
+}
+
+pub(super) fn check_statistic(saved: Statistic, replayed: f64) -> Result<(), AnalysisError> {
+    let (Statistic::ChiSquare(value) | Statistic::Deviance(value)) = saved;
+    if (value - replayed).abs() <= 1e-8 * value.abs() {
+        Ok(())
+    } else {
+        Err(wrong_observations())
+    }
+}
+
 pub(super) fn check_replay(
     recorded: &Provenance,
     supplied: &mut Provenance,

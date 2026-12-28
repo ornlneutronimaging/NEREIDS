@@ -104,7 +104,13 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         Some(&omitted),
     )
     .unwrap();
-    let replay = predict_pixel(&data, isotopes, &legacy, 0, 0, &|| false).unwrap();
+    let err = predict_pixel(&data, isotopes, &legacy, 0, 0, &|| false).unwrap_err();
+    assert!(err.to_string().contains("original dataset"));
+    let skip_bins = omitted.slice(ndarray::s![.., 0, 0]).to_vec();
+    let replay =
+        predict_pixel_with_exclusions(Some(&data), isotopes, &legacy, 0, 0, Some(&skip_bins), None)
+            .unwrap();
+    assert!(replay.predicted[5].is_nan());
     assert!(replay.predicted[2].is_nan());
     let fit = regional.fit.unwrap();
     let norm = fit
@@ -321,9 +327,16 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
     let mut mask = [false; 16];
     mask[0] = true;
     let a = predict_pixel(d, isotopes, &counts, 0, 0, &|| false).unwrap();
-    let b =
-        predict_pixel_with_exclusions(Some(d), isotopes, &counts, 0, 0, Some(&mask), None).unwrap();
-    assert!(b.residuals.values[0].is_none());
+    let replay =
+        |data| predict_pixel_with_exclusions(data, isotopes, &counts, 0, 0, Some(&mask), None);
+    assert!(
+        replay(Some(d))
+            .unwrap_err()
+            .to_string()
+            .contains("original dataset")
+    );
+    let b = replay(None).unwrap();
+    assert!(b.predicted[0].is_nan());
     assert_eq!(&a.predicted[1..], &b.predicted[1..]);
     let mut data = d.clone();
     let run = |input: &Dataset, settings: &FitSettings| {

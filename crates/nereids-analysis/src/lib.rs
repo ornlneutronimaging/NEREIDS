@@ -69,6 +69,17 @@ pub fn predict_pixel_with_exclusions(
     missing: Option<&[bool]>,
 ) -> Result<FitReport, AnalysisError> {
     let p = (row, column);
+    if let Some(data) = dataset {
+        let saved = &map.provenance;
+        if data.axis != saved.axis
+            || data.geometry != saved.geometry
+            || (saved.flux_weighting != "pooled_open" && data.incident_flux != saved.incident_flux)
+            || data.pixel_mask.as_ref().and_then(|m| m.get(p)) == Some(&true)
+            || matches!(data.measurement, Measurement::Counts { exposure, .. } if Some(exposure) != saved.exposure)
+        {
+            return Err(report::wrong_observations());
+        }
+    }
     run::replay(dataset, isotopes, map, p, excluded, missing, &|| false)
 }
 

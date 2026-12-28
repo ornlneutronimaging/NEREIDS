@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Map pixel curves and residuals require the original nuclear evaluations.
-  Missing records in older projects trigger a warning. Python checks that
-  observations supplied for a map pixel match the original dataset.
+  Older projects without digests show a warning. Replaying a pixel with
+  observations checks its fit statistic against the saved value.
 - The desktop asks before discarding changes to exposure, reference values
   and other project settings. Changing a value back still counts as an edit.
   Changes during a save keep the project open and unsaved.
