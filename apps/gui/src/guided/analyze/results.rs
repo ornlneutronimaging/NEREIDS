@@ -9,6 +9,12 @@ pub(crate) fn fitted_selection(ui: &mut egui::Ui, fit: &SpectrumDisplay) {
     }
 }
 
+pub(crate) fn replay_warnings(ui: &mut egui::Ui, report: &nereids_analysis::FitReport) {
+    for warning in &report.provenance.warnings {
+        crate::guided::warning_label(ui, warning);
+    }
+}
+
 fn has_fit_details(state: &AppState) -> bool {
     if state.pixel_fit_result.is_some() || state.last_fit_feedback.is_some() {
         return true;
@@ -75,6 +81,9 @@ pub(super) fn fit_info_drawer(ctx: &egui::Context, state: &mut AppState) {
                             && let Some((y, x)) = state.display_pixel()
                         {
                             ui.strong(format!("Fitted · Pixel ({y}, {x})"));
+                            if let Some(report) = &result.report {
+                                replay_warnings(ui, report);
+                            }
                         } else {
                             fitted_selection(ui, result);
                         }

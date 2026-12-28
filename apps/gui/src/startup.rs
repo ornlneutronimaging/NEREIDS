@@ -718,15 +718,13 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     let note = &reopened.notices.latest;
     assert!(!note.detail.contains(crate::quantity::FIT_PAIRED));
     let err = inspect(&mut reopened, 0, 0).unwrap_err();
-    assert!(err.to_string().contains("original dataset"));
+    assert!(err.to_string().contains("original inputs"));
     old.sample_data.as_mut().unwrap()[[0, 0, 0]] -= 0.5;
     nereids_io::project::save_project(&path, &old).unwrap();
     crate::project::load_project_from_path(&mut reopened, &path);
     crate::jobs::wait(&mut reopened);
     inspect(&mut reopened, 0, 0).unwrap();
-    let legacy = crate::guided::analyze::map_pixel(&reopened, 0, 0).unwrap();
-    let warnings = &legacy.provenance.warnings;
-    assert!(warnings.iter().any(|w| w.contains("cannot be checked")));
+    crate::walkthrough::configuration::replay_warning(reopened);
 }
 
 fn check_limits(report: &nereids_analysis::MapReport) {

@@ -69,7 +69,9 @@ pub fn predict_pixel_with_exclusions(
     missing: Option<&[bool]>,
 ) -> Result<FitReport, AnalysisError> {
     let p = (row, column);
-    if let Some(data) = dataset {
+    if map.status.get(p) == Some(&FITTED)
+        && let Some(data) = dataset
+    {
         let saved = &map.provenance;
         if data.axis != saved.axis
             || data.geometry != saved.geometry

@@ -644,3 +644,21 @@ pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::App
         .energy_ev(405.),
     )
 }
+
+pub(crate) fn replay_warning(mut s: crate::state::AppState) {
+    s.selected_pixel = Some((0, 0));
+    s.map_cursor = s.selected_pixel;
+    s.fit_input = crate::state::FitInput::NormalizedTransmission;
+    s.pixel_fit_result = None;
+    let mut gui = start();
+    gui.state_mut().state = s;
+    for step in [GuidedStep::Results, GuidedStep::Analyze] {
+        gui.state_mut().state.guided_step = step;
+        gui.run_steps(3);
+        gui.get_by_label_contains("nuclear data for this curve cannot be checked");
+    }
+    gui.state_mut().state.show_analyze_fit_info = true;
+    gui.run_steps(3);
+    gui.get_by_label("Fit Details")
+        .get_by_label_contains("nuclear data for this curve cannot be checked");
+}
