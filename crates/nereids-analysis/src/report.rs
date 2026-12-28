@@ -318,7 +318,7 @@ pub(super) fn check_statistic(
             bins += 1;
         }
     }
-    if (value - replayed).abs() <= 1e-8 * (value + f64::from(bins)) {
+    if (value - replayed).abs() <= 1e-8 * value + 1e-12 * f64::from(bins) {
         Ok(())
     } else {
         Err(wrong_observations())
