@@ -134,20 +134,30 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 // Don't transfer a pending Tab or activation to a newly available action.
                 let save = reason.is_none() && crate::guided::can_save(s);
                 let discard = s.job.as_ref().is_none_or(|j| j.can_cancel());
-                let previous = ui.data_mut(|d| {
-                    std::mem::replace(d.get_temp_mut_or_default(id), (save, discard))
+                let [save_ready, discard_ready] = ui.data_mut(|d| {
+                    let passes = d.get_temp_mut_or_default::<[u8; 2]>(id);
+                    if opening {
+                        *passes = [0; 2];
+                    }
+                    for (n, enabled) in passes.iter_mut().zip([save, discard]) {
+                        *n = if enabled { n.saturating_add(1) } else { 0 };
+                    }
+                    passes.map(|n| n > 3)
                 });
-                if !discard || previous != (save, discard) {
+                let settling = (save && !save_ready) || (discard && !discard_ready);
+                if settling {
+                    ui.ctx().request_repaint();
+                }
+                if !discard || settling {
                     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                 }
-                let (was_save, was_discard) = if opening { (false, false) } else { previous };
                 let actions = |ui: &mut egui::Ui| {
                     if crate::theme::enabled_ui(ui, save, |ui| {
                         crate::widgets::design::btn_primary(ui, "Save")
                     })
                     .inner
                     .clicked()
-                        && was_save
+                        && save_ready
                     {
                         choice = 2;
                     }
@@ -157,12 +167,12 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                         egui::Button::new("Discard").frame(discard),
                     )
                     .clicked()
-                        && was_discard
+                        && discard_ready
                     {
                         choice = 3;
                     }
                     let cancel = ui.button("Cancel");
-                    if opening || ui.memory(|m| m.focused().is_none()) {
+                    if opening || settling || ui.memory(|m| m.focused().is_none()) {
                         cancel.request_focus();
                     }
                     if cancel.clicked() {

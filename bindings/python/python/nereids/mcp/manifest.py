@@ -337,11 +337,12 @@ def _finite_float_or_none(value: Any) -> float | None:
     return scalar if math.isfinite(scalar) else None
 
 
-def _npz_arrays(path: Path) -> dict[str, np.ndarray]:
+def _npz_arrays(path: Path, edge_key: str | None) -> dict[str, np.ndarray]:
     if not path.exists():
         raise FileNotFoundError(f"data file does not exist: {path}")
     with np.load(path, allow_pickle=False) as data:
-        return {key: np.asarray(data[key]) for key in data.files}
+        return {key: np.asarray(data[key]) for key in data.files
+                if edge_key is None or key == edge_key or key not in {"tof_edges_us", "bin_edges_us"}}
 
 
 def _require_npz_keys(

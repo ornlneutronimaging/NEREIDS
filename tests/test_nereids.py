@@ -627,6 +627,13 @@ def test_load_resolution(tabulated, iron):
     settings.spectrum.temperature = engine.Param.fixed(0.)
     settings.flight_path_m = engine.Param.fixed(10.1)
     assert np.isfinite(engine.predict_bins(rounded, [iron], settings)).all()
+    times = time_at(E, 10.)
+    measured = engine.Dataset.transmission(observations, np.ones(3), times_us=times,
+                                            flight_path_m=10.000009, t0_us=0.)
+    settings.flight_path_m = engine.Param.fixed(10.)
+    result = engine.fit(measured, engine.Selection.pixel(0, 0), [iron], settings)
+    np.testing.assert_allclose(result.energies_ev, energy_at(times, 10.), rtol=1e-11)
+    settings.flight_path_m = engine.Param.fixed(10.1)
     settings.time_zero_us = engine.Param.fixed(1000.0005)
     with pytest.raises(nr.AnalysisError, match="dataset time origin"):
         engine.predict_bins(rounded, [iron], settings)
@@ -719,6 +726,8 @@ def test_normalize():
     assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
+    with pytest.raises(nr.AnalysisError, match="proton charges"):
+        nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges="12")
     for invalid in (0., -1., np.nan):
         with pytest.raises(nr.AnalysisError, match="sample proton charge"):
             nr.normalize(sample, beam, invalid, 1.)

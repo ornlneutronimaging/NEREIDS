@@ -169,6 +169,8 @@ class Dataset(_DatasetFields):
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
+        if isinstance(proton_charges, (str, bytes)):
+            raise _input("Supply sample and open-beam proton charges as a pair of numbers.")
         if proton_charges is not None:
             proton_charges = tuple(float(charge) for charge in proton_charges)
         self.__dict__["_data"] = _native._Dataset(

@@ -314,7 +314,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     npz = path is not None and path.suffix == ".npz"
-    arrays = _npz_arrays(path) if npz else {}
+    edge_key = meta.get("edges_key") if npz and not kind.startswith("nexus") else None
+    arrays = _npz_arrays(path, edge_key) if npz else {}
     if not spatial and path and not npz:
         table = np.loadtxt(path, delimiter=meta.get("delimiter"))
         if table.ndim != 2 or table.shape[1] < 2:
@@ -359,8 +360,8 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         if stored is not None:
             paths["NPZ"] = float(stored)
     files = ()
-    edge_key = meta.get("edges_key", "tof_edges_us") if npz and not kind.startswith("nexus") else "tof_edges_us"
-    recorded = {f"NPZ.{edge_key}": arrays.get(edge_key), "NPZ.bin_edges_us": arrays.get("bin_edges_us")}
+    edge_keys = (edge_key,) if edge_key is not None else ("tof_edges_us", "bin_edges_us")
+    recorded = {f"NPZ.{k}": arrays.get(k) for k in edge_keys}
     if kind in {"nexus_histogram", "nexus", "counts_npz", "counts"}:
         input_kind = "counts"
         if kind.startswith("nexus"):
@@ -386,7 +387,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
             values, other = [arrays[k] for k in keys]
         setting("pc_ratio", "c")
         pair = options.get("proton_charges")
-        if pair is not None and len(pair) != 2:
+        if pair is not None and (isinstance(pair, str) or len(pair) != 2):
             raise ValueError("Supply both sample and open-beam proton charges.")
         sample, beam = [_one({f"data.{k}": meta.get(k), f"fit.proton_charges[{i}]": pair[i] if pair else None},
                              {f"NPZ.{k}": scalar(k, pair[i] if pair else meta.get(k))}, warnings)

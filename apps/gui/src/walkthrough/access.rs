@@ -43,8 +43,8 @@ fn quit_confirmation() {
     s.unsaved = false;
     s.pause_publish = true;
     crate::jobs::start(s, crate::notice::Operation::Normalize, |_| {});
-    gui.step();
     close(&mut gui, true);
+    gui.run_steps(2);
     gui.get_by_label("Wait for the job to finish or cancel it first.");
     press(&mut gui, "Discard");
     assert!(gui.state().state.allow_close && gui.state().state.job.is_none());

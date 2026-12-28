@@ -54,6 +54,7 @@ def check_values(root, iron):
     check(dict(base, fit=dict(fit, t0_us=.5)), "delay_us", "t0_us", "0.5")
     check(dict(base, data=dict(data, delay_us=1000.), fit=dict(fit, t0_us=1000.0005)), "delay_us", "t0_us")
     check(dict(base, fit=dict(fit, c=2.)), "pc_ratio", "fit.c")
+    check(dict(base, fit=dict(fit, proton_charges="12")), "proton charges")
     check(dict(base, data=dict(data, detect_pixels=True), fit=dict(fit, detect_pixels=False)),
           "data.detect_pixels", "fit.detect_pixels")
     check(dict(base, data=dict(data, bin_edges_us=edges), fit=dict(fit, bin_edges_us=[1, 2, 3, 4])),
@@ -93,6 +94,9 @@ def check_values(root, iron):
 
 
 def check_reference(tool, args, config, iron, expected):
+    if tool is server.calibrate_counts:
+        with pytest.raises(server.nereids.AnalysisError, match="proton charges"):
+            tool(*args, [dict(iron, initial_density=.00015)], dict(config, proton_charges="12"))
     for value in (None, "0.001", False, np.inf):
         with pytest.raises(ValueError, match="initial_density.*density"):
             tool(*args, [dict(iron, initial_density=value)], config)
@@ -159,6 +163,15 @@ def check_axis(root, iron):
     np.savez(root / "axis.npz", tof_edges_us=[98., 99., 100., 101.], transmission=[.9, .2, .6])
     args, *_ = workflow._inputs(root, {"frontmatter": dict(data=data, isotopes=[iron])}, False)
     np.testing.assert_array_equal(args[0].axis.values, [98., 99., 100., 101.])
+    raw = np.arange(4, dtype=np.float64) + 98.1
+    np.savez(root / "axis.npz", raw_edges=raw, tof_edges_us=raw + 1, bin_edges_us=raw.astype(np.float32),
+             transmission=[.9, .2, .6])
+    config = {"frontmatter": dict(data=data, isotopes=[iron])}
+    with pytest.raises(ValueError, match="tof_edges_us.*bin_edges_us"):
+        workflow._inputs(root, config, False)
+    data["edges_key"] = "raw_edges"
+    args, *_ = workflow._inputs(root, config, False)
+    np.testing.assert_array_equal(args[0].axis.values, raw)
 
 
 def check_arms(root, iron):
