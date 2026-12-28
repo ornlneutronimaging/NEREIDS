@@ -304,7 +304,7 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
     observed = direct.pixel(0, 0, data)
     for beam, ratio in [(101, 2.), (100, 1.)]:
         other = a.Dataset.counts([[[80, 0]]], [[[beam, 0]]], edges, exposure_ratio=ratio, t0_us=0., flight_path_m=10.)
-        with pytest.raises(a.AnalysisError, match="original dataset"):
+        with pytest.raises(a.AnalysisError, match="original inputs"):
             direct.pixel(0, 0, other)
     replay = direct.pixel(0, 0)
     assert observed.count_errors is None and replay.count_errors is None

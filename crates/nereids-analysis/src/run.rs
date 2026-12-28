@@ -615,7 +615,14 @@ pub(super) fn replay(
     let (row, column) = p;
     let estimates = map
         .pixel(row, column)
-        .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
+        .ok_or_else(|| {
+            let reason = match map.status.get(p) {
+                Some(&pixel_status::MASKED) => "This pixel was masked.",
+                Some(&UNVISITED) => "This pixel was not visited.",
+                _ => "Select a fitted map pixel.",
+            };
+            AnalysisError::Input(reason.into())
+        })?
         .map_err(|e| {
             let message = map
                 .failure_messages

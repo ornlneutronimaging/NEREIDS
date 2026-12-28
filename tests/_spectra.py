@@ -100,7 +100,7 @@ def check_ratio_warning(reference):
     assert len(messages)==1 and result.fitted.all()
     for other, errors, axis in [(cube + .1, sigma, times), (cube, sigma * 2, times), (cube, sigma, times + 1.)]:
         changed = analysis.Dataset.transmission(other, errors, times_us=axis, t0_us=0., flight_path_m=10.)
-        with pytest.raises(analysis.AnalysisError, match="original dataset"):
+        with pytest.raises(analysis.AnalysisError, match="original inputs"):
             result.pixel(0, 0, changed)
     for col in (2, 0):
         warnings = result.pixel(0, col).provenance.warnings
@@ -219,3 +219,21 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
     assert a.spectrum(ratios, roi).region_warning == warning
     assert a.fit(ratios, roi, isotope, settings).region_warning == warning
     assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
+
+
+def check_paired_replay(data, settings, isotope, mask, times, sample, beam, partial):
+    import pytest
+    beam = beam.copy()
+    beam[3, 0, 2] = 0.
+    paired = analysis.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=2.,
+                              t0_us=0., flight_path_m=10., detect_pixels=False)
+    mapped = analysis.map(paired, mask, isotope, settings)
+    replay = mapped.pixel(0, 2)
+    assert np.isnan(replay.predicted[3])
+    masked = analysis.map(paired, [[True, True, False]], isotope, settings)
+    with pytest.raises(analysis.AnalysisError, match="masked"):
+        masked.pixel(0, 2, analysis.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=3.,
+                                            t0_us=0., flight_path_m=10., detect_pixels=False))
+    np.testing.assert_equal(replay.predicted, mapped.pixel(0, 2, paired).predicted)
+    with pytest.raises(analysis.AnalysisError, match="positive infinity"):
+        partial.pixel(0, 1, data)

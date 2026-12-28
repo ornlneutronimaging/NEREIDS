@@ -335,6 +335,12 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     } else {
         report.map(|r| &r.predicted)
     };
+    if !results
+        && state.pixel_fit_result.is_none()
+        && let Some(r) = report
+    {
+        super::results::replay_warnings(ui, r);
+    }
     let limits = window.and_then(|(lo, hi)| {
         let mut bounds = egui_plot::PlotBounds::NOTHING;
         for (i, (&x, &e)) in x_values.iter().zip(energies?).take(n_plot).enumerate() {

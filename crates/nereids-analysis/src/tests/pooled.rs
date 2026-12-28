@@ -105,7 +105,7 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
     )
     .unwrap();
     let err = predict_pixel(&data, isotopes, &legacy, 0, 0, &|| false).unwrap_err();
-    assert!(err.to_string().contains("original dataset"));
+    assert!(err.to_string().contains("original inputs"));
     let skip_bins = omitted.slice(ndarray::s![.., 0, 0]).to_vec();
     let replay =
         predict_pixel_with_exclusions(Some(&data), isotopes, &legacy, 0, 0, Some(&skip_bins), None)
@@ -333,7 +333,7 @@ pub(super) fn pixel_reference(d: &Dataset, isotopes: &Isotopes, t: &FitSettings,
         replay(Some(d))
             .unwrap_err()
             .to_string()
-            .contains("original dataset")
+            .contains("original inputs")
     );
     let b = replay(None).unwrap();
     assert!(b.predicted[0].is_nan());
