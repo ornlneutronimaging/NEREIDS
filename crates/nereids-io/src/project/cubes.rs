@@ -1,7 +1,10 @@
 use super::*;
+use flate2::{Compression, write::ZlibEncoder};
 use hdf5::filters::Filter;
 use hdf5_metno_sys::h5d::{H5Dread_chunk2, H5Dwrite_chunk};
+use rayon::prelude::*;
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Weak;
 
@@ -166,7 +169,9 @@ impl<'a> CubeWriter<'a> {
         let path = format!("{}/{name}", group.name());
         let (n, rows, cols) = array.dim();
         let reuse = self.reusable(&path, name, array);
-        let (frames, level) = reuse.as_ref().map_or((n.min(256), 4), |(_, f, l)| (*f, *l));
+        let frame_bytes = rows * cols * size_of::<f64>();
+        let batch = ((2 << 20) / frame_bytes).clamp(1, n.min(256));
+        let (frames, level) = reuse.as_ref().map_or((batch, 3), |(_, f, l)| (*f, *l));
         let ds = group
             .new_dataset::<f64>()
             .shape(array.dim())
@@ -204,9 +209,32 @@ impl<'a> CubeWriter<'a> {
                 write_chunk(&ds, offset, mask, &bytes)?;
             }
         } else {
-            let data = array.as_standard_layout();
-            ds.write_raw(data.as_slice().unwrap())
-                .map_err(|e| hdf5_err(&path, e))?;
+            let workers = std::thread::available_parallelism()
+                .map_or(1, |n| n.get().saturating_sub(1).clamp(1, 8));
+            let count = n.div_ceil(frames);
+            for start in (0..count).step_by(workers) {
+                let chunks = (start..count.min(start + workers))
+                    .into_par_iter()
+                    .map(|i| {
+                        let first = i * frames;
+                        let end = (first + frames).min(n);
+                        let view = array.slice_axis(ndarray::Axis(0), (first..end).into());
+                        let data = view.as_standard_layout();
+                        let mut encoder =
+                            ZlibEncoder::new(Vec::new(), Compression::new(level.into()));
+                        encoder.write_all(bytemuck::cast_slice(data.as_slice().unwrap()))?;
+                        let padding = (frames - (end - first)) * frame_bytes;
+                        if padding > 0 {
+                            encoder.write_all(&vec![0; padding])?;
+                        }
+                        encoder.finish()
+                    })
+                    .collect::<std::io::Result<Vec<_>>>()
+                    .map_err(|e| hdf5_err(&path, e))?;
+                for (i, bytes) in chunks.iter().enumerate() {
+                    write_chunk(&ds, [((start + i) * frames) as u64, 0, 0], 0, bytes)?;
+                }
+            }
         }
         Ok(())
     }
