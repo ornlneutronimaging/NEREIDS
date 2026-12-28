@@ -477,7 +477,7 @@ pub(crate) fn transmission_file(
     snap.transmission.spectrum.temperature = snap.counts.spectrum.temperature;
     let file = root.join("transmission.nrd.h5");
     let data = EmbeddedData {
-        sample: snap.normalized.as_ref(),
+        sample: snap.normalized.as_deref(),
         open_beam: None,
         spectrum: state.spectrum_values().map(Vec::as_slice),
     };

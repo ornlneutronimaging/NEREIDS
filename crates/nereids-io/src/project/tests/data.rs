@@ -14,13 +14,14 @@ fn test_roundtrip_embedded_sample_only() {
     assert_eq!(loaded.data_mode, "embedded");
     let loaded_sample = loaded.sample_data.unwrap();
     assert_eq!(loaded_sample.shape(), [5, 3, 4]);
-    assert_eq!(loaded_sample, sample);
+    assert_eq!(*loaded_sample, sample);
     assert!(loaded.open_beam_data.is_none());
     assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
 }
 
 #[test]
 fn test_roundtrip_embedded_full() {
+    resave_cubes();
     let snap = minimal_snapshot();
     let sample = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
     let ob = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
@@ -33,8 +34,8 @@ fn test_roundtrip_embedded_full() {
     let loaded = roundtrip(&snap, Some(&emb));
 
     assert_eq!(loaded.data_mode, "embedded");
-    assert_eq!(loaded.sample_data.unwrap(), sample);
-    assert_eq!(loaded.open_beam_data.unwrap(), ob);
+    assert_eq!(*loaded.sample_data.unwrap(), sample);
+    assert_eq!(*loaded.open_beam_data.unwrap(), ob);
     assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
 }
 
@@ -421,4 +422,79 @@ fn test_roundtrip_workflow_mode_and_event_params() {
     assert!((loaded.event_tof_max_us - 30000.0).abs() < 1e-10);
     assert_eq!(loaded.event_height, 512);
     assert_eq!(loaded.event_width, 512);
+}
+
+fn resave_cubes() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.h5");
+    let second = dir.path().join("second.h5");
+    let mut snap = minimal_snapshot();
+    snap.data_mode = "embedded".into();
+    let cube = |value| Arc::new(Array3::from_elem((7, 2, 3), value));
+    snap.sample_data = Some(cube(1.));
+    snap.open_beam_data = Some(cube(2.));
+    snap.normalized = Some(cube(0.5));
+    snap.normalized_uncertainty = Some(cube(0.1));
+    save_project(&first, &snap).unwrap();
+    let beam = "data/embedded/open_beam";
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        f.new_dataset::<f64>()
+            .shape((7, 2, 3))
+            .chunk((2, 2, 3))
+            .deflate(7)
+            .create(beam)
+            .unwrap()
+            .write_raw(&[2.; 42])
+            .unwrap();
+    }
+    let read = |path: &Path| read_project(path, |_| unreachable!()).unwrap();
+    let mut s = read(&first);
+    let original = std::fs::read(&first).unwrap();
+    let check = |path: &Path, expected: &ProjectSnapshot| {
+        let loaded = read(path);
+        assert_eq!(loaded.sample_data, expected.sample_data);
+        assert_eq!(loaded.open_beam_data, expected.open_beam_data);
+        assert_eq!(loaded.normalized, expected.normalized);
+        assert_eq!(
+            loaded.normalized_uncertainty,
+            expected.normalized_uncertainty
+        );
+    };
+    snap.open_beam_data = Some(cube(18.));
+    save_project(&second, &snap).unwrap();
+    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    let copied = || {
+        hdf5::File::open(&second)
+            .unwrap()
+            .dataset(beam)
+            .unwrap()
+            .filters()
+            == [hdf5::filters::Filter::Deflate(7)]
+    };
+    assert!(copied());
+    s.normalized = Some(cube(0.75));
+    s.normalized_uncertainty = Some(cube(0.2));
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert!(copied());
+    save_project(&second, &snap).unwrap();
+    save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert!(!copied());
+    std::fs::remove_file(&second).unwrap();
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    s.sample_data = Some(Arc::new(Array3::ones((1, 2, 3))));
+    s.open_beam_data = None;
+    s.normalized = None;
+    s.normalized_uncertainty = None;
+    s.rebin_applied = true;
+    s.rebin_factor = 7;
+    save_project(&first, &s).unwrap();
+    check(&first, &s);
 }

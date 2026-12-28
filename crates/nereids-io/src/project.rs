@@ -5,6 +5,10 @@
 //! Linked projects keep measured centres or energy edges in `/data/spectrum`.
 
 mod controls;
+mod cubes;
+use cubes::CubeWriter;
+pub use cubes::SavedCubes;
+use std::sync::Arc;
 mod fields;
 mod map;
 mod reports;
@@ -138,13 +142,14 @@ pub struct ProjectSnapshot {
     pub rebin_factor: u32,
     pub rebin_applied: bool,
 
-    pub sample_data: Option<Array3<f64>>,
-    pub open_beam_data: Option<Array3<f64>>,
+    pub saved_cubes: Option<SavedCubes>,
+    pub sample_data: Option<Arc<Array3<f64>>>,
+    pub open_beam_data: Option<Arc<Array3<f64>>>,
     pub spectrum_values: Option<Vec<f64>>,
 
-    pub normalized: Option<Array3<f64>>,
+    pub normalized: Option<Arc<Array3<f64>>>,
     /// Absolute per-bin uncertainty with the same shape as normalized transmission.
-    pub normalized_uncertainty: Option<Array3<f64>>,
+    pub normalized_uncertainty: Option<Arc<Array3<f64>>>,
     pub energies: Option<Vec<f64>>,
     /// Declared spatial mask with true for unusable pixels.
     pub dead_pixels: Option<Array2<bool>>,
@@ -341,6 +346,7 @@ impl Default for ProjectSnapshot {
             spectrum_kind: String::new(),
             rebin_factor: 0,
             rebin_applied: false,
+            saved_cubes: None,
             sample_data: None,
             open_beam_data: None,
             spectrum_values: None,
@@ -424,10 +430,10 @@ pub fn estimate_embedded_size(
 }
 
 /// Write a project snapshot to an HDF5 file at `path`.
-pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<Option<SavedCubes>, IoError> {
     let embedded = (snap.data_mode == "embedded").then_some(EmbeddedData {
-        sample: snap.sample_data.as_ref(),
-        open_beam: snap.open_beam_data.as_ref(),
+        sample: snap.sample_data.as_deref(),
+        open_beam: snap.open_beam_data.as_deref(),
         spectrum: snap.spectrum_values.as_deref(),
     });
     save_project_with_data(path, snap, embedded.as_ref())
@@ -442,7 +448,7 @@ pub fn save_project_with_data(
     path: &Path,
     snap: &ProjectSnapshot,
     embedded: Option<&EmbeddedData<'_>>,
-) -> Result<(), IoError> {
+) -> Result<Option<SavedCubes>, IoError> {
     snap.isotope_compositions()?;
     let dir = path
         .parent()
@@ -466,11 +472,13 @@ pub fn save_project_with_data(
         .map_err(|e| hdf5_err("create project", e))?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
+    let mut cubes = CubeWriter::new(snap, tmp.path());
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
-    write_data_links(&file, snap, embedded)?;
+    write_data_links(&file, snap, embedded, &mut cubes)?;
     settings::validate(snap)?;
-    write_intermediate(&file, snap)?;
+    write_intermediate(&file, snap, &mut cubes)?;
+    cubes.finish()?;
     write_results(&file, snap)?;
     settings::write_document(&file, snap)?;
     write_endf_cache(&file, snap)?;
@@ -482,9 +490,10 @@ pub fn save_project_with_data(
             .set_permissions(permissions)
             .map_err(|e| hdf5_err("project permissions", e))?;
     }
+    let saved = SavedCubes::capture(path, cubes::Stamp::read(tmp.path()), snap, embedded);
     tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
 
-    Ok(())
+    Ok(saved)
 }
 
 fn hdf5_err(context: &str, e: impl std::fmt::Display) -> IoError {
@@ -556,6 +565,7 @@ pub fn read_project(
     _migration_settings: impl Fn(FitPath) -> FitSettings,
 ) -> Result<ProjectSnapshot, IoError> {
     std::fs::File::open(path).map_err(|e| IoError::FileNotFound(path.display().to_string(), e))?;
+    let stamp = cubes::Stamp::read(path);
     let file = hdf5::File::open(path).map_err(|e| IoError::Hdf5Error(format!("open: {e}")))?;
 
     let mut snap = read_meta(&file)?;
@@ -635,6 +645,14 @@ pub fn read_project(
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;
 
+    if stamp.is_some() && stamp == cubes::Stamp::read(path) {
+        let embedded = EmbeddedData {
+            sample: snap.sample_data.as_deref(),
+            open_beam: snap.open_beam_data.as_deref(),
+            spectrum: None,
+        };
+        snap.saved_cubes = SavedCubes::capture(path, stamp, &snap, Some(&embedded));
+    }
     Ok(snap)
 }
 

@@ -2761,6 +2761,7 @@ dependencies = [
  "dirs",
  "endf-mat",
  "hdf5-metno",
+ "hdf5-metno-sys",
  "ndarray",
  "nereids-core",
  "nereids-endf",

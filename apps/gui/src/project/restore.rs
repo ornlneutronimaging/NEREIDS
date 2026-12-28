@@ -26,6 +26,7 @@ pub(super) fn state_from_snapshot(
     state.is_saving = false;
     state.clear_loaded_results();
 
+    state.saved_cubes = snap.saved_cubes;
     state.sample_data = None;
     state.open_beam_data = None;
     state.open_beam_tof_axis = None;
@@ -203,8 +204,8 @@ pub(super) fn state_from_snapshot(
 
     state.fit_input = saved_input;
     if snap.data_mode == "embedded" {
-        state.sample_data = snap.sample_data.map(Arc::new);
-        state.open_beam_data = snap.open_beam_data.map(Arc::new);
+        state.sample_data = snap.sample_data;
+        state.open_beam_data = snap.open_beam_data;
         if state.open_beam_data.is_some() && state.axis.unit == SpectrumUnit::TofMicroseconds {
             state.open_beam_tof_axis = state.spectrum_values().cloned().map(Arc::new);
         }
@@ -355,17 +356,17 @@ pub(super) fn state_from_snapshot(
     state.hdf5_ob_path = snap.hdf5_ob_path.map(&mut linked);
 
     if snap.normalized.is_none() && state.input_mode == InputMode::TransmissionTiff {
-        state.uncertainties = snap.normalized_uncertainty.take().map(Arc::new);
+        state.uncertainties = snap.normalized_uncertainty.take();
     }
     if let Some(transmission) = snap.normalized {
         let shape = transmission.raw_dim();
 
         let uncertainty = snap
             .normalized_uncertainty
-            .unwrap_or_else(|| ndarray::Array3::zeros(shape));
+            .unwrap_or_else(|| Arc::new(ndarray::Array3::zeros(shape)));
         state.normalized = Some(Arc::new(NormalizedData {
-            transmission: transmission.into(),
-            uncertainty: uncertainty.into(),
+            transmission,
+            uncertainty,
         }));
     }
     state.energies = snap.energies;

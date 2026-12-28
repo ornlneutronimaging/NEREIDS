@@ -688,7 +688,7 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
         let (image, _) = nereids_io::tiff::load(&file, None, &Default::default()).unwrap();
         assert_eq!(image[[0, 0, 0]] as f32, value as f32);
     }
-    old.sample_data.as_mut().unwrap()[[0, 0, 0]] += 0.5;
+    std::sync::Arc::make_mut(old.sample_data.as_mut().unwrap())[[0, 0, 0]] += 0.5;
     old.transmission.spectrum.energy_range_ev = Some((1., 100.));
     nereids_io::project::save_project(&path, &old).unwrap();
     crate::project::load_project_from_path(&mut reopened, &path);

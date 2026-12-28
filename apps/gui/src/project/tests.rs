@@ -185,7 +185,7 @@ fn test_restore_mismatched_mask_pair_drop_notice_survives_provenance_replacement
 fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
     let declared = pixel(0, 0);
     let mut snap = snapshot_from_state(&AppState::default());
-    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
+    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5).into());
     snap.dead_pixels = Some(declared.clone());
 
     snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), true));
@@ -212,7 +212,7 @@ fn test_restore_drops_wrong_geometry_detected_component_with_notice() {
 #[test]
 fn test_restore_drops_both_wrong_geometry_mask_components() {
     let mut snap = snapshot_from_state(&AppState::default());
-    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5));
+    snap.normalized = Some(Array3::from_elem((1, 3, 3), 0.5).into());
     snap.dead_pixels = Some(Array2::from_elem((4, 4), true));
     snap.detected_dead_pixels = Some(Array2::from_elem((2, 2), true));
 
@@ -328,8 +328,8 @@ fn independent_panel_settings_and_session_calibration() {
             &external,
             &snapshot,
             Some(&EmbeddedData {
-                sample: snapshot.sample_data.as_ref(),
-                open_beam: snapshot.open_beam_data.as_ref(),
+                sample: snapshot.sample_data.as_deref(),
+                open_beam: snapshot.open_beam_data.as_deref(),
                 spectrum: snapshot.spectrum_values.as_deref(),
             }),
         )

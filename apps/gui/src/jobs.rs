@@ -209,6 +209,7 @@ macro_rules! session {
                 project_file_path,
                 save_data_mode,
                 last_save_mode,
+                saved_cubes,
                 saved_bins,
                 analyze_tof_slice_index,
                 tof_slice_index
@@ -395,7 +396,7 @@ fn commit(
                 before_calibration
             ),
             Export => Box::new(|_| {}),
-            Save => apply!(w, project_file_path, last_save_mode),
+            Save => apply!(w, project_file_path, last_save_mode, saved_cubes),
             Open => {
                 let tools = apply!(
                     w,
