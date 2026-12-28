@@ -45,7 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Results keeps the fitted pixel or region, measurements and estimates after
   selection changes, normalization and reopening. Excluded counts show
   matching raw measurements or gaps. Analyze previews the current data.
-- While a map report loads, Results shows the selected pixel’s current data.
+- While a map pixel’s fit loads, the Fit tab previews its current spectrum
+  if normalized data is available.
   The marker scales down on small maps. The status bar explains warnings
   and clears them after a successful refit.
 - Desktop reference calibration uses all drawn regions, counting overlaps
