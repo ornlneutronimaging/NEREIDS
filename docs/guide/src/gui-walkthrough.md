@@ -134,7 +134,9 @@ The screenshot shows 293.6 K. Leave the temperature fixed or select
 **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Analyze opens on the current window and Results on
 the saved one. Choose **Full range** for the entire axis and **Fit window**
-to return. Each page keeps its horizontal zoom across pixels. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
+to return. With **Fit energy scale** on, the same detector bins appear at their
+fitted energies alongside the curve and in the residual plot. The fit window
+selects bins on the starting scale. Each page keeps its horizontal zoom across pixels. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
 ![Analyze with a selected pixel, density controls and measured counts](images/counts-analyze-light-1440.png)

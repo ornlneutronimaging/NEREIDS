@@ -500,12 +500,7 @@ impl _Dataset {
                     })?
                     .map_err(error)?;
                 warn_fit(py, &result.provenance)?;
-                let fields = record(py, &result)?;
-                fields.set_item(
-                    "_reduced",
-                    result.statistic.reduced(result.degrees_of_freedom),
-                )?;
-                fields.into_py_any(py)
+                fit_record(py, &result)?.into_py_any(py)
             }
             "calibrate" => {
                 let result = py
@@ -556,7 +551,7 @@ impl _Dataset {
                 let d = planes(py, &map)?;
                 d.set_item(
                     "region_fit",
-                    fit.as_ref().map(|f| record(py, f)).transpose()?,
+                    fit.as_ref().map(|f| fit_record(py, f)).transpose()?,
                 )?;
                 d.set_item("held_nuisance", held)?;
                 d.set_item(
@@ -651,6 +646,14 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     Ok(d)
 }
 
+fn fit_record<'py>(py: Python<'py>, fit: &analysis::FitReport) -> PyResult<Bound<'py, PyDict>> {
+    let d = record(py, fit)?;
+    let grid = analysis::fitted_energies(fit).map_err(error)?;
+    d.set_item("energies_ev", grid.to_pyarray(py))?;
+    d.set_item("_reduced", fit.statistic.reduced(fit.degrees_of_freedom))?;
+    Ok(d)
+}
+
 fn pack(flags: impl ExactSizeIterator<Item = bool>) -> Vec<u8> {
     let n = flags.len();
     let mut bits = Vec::new();
@@ -708,7 +711,7 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        record(py, &report)
+        fit_record(py, &report)
     }
 }
 

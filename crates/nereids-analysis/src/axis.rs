@@ -87,7 +87,7 @@ pub fn display_energies(axis: &crate::Axis, scale: EnergyScale) -> Result<Vec<f6
     Ok(fit_axis(axis, scale, scale, &[], None)?.energies)
 }
 
-/// Residual energies in eV on the fitted scale, with NaN at or before light arrival.
+/// Bin energies for choosing the fit window, before any fitted change to the scale.
 pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisError> {
     let scale = energy_scale(source.geometry, false)?;
     let Some(c) = &source.calibration else {
@@ -98,6 +98,34 @@ pub fn result_energies(source: &crate::Provenance) -> Result<Vec<f64>, AnalysisE
         flight_path_m: c.flight_path_m,
     };
     calibrated_energies(&source.axis, scale, measured)
+}
+
+/// Energies of the fitted spectrum in acquisition order, with NaN before light arrival.
+pub fn fitted_energies(report: &crate::FitReport) -> Result<Vec<f64>, AnalysisError> {
+    use crate::EstimateRole::{FlightPath, TimeOrigin};
+    let p = &report.provenance;
+    let scale = energy_scale(p.geometry, false)?;
+    let mut measured = scale;
+    if let Some(c) = report
+        .fitted_calibration
+        .as_ref()
+        .or(p.calibration.as_ref())
+    {
+        measured.t0_us = c.time_zero_us;
+        measured.flight_path_m = c.flight_path_m;
+    }
+    for (role, value) in [
+        (TimeOrigin, &mut measured.t0_us),
+        (FlightPath, &mut measured.flight_path_m),
+    ] {
+        if let Some(e) = report
+            .estimate(role)
+            .filter(|e| e.bound != crate::Bound::Fixed)
+        {
+            *value = e.value;
+        }
+    }
+    calibrated_energies(&p.axis, scale, measured)
 }
 
 /// Calibrated energies in eV, with NaN for bins at or before light arrival.

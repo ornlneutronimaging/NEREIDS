@@ -208,16 +208,21 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .map_or(state.fit_energy_range, |r| {
             r.provenance.settings.spectrum.energy_range_ev
         });
-    let Some((x_values, x_label)) = design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
-        axis: state.analyze_spectrum_axis,
-        energies,
-        spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
-        spectrum_unit: state.axis.unit,
-        spectrum_kind: state.axis.kind,
-        flight_path_m: state.fit_geometry().flight_path_m.unwrap_or_default(),
-        delay_us: state.fit_geometry().time_zero_us.unwrap_or(f64::NAN),
-        n_tof,
-    }) else {
+    let geometry = report
+        .filter(|_| results)
+        .map_or_else(|| state.fit_geometry(), |r| r.provenance.geometry);
+    let Some((mut x_values, x_label)) =
+        design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
+            axis: state.analyze_spectrum_axis,
+            energies,
+            spectrum_values: state.spectrum_values().map(|v| v.as_slice()),
+            spectrum_unit: state.axis.unit,
+            spectrum_kind: state.axis.kind,
+            flight_path_m: geometry.flight_path_m.unwrap_or_default(),
+            delay_us: geometry.time_zero_us.unwrap_or(f64::NAN),
+            n_tof,
+        })
+    else {
         if let Some(reason) = state.fit_path_requirement() {
             ui.label(reason);
         } else {
@@ -305,6 +310,21 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             (data.plot_values(), vec![])
         }
     };
+    // Select the same detector bins as the fit, then plot them at their fitted energies.
+    let mut shifted = false;
+    if x_label == q::ENERGY_AXIS
+        && let Some(r) = report
+    {
+        let Ok(grid) = nereids_analysis::fitted_energies(r) else {
+            ui.label(q::AXIS_UNAVAILABLE);
+            return;
+        };
+        shifted = grid
+            .iter()
+            .zip(&x_values)
+            .any(|(a, b)| a.to_bits() != b.to_bits());
+        x_values = grid;
+    }
     let palette = crate::theme::ThemeColors::from_ctx(ui.ctx());
     #[cfg(test)]
     ui.data_mut(|d| {
@@ -357,7 +377,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !bounds.is_finite() {
             return None;
         }
-        if x_label == q::ENERGY_AXIS {
+        if x_label == q::ENERGY_AXIS && !shifted {
             bounds.extend_with_x(lo);
             bounds.extend_with_x(hi);
         }

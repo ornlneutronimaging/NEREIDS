@@ -379,6 +379,7 @@ def _process_single_spectrum(base, manifest, output_dir, notes=None):
     args, names, data_path, *_ = _inputs(base, manifest, False, notes=notes)
     result = fit(*args)
     energies, observed = _fit_observations(args)
+    energies = np.where(np.isfinite(energies), result.energies_ev, np.nan)
     if output_dir is None:
         return {"warnings": getattr(result.provenance, "warnings", [])}
     densities = result.estimates[:len(names)]

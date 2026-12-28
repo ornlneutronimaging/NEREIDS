@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Spectra and residuals use the fitted time origin and flight path. The same
+  energies are available in `fit.json`, Python fit reports and single-spectrum
+  MCP archives. The fit window selects the original detector bins.
 - Map pixel curves and residuals require the original nuclear evaluations.
   Older projects without digests show a warning. Replaying a pixel with
   observations checks its fit statistic against the saved value.

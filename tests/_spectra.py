@@ -81,6 +81,33 @@ def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
 def check_ratio_warning(reference):
     import pytest
     items, t, y, _ = reference
+    from scripts.reference_flight import energy_at
+    for mode in ("fit", "map"):
+        data = y if mode == "fit" else y[:, None, None]
+        args = transmission(mode, t + 2, data, np.full_like(data, .001), items,
+                            family="none", temperature_k=0., fix_densities=True,
+                            t0_us=(2.01, 1.8, 2.2), flight_path_m=(10.001, 9.9, 10.1),
+                            normalization=[1., 0., 0.], fit_energy_range=(45.66, 55.56),
+                            excluded=(np.arange(t.size) == 3).tolist())
+        report = analysis.fit(*args) if mode == "fit" else analysis.map(*args).pixel(0, 0, args[0])
+        origin = estimate(report, "time origin").value
+        length = estimate(report, "flight path").value
+        np.testing.assert_allclose(report.energies_ev, energy_at(t + 2 - origin, length), rtol=1e-11)
+        np.testing.assert_array_equal(np.flatnonzero(np.isnan(report.predicted)), [0, 3])
+        assert abs(origin - 2) < 1e-5 and report.energies_ev[-1] < 45.66
+        if mode == "fit":
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from unittest.mock import patch
+            from nereids.mcp import workflow
+            with TemporaryDirectory() as directory, patch.object(
+                    workflow, "_inputs", return_value=(args[:5], ["Fe-56"], "sample")):
+                saved = workflow._process_single_spectrum(None, None, Path(directory))
+                with np.load(saved["output_npz"]) as archive:
+                    expected = report.energies_ev.copy()
+                    expected[[0, 3]] = np.nan
+                    np.testing.assert_allclose(archive["energies_ev"], expected)
+                    np.testing.assert_allclose(saved["energy_range_ev"], [expected[-1], expected[1]])
     times, values = t[:4], y[:4]
     settings = dict(family="none", normalization=[1., 0., 0.], temperature_k=0., t0_us=0., flight_path_m=10.)
     def fit(sn):

@@ -2,7 +2,6 @@ use super::{analyze, landing, result_widgets};
 use crate::quantity as q;
 use crate::state::{AppState, Colormap};
 use crate::widgets::{design, image_view};
-use egui_plot::Line;
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
@@ -249,7 +248,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     q::NUMBER.value(rms)
                 ));
             }
-            let Ok(energies) = nereids_analysis::result_energies(&report.provenance) else {
+            let Ok(energies) = nereids_analysis::fitted_energies(&report) else {
                 ui.label(q::AXIS_UNAVAILABLE);
                 return;
             };
@@ -257,10 +256,15 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 ui.label(q::RESIDUAL_LENGTH);
                 return;
             }
-            let points: Vec<[f64; 2]> = energies
-                .into_iter()
-                .zip(&residuals.values)
-                .filter_map(|(energy, v)| Some([energy, (*v)?]))
+            let values: Vec<_> = residuals
+                .values
+                .iter()
+                .map(|v| v.unwrap_or(f64::NAN))
+                .collect();
+            let points: Vec<_> = energies
+                .iter()
+                .zip(&values)
+                .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
                 .collect();
             if state.expert
                 && let Some(max) = residuals.max_abs
@@ -299,9 +303,15 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                             egui_plot::HLine::new(q::Series::Zero.name(), 0.).color(zero),
                             q::Series::Zero.style(),
                         ));
-                        plot.line(
-                            Line::new(q::Series::Residual.name(), points).color(palette.accent),
-                        );
+                        for line in design::build_fit_lines(
+                            palette.accent,
+                            &energies,
+                            &values,
+                            1.,
+                            q::Series::Residual,
+                        ) {
+                            plot.add(line);
+                        }
                     })
             });
         } else {
@@ -376,6 +386,7 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
     if let Some(v) = omitted {
         ui.label(format!("Maximum omitted pulse fraction   {v:.6e}"));
     }
+    ui.label("Starting values");
     for (quantity, value) in [
         (q::PATH, p.geometry.flight_path_m),
         (q::ORIGIN, p.geometry.time_zero_us),

@@ -222,6 +222,7 @@ pixel = a.Selection.pixel(0, 0)
 observed = a.spectrum(data, pixel)
 report = a.fit(data, pixel, materials, settings)
 prediction = report.predicted
+fit_energies = report.energies_ev
 record = report.as_dict()
 print(report.estimates[0].value)  # 0.001 atoms/barn
 ```

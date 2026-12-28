@@ -267,10 +267,11 @@ For `density_map` or `spatial_map`, it writes:
 - `nereids_density_map.npz`
 - `nereids_mcp_result.json`
 
-The NPZ array `energies_ev` uses the fit energy scale in acquisition order.
-The calibration sets this scale when supplied. Otherwise the measurement
-geometry sets it. Excluded bins have NaN energy in single spectra, counts
-maps and transmission maps. In transmission maps, a bin used by any selected
+The NPZ array `energies_ev` follows acquisition order. A single spectrum
+uses the fitted time origin and flight path. A map uses the shared starting
+scale from the calibration or measurement. Fitted geometry can vary by pixel.
+Excluded bins have NaN energy in single spectra, counts maps and transmission
+maps. In transmission maps, a bin used by any selected
 pixel keeps its energy. The JSON field `results.energy_range_ev` spans
 retained bins. In single-spectrum exports, excluded observations also have
 NaN `transmission` and infinite `uncertainty`.

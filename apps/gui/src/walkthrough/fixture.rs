@@ -19,6 +19,25 @@ pub(super) fn edge(i: usize) -> f64 {
     221. + i as f64 * 0.25
 }
 
+pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::AppState, f64) {
+    let mut s = crate::jobs::snapshot(source)();
+    let fit = s.pixel_fit_result.as_mut().unwrap();
+    let r = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+    for (name, value) in [("time origin", 2.), ("flight path", 10.1)] {
+        let e = r.estimates.iter_mut().find(|e| e.name == name).unwrap();
+        e.bound = nereids_analysis::Bound::Free;
+        e.value = value;
+    }
+    (
+        s,
+        nereids_core::units::EnergyScale {
+            t0_us: 2.,
+            flight_path_m: 10.1,
+        }
+        .energy_ev(405.),
+    )
+}
+
 pub(crate) fn reference_energy(path: f64, time: f64) -> f64 {
     let beta = path * 1e6 / 299_792_458. / time;
     939_565_420.520_388_7 * (-0.5 * (-beta * beta).ln_1p()).exp_m1()

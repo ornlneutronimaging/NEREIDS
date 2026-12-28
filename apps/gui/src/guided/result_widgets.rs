@@ -416,14 +416,13 @@ fn export_fit(
     progress: &crate::jobs::Progress,
 ) -> std::io::Result<String> {
     let file = stage.join(name);
-    let data = if report.provenance.calibration.is_some() {
-        let mut fields = serde_json::to_value(report)?;
+    let mut fields = serde_json::to_value(report)?;
+    if report.provenance.calibration.is_some() {
         fields["calibration_note"] = nereids_analysis::CALIBRATION_NOTE.into();
-        serde_json::to_vec_pretty(&fields)?
-    } else {
-        serde_json::to_vec_pretty(report)?
-    };
-    std::fs::write(&file, data)?;
+    }
+    let energies = nereids_analysis::fitted_energies(report).map_err(std::io::Error::other)?;
+    fields["energies_ev"] = serde_json::to_value(energies)?;
+    std::fs::write(&file, serde_json::to_vec_pretty(&fields)?)?;
     progress.publish().map_err(std::io::Error::other)?;
     publish_files(dir, &[file], |src, dst| std::fs::rename(src, dst))?;
     Ok(format!("Exported {name} to {}", dir.display()))

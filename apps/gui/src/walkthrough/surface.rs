@@ -127,6 +127,8 @@ fn check_export(gui: &Gui, bytes: &[u8]) {
         exported["provenance"]["endf_library"],
         crate::widgets::design::library_name(gui.state().state.endf_library)
     );
+    let grid = nereids_analysis::fitted_energies(fit).unwrap();
+    assert_eq!(exported["energies_ev"], serde_json::json!(grid));
     let estimates = exported["estimates"].as_array().unwrap();
     assert!(!fit.provenance.settings.spectrum.groups.is_empty());
     for group in &fit.provenance.settings.spectrum.groups {
