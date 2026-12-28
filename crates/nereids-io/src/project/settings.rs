@@ -1,6 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{IoError, ProjectSnapshot, hdf5_err, read_str_attr};
+use super::{EmbeddedData, IoError, ProjectSnapshot, hdf5_err, read_str_attr};
 
 pub use crate::settings::*;
 
@@ -205,10 +205,13 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         validate_edges(&edges)?;
         snap.measured_edges_us = Some(edges);
     }
-    validate(snap)
+    validate(snap, snap.embedded_data().as_ref())
 }
 
-pub(super) fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn validate(
+    snap: &ProjectSnapshot,
+    embedded: Option<&EmbeddedData<'_>>,
+) -> Result<(), IoError> {
     for settings in [&snap.transmission, &snap.counts] {
         settings
             .validate()
@@ -217,14 +220,14 @@ pub(super) fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
     if let Some(edges) = &snap.measured_edges_us {
         validate_edges(edges)?;
         let n = edges.len() - 1;
-        if snap
-            .sample_data
+        if embedded.is_some_and(|data| {
+            [data.sample, data.open_beam]
+                .into_iter()
+                .flatten()
+                .any(|v| v.dim().0 != n)
+        }) || [&snap.counts.spectrum, &snap.transmission.spectrum]
             .iter()
-            .chain(&snap.open_beam_data)
-            .any(|v| v.dim().0 != n)
-            || [&snap.counts.spectrum, &snap.transmission.spectrum]
-                .iter()
-                .any(|s| !s.excluded.is_empty() && s.excluded.len() != n)
+            .any(|s| !s.excluded.is_empty() && s.excluded.len() != n)
             || snap
                 .counts
                 .background_shapes

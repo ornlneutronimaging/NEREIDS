@@ -244,6 +244,14 @@ pub struct ProjectMember {
 }
 
 impl ProjectSnapshot {
+    fn embedded_data(&self) -> Option<EmbeddedData<'_>> {
+        (self.data_mode == "embedded").then_some(EmbeddedData {
+            sample: self.sample_data.as_deref(),
+            open_beam: self.open_beam_data.as_deref(),
+            spectrum: self.spectrum_values.as_deref(),
+        })
+    }
+
     pub fn isotope_compositions(&self) -> Result<Vec<Vec<ProjectMember>>, IoError> {
         let n = self.isotope_z.len();
         let m = self.isotope_group_z.len();
@@ -448,12 +456,7 @@ pub fn estimate_embedded_size(
 
 /// Write a project snapshot to an HDF5 file at `path`.
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
-    let embedded = (snap.data_mode == "embedded").then_some(EmbeddedData {
-        sample: snap.sample_data.as_deref(),
-        open_beam: snap.open_beam_data.as_deref(),
-        spectrum: snap.spectrum_values.as_deref(),
-    });
-    save_project_with_data(path, snap, embedded.as_ref())
+    save_project_with_data(path, snap, snap.embedded_data().as_ref())
 }
 
 /// Write a project snapshot with optional embedded raw data.
@@ -467,6 +470,7 @@ pub fn save_project_with_data(
     embedded: Option<&EmbeddedData<'_>>,
 ) -> Result<(), IoError> {
     snap.isotope_compositions()?;
+    settings::validate(snap, embedded)?;
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -487,11 +491,10 @@ pub fn save_project_with_data(
     let tmp = builder.tempfile_in(dir).map_err(IoError::Destination)?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
-    let mut cubes = CubeWriter::new(snap, embedded)?;
+    let mut cubes = CubeWriter::new(snap, embedded, path)?;
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded, &mut cubes)?;
-    settings::validate(snap)?;
     write_intermediate(&file, snap, &mut cubes)?;
     write_results(&file, snap)?;
     settings::write_document(&file, snap, embedded.and_then(|e| e.spectrum))?;

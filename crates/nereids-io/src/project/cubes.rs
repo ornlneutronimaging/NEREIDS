@@ -18,6 +18,7 @@ impl<'a> CubeWriter<'a> {
     pub(super) fn new(
         snap: &'a ProjectSnapshot,
         embedded: Option<&EmbeddedData<'_>>,
+        target: &Path,
     ) -> Result<Self, IoError> {
         let total = [
             embedded.and_then(|d| d.sample),
@@ -31,7 +32,11 @@ impl<'a> CubeWriter<'a> {
         .sum();
 
         let mut writer = Self {
-            source: snap.project_path.as_deref(),
+            // Compare paths before touching a possibly disconnected source volume.
+            source: snap.project_path.as_deref().filter(|source| {
+                source.parent() == target.parent()
+                    && source.symlink_metadata().is_ok_and(|m| m.is_file())
+            }),
             total,
             done: 0,
             progress: snap.save_progress.as_deref(),
@@ -54,6 +59,9 @@ impl<'a> CubeWriter<'a> {
     fn reusable(&self, path: &str, array: &Array3<f64>) -> Option<(hdf5::Dataset, usize)> {
         let file = hdf5::File::open(self.source?).ok()?;
         let ds = file.dataset(path).ok()?;
+        if !ds.dtype().ok()?.is::<f64>() || ds.shape() != array.shape() {
+            return None;
+        }
         let [Filter::Deflate(level)] = ds.filters()[..] else {
             return None;
         };
@@ -61,9 +69,7 @@ impl<'a> CubeWriter<'a> {
             return None;
         };
         let (n, height, width) = array.dim();
-        if !ds.dtype().ok()?.is::<f64>()
-            || ds.shape() != array.shape()
-            || (rows, cols) != (height, width)
+        if (rows, cols) != (height, width)
             || ds.space().ok()?.maxdims() != [Some(n), Some(rows), Some(cols)]
             || !ds.dcpl().ok()?.chunk_opts()?.is_empty()
             || !((level == 3 && frames == batch_size(array))

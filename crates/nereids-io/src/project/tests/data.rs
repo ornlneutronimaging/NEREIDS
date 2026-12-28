@@ -32,8 +32,23 @@ fn test_roundtrip_embedded_full() {
         open_beam: Some(&ob),
         spectrum: Some(&spectrum),
     };
-    let loaded = roundtrip(&snap, Some(&emb));
-
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("counts.h5");
+    save_project(&path, &snap).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let short = Array3::zeros((3, 2, 3));
+    for (sample, beam) in [(&short, &ob), (&sample, &short)] {
+        let invalid = EmbeddedData {
+            sample: Some(sample),
+            open_beam: Some(beam),
+            spectrum: Some(&spectrum),
+        };
+        let error = save_project_with_data(&path, &snap, Some(&invalid)).unwrap_err();
+        assert!(error.to_string().contains("bin_edges_us"));
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    save_project_with_data(&path, &snap, Some(&emb)).unwrap();
+    let loaded = read_project(&path, |_| unreachable!()).unwrap();
     assert_eq!(loaded.data_mode, "embedded");
     assert_eq!(*loaded.sample_data.unwrap(), sample);
     assert_eq!(*loaded.open_beam_data.unwrap(), ob);
@@ -519,13 +534,6 @@ fn resave_cubes() {
             expected.normalized_uncertainty
         );
     };
-    snap.open_beam_data = Some(cube(18.));
-    save_project(&second, &snap).unwrap();
-    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
-    save_project(&second, &s).unwrap();
-    check(&second, &s);
-    assert_eq!(std::fs::read(&first).unwrap(), original);
-    s.project_path = Some(second.clone());
     let copied = || {
         hdf5::File::open(&second)
             .unwrap()
@@ -536,6 +544,26 @@ fn resave_cubes() {
             .size
             == literal.len() as u64
     };
+    let other = dir.path().join("elsewhere");
+    std::fs::create_dir(&other).unwrap();
+    let remote = other.join("remote.h5");
+    std::fs::write(&remote, &original).unwrap();
+    save_project(&second, &read(&remote)).unwrap();
+    assert!(!copied());
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link.h5");
+        std::os::unix::fs::symlink(&remote, &link).unwrap();
+        save_project(&second, &read(&link)).unwrap();
+        assert!(!copied());
+    }
+    snap.open_beam_data = Some(cube(18.));
+    save_project(&second, &snap).unwrap();
+    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
+    save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    s.project_path = Some(second.clone());
     assert!(copied());
     s.normalized = Some(cube(0.75));
     s.normalized_uncertainty = Some(cube(0.2));
@@ -698,6 +726,27 @@ fn resave_cubes() {
         literal_chunk(&last).len() as u64
     );
     drop(ds);
+
+    let values = Array3::from_shape_fn((257, 33, 32), |(t, y, x)| (t + y + x) as f64);
+    let prefix = literal_chunk(&values.as_slice().unwrap()[..256 * 33 * 32]);
+    snap.open_beam_data = Some(Arc::new(values));
+    save_project(&first, &snap).unwrap();
+    let large = read(&first);
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        let ds = f
+            .new_dataset::<f64>()
+            .shape((257, 33, 32))
+            .chunk((256, 33, 32))
+            .deflate(4)
+            .create(beam)
+            .unwrap();
+        // The first chunk spans two decode blocks. The final chunk is missing.
+        replace_chunk(&ds, 0, 0, &prefix);
+    }
+    resave(&large);
+    assert_eq!(stored(), prefix.len() as u64);
 
     #[derive(Debug)]
     struct MoveSource(std::path::PathBuf);
