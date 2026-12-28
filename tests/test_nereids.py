@@ -583,6 +583,42 @@ def test_forward_model(iron):
     np.testing.assert_allclose(nr.forward_model(E, [(iron, .00015)], temperature_k=0., resolution="none"),
                                np.exp(-.00015 * slbw(E)), rtol=1e-6)
 
+    energies = np.array([11.75, 12.5, 13.25])
+    expected = np.exp(-.00015 * slbw(energies))
+    for path, origin, missing in [(2., None, "t0_us"), (None, 2., "flight_path_m"),
+                                  (2., 0., None), (1., None, None), (None, 0., None), (None, None, None)]:
+        data = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=energies,
+                                           flight_path_m=path, t0_us=origin)
+        settings = engine.defaults.fit(data, [iron])
+        settings.instrument = "None"
+        settings.spectrum.temperature = engine.Param.fixed(0.)
+        settings.spectrum.groups[0].density = engine.Param.fixed(.00015)
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings), expected, rtol=1e-6)
+        if path is not None:
+            settings.flight_path_m = engine.Param.fixed(path)
+        if origin is not None:
+            settings.time_zero_us = engine.Param.fixed(origin)
+        if missing:
+            with pytest.raises(nr.AnalysisError, match=f"Supply {missing}"):
+                engine.predict_bins(data, [iron], settings)
+        else:
+            np.testing.assert_allclose(engine.predict_bins(data, [iron], settings), expected, rtol=1e-6)
+
+    beam = np.full(3, 100.)
+    fixed = engine.Param.fixed
+    for path, origin in [(2., None), (None, 2.)]:
+        data = engine.Dataset(beam, open_beam=beam, exposure_ratio=1., energy_edges_ev=[14., 13., 12., 11.],
+                              flight_path_m=path, t0_us=origin)
+        settings = engine.defaults.fit(data, [iron])
+        settings.instrument = "None"
+        settings.spectrum.temperature = fixed(0.)
+        settings.spectrum.groups[0].density = fixed(0.)
+        settings.spectrum.normalization = [fixed(1.), fixed(0.), fixed(0.)]
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings, beam), [beam, beam])
+        settings.flight_path_m = fixed(path) if path is not None else None
+        settings.time_zero_us = fixed(origin) if origin is not None else None
+        np.testing.assert_allclose(engine.predict_bins(data, [iron], settings, beam), [beam, beam])
+
 
 def test_beer_lambert():
     np.testing.assert_allclose(nr.beer_lambert(np.array([0., 2., 10.]), .1), np.exp([0., -.2, -1.]))
@@ -605,7 +641,36 @@ def tabulated(tmp_path):
     return nr.load_resolution(str(table), 10.)
 
 
-def test_load_resolution(tabulated):
+def test_load_resolution(tabulated, iron):
+    observations = np.ones(3)
+    dataset = engine.Dataset.transmission(observations, np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
+    assert observations.flags.writeable and np.shares_memory(observations, dataset.values)
+    settings = engine.defaults.fit(dataset, [iron])
+    settings.instrument = engine.measured_response(tabulated)
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.geometry.flight_path_m = 10.
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.exposure_ratio = 5.
+    for field in (dataset.values, dataset.sigma, dataset.axis.values, dataset.energies_ev):
+        with pytest.raises(ValueError, match="read-only"):
+            field.flat[0] = 1.
+    with pytest.raises(nr.AnalysisError, match="dataset.*10.1.*resolution.*10.0"):
+        engine.predict_bins(dataset, [iron], settings)
+
+    rounded = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E,
+                                          flight_path_m=float(np.float32(10.1)), t0_us=1000.)
+    settings.instrument = "None"
+    settings.spectrum.temperature = engine.Param.fixed(0.)
+    settings.flight_path_m = engine.Param.fixed(10.1)
+    assert np.isfinite(engine.predict_bins(rounded, [iron], settings)).all()
+    settings.time_zero_us = engine.Param.fixed(1000.0005)
+    with pytest.raises(nr.AnalysisError, match="dataset time origin"):
+        engine.predict_bins(rounded, [iron], settings)
+    settings.time_zero_us = engine.Param.fixed(1000.)
+    settings.flight_path_m = engine.Param.fixed(10.10002)
+    with pytest.raises(nr.AnalysisError, match="dataset flight path"):
+        engine.predict_bins(rounded, [iron], settings)
+
     assert tabulated.n_energies == 2
     assert tabulated.energy_range == pytest.approx([50., 100.])
 
@@ -690,6 +755,8 @@ def test_normalize():
     assert inspect.signature(nr.normalize).parameters["dark_scales"].default == (1., 1.)
     sample = np.array([[[20., 40.]], [[60., 80.]]])
     beam = np.full_like(sample, 100.)
+    with pytest.raises(nr.AnalysisError, match="proton charges"):
+        nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges="12")
     for invalid in (0., -1., np.nan):
         with pytest.raises(nr.AnalysisError, match="sample proton charge"):
             nr.normalize(sample, beam, invalid, 1.)
@@ -697,8 +764,10 @@ def test_normalize():
         ratio = charges[0] / charges[1]
         measured, _ = nr.normalize(sample, beam, *charges)
         np.testing.assert_allclose(measured, sample / beam / ratio)
-        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=charges,
-                                          detect_pixels=False)
+        pair = [np.array(charge) for charge in charges]
+        data = nr.analysis.Dataset.counts(sample, beam, [1., 2., 3.], proton_charges=pair, detect_pixels=False)
+        pair[0][...] = 0.
+        assert data.proton_charges == charges and all(type(c) is float for c in data.proton_charges)
         pixel = nr.analysis.spectrum(data, nr.analysis.Selection.pixel(0, 0))
         assert pixel.exposure_source == "charges"
         np.testing.assert_allclose(pixel.values, sample[:, 0, 0] / 100 / ratio)

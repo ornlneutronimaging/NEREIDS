@@ -14,6 +14,7 @@ If you have unsaved work or a running job, closing the window or choosing
 **Quit** on a Mac opens **Close project?** Choose **Cancel** to keep working.
 Changing a setting back still counts as an edit until you save. If you edit
 while saving, the window stays open so you can save those changes too.
+The status bar and **Close project?** show the percentage of image data saved.
 If the question interrupts logout or shutdown, start it again after closing
 NEREIDS. Save before logging out on Linux, where the desktop may end the
 session without asking applications to close.
@@ -105,6 +106,8 @@ appears again when the desktop next saves a session.
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 The ratio takes precedence. Enter **1** for this equal-exposure example.
 Choose **Normalize**. **Processing history** records the sample-to-open-beam ratio.
+You can keep working while **Calculating spectrum** is shown. If you change
+the exposure, run **Normalize** again to enable **Analyze**.
 Inspect the transmission preview and move the time-bin
 slider to check another frame. If you supplied transmission directly, use
 **Prepare transmission**. Check the masked-pixel count before continuing.
@@ -134,7 +137,9 @@ The screenshot shows 293.6 K. Leave the temperature fixed or select
 **Fit free-gas effective temperature** to use it as a starting value. Use **Limit fit window** to
 restrict the energy interval. Analyze opens on the current window and Results on
 the saved one. Choose **Full range** for the entire axis and **Fit window**
-to return. Each page keeps its horizontal zoom across pixels. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
+to return. With **Fit energy scale** on, the same detector bins appear at their
+fitted energies alongside the curve and in the residual plot. The fit window
+selects bins on the starting scale. Each page keeps its horizontal zoom across pixels. Choose **Fit pixel** or press Cmd/Ctrl + Enter.
 Esc cancels a running job.
 
 ![Analyze with a selected pixel, density controls and measured counts](images/counts-analyze-light-1440.png)
@@ -172,6 +177,9 @@ Fe-56 averages about 0.00025 atoms/barn on the left and 0.00065 on the right.
 Choose **Fit status** and select a pixel to read its status. **Summary**
 reports convergence across the detector. While the pixel report loads, **Fit** shows
 current data only. After cancellation, select the pixel again to retry.
+If nuclear data differ from the saved fit, the map, densities and fit quality
+remain available. Load the original evaluation and select the pixel again,
+or refit the map. A warning marks curves whose evaluations cannot be checked.
 The status bar names the step and the reason for a warning.
 
 ![Density map and the spectrum of the inspected pixel](images/counts-map-light-1440.png)

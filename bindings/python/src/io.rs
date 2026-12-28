@@ -344,6 +344,7 @@ struct PyNexusData {
     tof_axis_kind: &'static str,
     /// Flight path in metres from file metadata, if present.
     flight_path_m: Option<f64>,
+    _flight_paths: Vec<(String, f64)>,
     /// Detector mask with true for dead pixels.
     dead_pixels: Option<Py<PyArray2<bool>>>,
     /// Number of rotation angles summed (1 for single-angle data).
@@ -761,6 +762,7 @@ fn nexus_data_to_py(
         tof_centers_us,
         tof_axis_kind: if edges { "edges" } else { "centers" },
         flight_path_m: data.flight_path_m,
+        _flight_paths: data.flight_paths,
         dead_pixels: data
             .dead_pixels
             .map(|dp| PyArray2::from_owned_array(py, dp).unbind()),

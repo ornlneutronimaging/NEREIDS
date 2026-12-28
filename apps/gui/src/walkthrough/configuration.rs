@@ -1,4 +1,6 @@
 use super::*;
+mod close;
+mod preview;
 
 pub(super) fn endf_warning(gui: &mut Gui) {
     let mut warnings = Vec::new();
@@ -133,6 +135,22 @@ pub(super) fn configure(gui: &mut Gui) {
     ));
 }
 
+pub(super) fn fresh_pair(gui: &mut Gui) {
+    number(gui, "Sample charge", 1.);
+    number(gui, "Open beam charge", 1.);
+    assert!(gui.query_by_label_contains("Exposure changed.").is_none());
+    let mut s = crate::jobs::snapshot(&gui.state().state)();
+    assert!(s.exposure().is_ok() && s.geometry.flight_path_m.is_some());
+    let reason = |s: &crate::state::AppState| crate::guided::blocked(s, GuidedStep::Analyze);
+    assert_eq!(reason(&s), Some("Normalize the data first."));
+    s.axis.unit = nereids_analysis::SpectrumUnit::EnergyEv;
+    crate::guided::normalize::beamline_changed(&mut s);
+    assert_eq!(reason(&s), Some("Normalize the data first."));
+    press(gui, "Normalize");
+    super::zoom::file_path(&gui.state().state);
+    preview::fixed_ratio(gui);
+}
+
 pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     use crate::guided::analyze::Selection;
     let original = s.rois.clone();
@@ -155,17 +173,43 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
         let disabled = |label: &str| page.get_by_label(label).accesskit_node().is_disabled();
         assert!(disabled("Refit region"));
+        assert_eq!(page.query_all_by_label_contains("Shift-drag").count(), 1);
         if step == GuidedStep::Analyze {
             assert!(disabled("Fit region"));
         } else {
             page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
-    s.set_counts_charge_ratio_override(Some(2.));
+    s.target = Selection::Pixel;
+    s.guided_step = GuidedStep::Analyze;
     let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-    page.get_by_label("Normalize the data first.");
+    assert_eq!(page.query_all_by_label_contains("Shift-drag").count(), 1);
     drop(page);
+    preview::drawing(s);
     s.rois = original;
+    s.set_counts_charge_ratio_override(Some(2.));
+    let hint = "Exposure changed. Run Normalize again to enable Analyze.";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("changed.nrd.h5");
+    crate::project::on_save_project_picked(s, path.clone(), crate::state::SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    let mut opened = crate::state::AppState::default();
+    crate::project::load_project_from_path(&mut opened, &path);
+    crate::jobs::wait(&mut opened);
+    for state in [&mut *s, &mut opened] {
+        let reason = crate::guided::blocked(state, GuidedStep::Analyze);
+        assert_eq!(reason, Some(hint));
+        for step in [GuidedStep::Normalize, GuidedStep::Results] {
+            state.guided_step = step;
+            let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, state));
+            page.get_by_label(hint);
+            assert!(
+                page.query_by_label_contains("changed since this fit")
+                    .is_none()
+            );
+        }
+    }
+    preview::export(&mut opened);
 }
 
 pub(super) fn map_disabled(gui: &Gui, expected: bool) {
@@ -456,10 +500,13 @@ pub(super) fn undo_checkbox(gui: &mut Gui) {
     assert_eq!(gui.state().state.fit_energy_range, Some(original));
 }
 
-fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
+fn hold_job(
+    s: &mut crate::state::AppState,
+    op: crate::notice::Operation,
+) -> std::sync::mpsc::Sender<()> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (started, ready) = std::sync::mpsc::channel();
-    crate::jobs::start(s, crate::notice::Operation::Save, move |_| {
+    crate::jobs::start(s, op, move |_| {
         started.send(()).unwrap();
         let _ = rx.recv_timeout(Duration::from_secs(2));
     });
@@ -468,13 +515,56 @@ fn hold_save(s: &mut crate::state::AppState) -> std::sync::mpsc::Sender<()> {
 }
 
 pub(super) fn save_questions() {
-    use crate::{edits::Confirm, jobs, notice::Operation::Export};
+    use crate::{
+        edits::Confirm,
+        jobs,
+        notice::Operation::{Export, Fetch, Save},
+    };
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
+    close::after_export(&path);
     pick(&mut gui, "Open project", &path);
     let s = &mut gui.state_mut().state;
-    let tx = hold_save(s);
+    s.unsaved = true;
+    s.pause_publish = true;
+    jobs::start(s, crate::notice::Operation::Normalize, |_| {});
+    s.confirm = Some(Confirm::Close);
+    gui.run_steps(3);
+    gui.query_all(By::new().role(Role::Button).label("Save"))
+        .last()
+        .unwrap()
+        .click();
+    gui.run_steps(3);
+    assert!(
+        gui.query_all(By::new().role(Role::Button).label("Cancel"))
+            .last()
+            .unwrap()
+            .is_focused()
+    );
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(s.confirm.is_none() && s.unsaved && !s.allow_close && s.job.is_some());
+    s.pause_publish = false;
+    assert!(jobs::cancel(s));
+    jobs::wait(s);
+    let tx = hold_job(s, Fetch);
+    s.progress.publish().unwrap();
+    s.confirm = Some(Confirm::Close);
+    gui.run_steps(3);
+    assert!(gui.get_by_label("Discard").accesskit_node().is_disabled());
+    gui.key_press(egui::Key::Tab);
+    gui.run_steps(2);
+    tx.send(()).unwrap();
+    jobs::wait(&mut gui.state_mut().state);
+    gui.run_steps(2);
+    assert!(gui.get_by_label("Cancel").is_focused());
+    gui.key_press(egui::Key::Enter);
+    gui.run_steps(2);
+    let s = &mut gui.state_mut().state;
+    assert!(s.confirm.is_none() && s.unsaved && !s.allow_close);
+    let tx = hold_job(s, Save);
     assert!(crate::jobs::cancel(s));
     s.notices.route(crate::notice::Notice {
         operation: Some(crate::notice::Operation::Save),
@@ -499,7 +589,6 @@ pub(super) fn save_questions() {
     assert!(
         s.confirm.is_none() && s.unsaved && !s.allow_close && !s.is_saving && !s.close_after_save
     );
-
     let s = &mut gui.state_mut().state;
     let mut home = start();
     home.state_mut().state.cached_session = crate::state::SessionCache::from_state(s);
@@ -533,11 +622,13 @@ pub(super) fn save_questions() {
     number(&mut gui, "Reference free-gas effective temperature", 321.);
     let s = &mut gui.state_mut().state;
     assert!(s.unsaved);
-    let tx = hold_save(s);
+    let tx = hold_job(s, Save);
+    s.progress.update(45, 100);
     s.progress.publish().unwrap();
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Wait for the file to finish writing.");
+    assert!(gui.query_all(By::new().label("Saving 45 %")).count() >= 2);
     tx.send(()).unwrap();
     feedback::settle(&mut gui);
     let s = &mut gui.state_mut().state;
@@ -556,7 +647,7 @@ pub(super) fn save_questions() {
     s.unsaved = true;
     s.guided_step = GuidedStep::Normalize;
     s.close_after_save = true;
-    let tx = hold_save(s);
+    let tx = hold_job(s, Save);
     s.periodic_table_open = true;
     s.periodic_table_selected_z = Some(26);
     s.periodic_table_selected_isotopes.push((26, 57));
@@ -601,4 +692,109 @@ fn check_settings(s: &mut crate::state::AppState) {
         s.axis.unit => nereids_io::spectrum::SpectrumUnit::EnergyEv, s.unweighted => !s.unweighted,
         s.rois => vec![RoiSelection { y_start: 0, y_end: 0, x_start: 0, x_end: 0 }],
     }
+}
+
+pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::AppState, f64) {
+    let mut s = crate::jobs::snapshot(source)();
+    let fit = s.pixel_fit_result.as_mut().unwrap();
+    let r = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+    for (name, value) in [("time origin", 2.), ("flight path", 10.1)] {
+        let e = r.estimates.iter_mut().find(|e| e.name == name).unwrap();
+        e.bound = nereids_analysis::Bound::Free;
+        e.value = value;
+    }
+    let fitted = nereids_core::units::EnergyScale {
+        t0_us: 2.,
+        flight_path_m: 10.1,
+    };
+    let mut panel = crate::jobs::snapshot(&s)();
+    let report = |state: &mut crate::state::AppState, time| {
+        let fit = state.pixel_fit_result.as_mut().unwrap();
+        let r = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+        r.estimates
+            .iter_mut()
+            .find(|e| e.name == "time origin")
+            .unwrap()
+            .value = time;
+        let p = std::sync::Arc::make_mut(&mut r.provenance);
+        let start = nereids_core::units::EnergyScale::nominal(10.05);
+        p.calibration = Some(nereids_analysis::calibration::save(
+            &nereids_physics::calibration::Calibration::new(
+                start,
+                nereids_analysis::calibration::gaussian(10.05, 0., 0.).unwrap(),
+            ),
+        ));
+        p.settings.spectrum.energy_range_ev = Some((start.energy_ev(507.), start.energy_ev(433.)));
+    };
+    report(&mut panel, 2.);
+    panel.geometry.flight_path_m = Some(13.);
+    panel.guided_step = GuidedStep::Results;
+    let mut view = Harness::builder().build_ui_state(crate::guided::results::results_step, panel);
+    let markers = |ctx: &egui::Context| {
+        ctx.data(|d| {
+            d.get_temp::<([Option<f64>; 2], Option<nereids_analysis::Geometry>)>(egui::Id::new(
+                "spectrum markers",
+            ))
+            .unwrap()
+        })
+    };
+    let [lo, hi] = markers(&view.ctx).0.map(Option::unwrap);
+    assert!(
+        (lo - fitted.energy_ev(507.)).abs() < 1e-12 && (hi - fitted.energy_ev(433.)).abs() < 1e-12
+    );
+    let zoom = super::zoom::manual(&view.ctx, true);
+    report(view.state_mut(), 3.);
+    view.run_steps(2);
+    assert_eq!(super::zoom::bounds(&view.ctx).range_x(), zoom.range_x());
+    use std::sync::Arc;
+    let fit = view.state_mut().pixel_fit_result.as_mut().unwrap();
+    let r = Arc::make_mut(fit.report.as_mut().unwrap());
+    Arc::make_mut(&mut r.provenance)
+        .settings
+        .spectrum
+        .energy_range_ev = Some((48., 1e6));
+    view.step();
+    let time = nereids_core::units::EnergyScale::nominal(10.05).tof_us(48.);
+    let shifted = nereids_core::units::EnergyScale {
+        t0_us: 3.,
+        ..fitted
+    };
+    assert_eq!(markers(&view.ctx).0, [Some(shifted.energy_ev(time)), None]);
+    view.state_mut().analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
+    view.step();
+    let time =
+        nereids_analysis::detector_time(fitted.energy_ev(405.), markers(&view.ctx).1.unwrap())
+            .unwrap();
+    assert!((time - 406.).abs() < 1e-10);
+    view.state_mut().results_tab = 2;
+    view.step();
+    view.get_by_label_contains("Calibrated · flight path");
+    (s, fitted.energy_ev(405.))
+}
+
+pub(crate) fn replay_warning(mut s: crate::state::AppState) {
+    s.selected_pixel = Some((0, 0));
+    s.map_cursor = s.selected_pixel;
+    s.fit_input = crate::state::FitInput::NormalizedTransmission;
+    s.pixel_fit_result = None;
+    let pixel = &mut s.map_pixel_cache.get_mut().as_mut().unwrap().2;
+    let pulse = "Pulse outside the tabulated range.";
+    std::sync::Arc::make_mut(&mut std::sync::Arc::make_mut(pixel).provenance)
+        .warnings
+        .push(pulse.into());
+    std::sync::Arc::make_mut(s.spatial_result.as_mut().unwrap())
+        .warnings
+        .push(pulse.into());
+    let mut gui = start();
+    gui.state_mut().state = s;
+    for step in [GuidedStep::Results, GuidedStep::Analyze] {
+        gui.state_mut().state.guided_step = step;
+        gui.run_steps(3);
+        gui.get_by_label_contains("nuclear data for this curve cannot be checked");
+    }
+    gui.state_mut().state.show_analyze_fit_info = true;
+    gui.run_steps(3);
+    let details = gui.get_by_label("Fit Details");
+    details.get_by_label_contains("nuclear data for this curve cannot be checked");
+    assert_eq!(details.query_all_by_label_contains(pulse).count(), 1);
 }

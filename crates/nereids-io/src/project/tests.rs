@@ -56,6 +56,32 @@ fn test_save_minimal() {
     let snap = minimal_snapshot();
     save_project(&path, &snap).unwrap();
 
+    #[derive(Debug)]
+    struct RemoveStage(std::path::PathBuf);
+    impl SaveProgress for RemoveStage {
+        fn update(&self, _: usize, _: usize) -> bool {
+            false
+        }
+        fn publish(&self) -> Result<(), String> {
+            let stage = std::fs::read_dir(self.0.parent().unwrap())
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p != &self.0)
+                .unwrap();
+            std::fs::remove_file(stage).unwrap();
+            Ok(())
+        }
+    }
+    let original = std::fs::read(&path).unwrap();
+    let mut changed = snap;
+    changed.delay_us += 1.;
+    changed.save_progress = Some(Arc::new(RemoveStage(path.clone())));
+    assert!(matches!(
+        save_project(&path, &changed),
+        Err(IoError::Destination(_))
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
     let file = hdf5::File::open(&path).unwrap();
 
     assert!(file.group("meta").is_ok());
@@ -120,7 +146,7 @@ fn test_save_with_intermediate() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inter.nrd.h5");
     let mut snap = minimal_snapshot();
-    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
+    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5).into());
     snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     save_project(&path, &snap).unwrap();
 
@@ -413,7 +439,7 @@ fn test_roundtrip_with_results() {
 #[test]
 fn test_roundtrip_with_intermediate() {
     let mut snap = minimal_snapshot();
-    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
+    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5).into());
     snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     let loaded = roundtrip(&snap, None);
 

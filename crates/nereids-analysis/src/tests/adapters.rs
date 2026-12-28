@@ -12,8 +12,8 @@ pub(super) fn single_pixel(
     let mut project = load_project(copy).unwrap();
     project.transmission.instrument = Some(TransmissionInstrument::NoBroadening);
     project.counts.instrument = Some(TransmissionInstrument::NoBroadening);
-    let sample = Arc::new(project.sample_data.clone().unwrap());
-    let open = Arc::new(project.open_beam_data.clone().unwrap());
+    let sample = project.sample_data.clone().unwrap();
+    let open = project.open_beam_data.clone().unwrap();
     let edges = project.measured_edges_us.clone().unwrap();
     let d = Dataset {
         axis: Axis {

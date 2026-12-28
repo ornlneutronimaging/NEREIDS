@@ -5,6 +5,8 @@
 //! Linked projects keep measured centres or energy edges in `/data/spectrum`.
 
 mod controls;
+mod cubes;
+use cubes::CubeWriter;
 mod fields;
 mod map;
 mod reports;
@@ -27,6 +29,7 @@ use write::{
 use write_results::write_results;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use hdf5::types::VarLenUnicode;
 use ndarray::{Array2, Array3};
@@ -40,6 +43,21 @@ pub const PROJECT_SCHEMA_VERSION: &str = "2.1";
 
 /// Dataset format for the detected dead-pixel mask.
 const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
+
+/// Report logical cube bytes written and return true to cancel before publication.
+pub trait SaveProgress: std::fmt::Debug + Send + Sync {
+    fn update(&self, done: usize, total: usize) -> bool;
+
+    /// Poll during compression of a large chunk without reporting it complete.
+    fn cancelled(&self) -> bool {
+        false
+    }
+
+    /// Stop accepting cancellations immediately before the atomic replacement.
+    fn publish(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 /// Serialization-friendly snapshot of the full session state.
 ///
@@ -138,13 +156,16 @@ pub struct ProjectSnapshot {
     pub rebin_factor: u32,
     pub rebin_applied: bool,
 
-    pub sample_data: Option<Array3<f64>>,
-    pub open_beam_data: Option<Array3<f64>>,
+    pub save_progress: Option<Arc<dyn SaveProgress>>,
+    /// Optional source for byte-verified chunks, independent of the save destination.
+    pub project_path: Option<std::path::PathBuf>,
+    pub sample_data: Option<Arc<Array3<f64>>>,
+    pub open_beam_data: Option<Arc<Array3<f64>>>,
     pub spectrum_values: Option<Vec<f64>>,
 
-    pub normalized: Option<Array3<f64>>,
+    pub normalized: Option<Arc<Array3<f64>>>,
     /// Absolute per-bin uncertainty with the same shape as normalized transmission.
-    pub normalized_uncertainty: Option<Array3<f64>>,
+    pub normalized_uncertainty: Option<Arc<Array3<f64>>>,
     pub energies: Option<Vec<f64>>,
     /// Declared spatial mask with true for unusable pixels.
     pub dead_pixels: Option<Array2<bool>>,
@@ -223,6 +244,14 @@ pub struct ProjectMember {
 }
 
 impl ProjectSnapshot {
+    fn embedded_data(&self) -> Option<EmbeddedData<'_>> {
+        (self.data_mode == "embedded").then_some(EmbeddedData {
+            sample: self.sample_data.as_deref(),
+            open_beam: self.open_beam_data.as_deref(),
+            spectrum: self.spectrum_values.as_deref(),
+        })
+    }
+
     pub fn isotope_compositions(&self) -> Result<Vec<Vec<ProjectMember>>, IoError> {
         let n = self.isotope_z.len();
         let m = self.isotope_group_z.len();
@@ -341,6 +370,8 @@ impl Default for ProjectSnapshot {
             spectrum_kind: String::new(),
             rebin_factor: 0,
             rebin_applied: false,
+            save_progress: None,
+            project_path: None,
             sample_data: None,
             open_beam_data: None,
             spectrum_values: None,
@@ -425,12 +456,7 @@ pub fn estimate_embedded_size(
 
 /// Write a project snapshot to an HDF5 file at `path`.
 pub fn save_project(path: &Path, snap: &ProjectSnapshot) -> Result<(), IoError> {
-    let embedded = (snap.data_mode == "embedded").then_some(EmbeddedData {
-        sample: snap.sample_data.as_ref(),
-        open_beam: snap.open_beam_data.as_ref(),
-        spectrum: snap.spectrum_values.as_deref(),
-    });
-    save_project_with_data(path, snap, embedded.as_ref())
+    save_project_with_data(path, snap, snap.embedded_data().as_ref())
 }
 
 /// Write a project snapshot with optional embedded raw data.
@@ -444,6 +470,7 @@ pub fn save_project_with_data(
     embedded: Option<&EmbeddedData<'_>>,
 ) -> Result<(), IoError> {
     snap.isotope_compositions()?;
+    settings::validate(snap, embedded)?;
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -458,21 +485,19 @@ pub fn save_project_with_data(
                 builder.permissions(std::fs::Permissions::from_mode(0o666));
                 None
             }
-            Err(e) => return Err(hdf5_err("project permissions", e)),
+            Err(e) => return Err(IoError::Destination(e)),
         }
     };
-    let tmp = builder
-        .tempfile_in(dir)
-        .map_err(|e| hdf5_err("create project", e))?;
+    let tmp = builder.tempfile_in(dir).map_err(IoError::Destination)?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
+    let mut cubes = CubeWriter::new(snap, embedded, path)?;
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
-    write_data_links(&file, snap, embedded)?;
-    settings::validate(snap)?;
-    write_intermediate(&file, snap)?;
+    write_data_links(&file, snap, embedded, &mut cubes)?;
+    write_intermediate(&file, snap, &mut cubes)?;
     write_results(&file, snap)?;
-    settings::write_document(&file, snap)?;
+    settings::write_document(&file, snap, embedded.and_then(|e| e.spectrum))?;
     write_endf_cache(&file, snap)?;
     write_provenance(&file, snap)?;
     file.close().map_err(|e| hdf5_err("close project", e))?;
@@ -480,10 +505,13 @@ pub fn save_project_with_data(
     if let Some(permissions) = permissions {
         tmp.as_file()
             .set_permissions(permissions)
-            .map_err(|e| hdf5_err("project permissions", e))?;
+            .map_err(IoError::Destination)?;
     }
-    tmp.persist(path).map_err(|e| hdf5_err("save project", e))?;
-
+    if let Some(progress) = &snap.save_progress {
+        progress.publish().map_err(IoError::WriteError)?;
+    }
+    tmp.persist(path)
+        .map_err(|e| IoError::Destination(e.error))?;
     Ok(())
 }
 
@@ -635,6 +663,7 @@ pub fn read_project(
     read_endf_cache_into(&file, &mut snap)?;
     read_provenance_into(&file, &mut snap)?;
 
+    snap.project_path = Some(path.to_owned());
     Ok(snap)
 }
 

@@ -446,6 +446,9 @@ pub(super) fn replay(
     }
     report.provenance = crate::report::with_support(&report.provenance, result.minimum_energy_ev);
     attach_spectra(input, &data, report, None, result);
+    if observed {
+        crate::report::check_statistic(report, None)?;
+    }
     Ok(())
 }
 pub(super) fn fit(

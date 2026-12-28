@@ -575,6 +575,10 @@ mod tests {
             })
             .to_vec();
         let saved = region(&mut state);
+        crate::jobs::start(&mut state, crate::notice::Operation::Calibrate, |s| {
+            s.geometry.time_zero_us = Some(1.);
+        });
+        crate::jobs::wait(&mut state);
         let plotted = saved.plot_values();
         assert!(Arc::ptr_eq(&saved, &region(&mut state)));
         assert_eq!(plotted[0], 0.5);
@@ -595,6 +599,44 @@ mod tests {
         }));
         assert_eq!(region(&mut state).values[0], 0.3);
         check_energy_calibration(&norm);
+
+        use crate::guided::normalize::preview_spectrum;
+        let mut large = crate::jobs::snapshot(&state)();
+        large.dead_pixels = None;
+        large.energies = Some(vec![1., f64::NAN]);
+        let select = selected_region(&large);
+        for level in [0.25, 0.75] {
+            large.normalized = Some(Arc::new(NormalizedData {
+                transmission: Arc::new(ndarray::Array3::from_elem((2, 512, 512), level)),
+                uncertainty: Arc::new(ndarray::Array3::ones((2, 512, 512))),
+            }));
+            assert_eq!(
+                preview_spectrum(&large, select.clone()).unwrap_err(),
+                "Calculating spectrum"
+            );
+        }
+        let start = std::time::Instant::now();
+        let ready = loop {
+            if let Ok(data) = preview_spectrum(&large, select.clone()) {
+                break data;
+            }
+            assert!(start.elapsed().as_secs() < 1);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(ready.values[0], 0.75);
+        for _ in 0..3 {
+            assert!(Arc::ptr_eq(
+                &ready,
+                &preview_spectrum(&large, select.clone()).unwrap()
+            ));
+        }
+        assert_eq!(large.preview_spectrum.borrow().as_ref().unwrap().scans, 1);
+        large.energies.as_mut().unwrap()[0] = 1.5;
+        assert_eq!(
+            preview_spectrum(&large, select).unwrap_err(),
+            "Calculating spectrum"
+        );
+
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));
         state.proton_charge_sample = Some(2.);

@@ -310,14 +310,15 @@ xcursor-0.3.10 — Copyright (c) 2020 Samuele Esposito
 xkbcommon-dl-0.4.2 — Copyright (c) 2023 Kirill Chibisov
 xmlwriter-0.1.0 — Copyright (c) 2019 Reizner Evgeniy
 y4m-0.8.0 — Copyright (c) 2015-2019 PistonDevelopers Copyright (c) 2019 image-rs contributors
-zbus-5.13.2 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+zbus-5.19.1 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 zbus-lockstep-0.5.2
-zbus_names-4.3.3 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+zbus_names-4.3.5 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 zbus_xml-5.2.0 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+zcheapstr-1.4.0 — Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 zip-9.0.5 — Copyright (c) 2014 Mathijs van de Nes
 zmij-1.0.21
-zvariant-5.13.0 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
-zvariant_utils-3.5.0
+zvariant-5.15.1 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+zvariant_utils-4.2.0
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
@@ -729,7 +730,7 @@ rustls-pki-types-1.14.0, ryu-1.0.23, scoped-tls-1.0.1, scopeguard-1.2.0, securit
 security-framework-sys-2.17.0, self_cell-1.2.2, serde-1.0.228, serde_core-1.0.228,
 serde_json-1.0.157, serde_urlencoded-0.7.1, signal-hook-registry-1.4.8, simplecss-0.2.2,
 siphasher-1.0.2, skrifa-0.40.0, smallvec-1.15.1, smol_str-0.2.2, socket2-0.6.3,
-stable_deref_trait-1.2.1, static_assertions-1.1.0, svgtypes-0.15.3, symlink-0.1.0, syn-2.0.116,
+stable_deref_trait-1.2.1, static_assertions-1.1.0, svgtypes-0.15.3, symlink-0.1.0, syn-2.0.116, syn-3.0.11,
 sync_wrapper-1.0.2, tempfile-3.27.0, thiserror-1.0.69, thiserror-2.0.18, thread_local-1.1.9,
 time-0.3.53, time-core-0.1.9, tokio-rustls-0.26.4, typed-path-0.12.4, typeid-1.0.3, unicase-2.9.0,
 unicode-ident-1.0.24, unicode-segmentation-1.12.0, url-2.5.9, usvg-0.45.1, utf8_iter-1.0.4,

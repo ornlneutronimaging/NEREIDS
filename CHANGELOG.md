@@ -11,16 +11,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The MCP server rejects conflicting settings, including flight path, time
+  zero and isotope identity. Candidate 1 could give a wrong density without
+  a warning. Corrections to file values and unused settings produce warnings.
+  A calibrated length may differ from the nominal flight path.
+- MCP validation reports why a spectrum fit stopped and any region warning.
+  For maps, validation and processing report failed pixels and empty maps.
+  Labels that would overwrite another density or uncertainty array are rejected.
+- MCP reference densities must be finite and nonnegative, with at least
+  one positive value. A named calibration file must contain a JSON object.
+- Python checks the flight path of a measured response and rejects unknown
+  nuclear library names when reading project inputs.
+- For transmission, Python rejects fixed settings that would shift the
+  input energies when the dataset lacks a flight path or time origin.
+- Desktop saves verify and reuse unchanged image data when saving in the
+  same folder, compress changes in parallel and show the percentage saved.
+- Spectra and residuals use the fitted time origin and flight path. The same
+  energies are available in `fit.json`, Python fit reports and single-spectrum
+  MCP archives. The fit window selects the original detector bins.
+- Map pixel curves and residuals require the original nuclear evaluations.
+  Older projects without digests show a warning. Replaying a pixel with
+  observations checks its fit statistic against the saved value.
 - The desktop asks before discarding changes to exposure, reference values
   and other project settings. Changing a value back still counts as an edit.
   Changes during a save keep the project open and unsaved.
 - On macOS, Command-Q and Quit from the application or Dock menu ask before
   discarding edits or interrupting a job. This also applies if macOS or Windows
   requests a quit during logout or shutdown. After the prompt, close NEREIDS
-  and try again. We have not tested a real logout.
+  and try again. We have not tested a real logout. On a Mac, Quit restores
+  a hidden or minimized window to show the question.
 - Switching input kind on an empty project no longer prompts you to save.
   If an ordinary save succeeds with no further edits, **Close project?**
-  closes without quitting. **Cancel** keeps focus when the wait message clears.
+  closes without quitting. If focus is lost, it returns to **Cancel**.
 - **Cancel** interrupts detector response construction, spectrum calculations,
   retries and preparation of fits and maps. The desktop logs cancelled
   calculations as information and shows **Stopping** until the job ends.
@@ -28,8 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   can return the completed pixels.
 - Region fits check that the sample and open beam have the same dimensions
   before summing counts.
-- Normalize, Analyze and Results reuse the last three region spectra across
-  page changes. After changing exposure, run Normalize to restore the preview.
+- Normalize, Analyze and Results calculate large spectra in the background
+  and reuse the last three across page changes and calibration. After an
+  exposure change, the desktop points back to Normalize to enable Analyze.
+  Clearing the last region leaves one drawing hint.
 - Buttons that would restart a job wait for it to stop. Disabled refits and
   repeat exports explain what to do. **Show log** stays available.
   **Refit region** points to Normalize first if needed, then to Analyze to
@@ -67,12 +91,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   charges and pre-origin limits.
 - The Python and MCP warning for a missing NeXus time-of-flight unit now reads
   “Time-of-flight axis unit missing. Read as nanoseconds.”
-
-### Known issues
-
-- On Linux, a local message with an unknown header field can interrupt screen
-  reader access until restart. **Open log folder** may open the folder without
-  selecting the log. Try again. Fits and project files do not use this connection.
 
 ### Reproducing a fit
 
@@ -119,6 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   templates. There is no direct replacement for the `from_counts_with_nuisance`
   background cube. Pass `dead_pixels` as `a.Dataset(pixel_mask=...)` (True
   excludes). In `a.map`, True selects.
+- Python `Dataset` fields and array views are read-only. Leave the input
+  arrays unchanged and create a new dataset to change a measurement.
 - Replace `*_typed` calls with `a.fit` or `a.map` and settings. For unknown
   density as in `calibrate_energy`, fit transmission with free geometry and
   read `report.estimates`. For known densities use `a.calibrate` and read
@@ -141,6 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cancellation. Pass `(level, order)` together to `stencil_quadrature`.
   The new `doppler::broaden_with_stop` also takes a final stop check and
   returns `Ok(None)` on cancellation. `doppler::broaden` keeps its signature.
+- In Rust, `ProjectSnapshot` holds its image arrays in `Arc` and adds
+  `project_path` and `save_progress`. Handle
+  `IoError::Destination` for output errors. `NexusHistogramData` adds
+  `flight_paths` for the lengths recorded in different groups.
+- Use `nereids_analysis::fitted_energies` for the displayed spectrum and
+  `result_energies` for the scale used to select bins.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
   `residual_variance` for transmission. Counts use `half_deviance` and
   `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.

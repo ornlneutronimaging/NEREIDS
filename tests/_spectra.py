@@ -81,6 +81,33 @@ def bins(edges, isotopes=None, beam=None, refinement_level=0, **fields):
 def check_ratio_warning(reference):
     import pytest
     items, t, y, _ = reference
+    from scripts.reference_flight import energy_at
+    for mode in ("fit", "map"):
+        data = y if mode == "fit" else y[:, None, None]
+        args = transmission(mode, t + 2, data, np.full_like(data, .001), items,
+                            family="none", temperature_k=0., fix_densities=True,
+                            t0_us=(2.01, 1.8, 2.2), flight_path_m=(10.001, 9.9, 10.1),
+                            normalization=[1., 0., 0.], fit_energy_range=(45.66, 55.56),
+                            excluded=(np.arange(t.size) == 3).tolist())
+        report = analysis.fit(*args) if mode == "fit" else analysis.map(*args).pixel(0, 0, args[0])
+        origin = estimate(report, "time origin").value
+        length = estimate(report, "flight path").value
+        np.testing.assert_allclose(report.energies_ev, energy_at(t + 2 - origin, length), rtol=1e-11)
+        np.testing.assert_array_equal(np.flatnonzero(np.isnan(report.predicted)), [0, 3])
+        assert abs(origin - 2) < 1e-5 and report.energies_ev[-1] < 45.66
+        if mode == "fit":
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            from unittest.mock import patch
+            from nereids.mcp import workflow
+            with TemporaryDirectory() as directory, patch.object(
+                    workflow, "_inputs", return_value=(args[:5], ["Fe-56"], "sample")):
+                saved = workflow._process_single_spectrum(None, None, Path(directory))
+                with np.load(saved["output_npz"]) as archive:
+                    expected = report.energies_ev.copy()
+                    expected[[0, 3]] = np.nan
+                    np.testing.assert_allclose(archive["energies_ev"], expected)
+                    np.testing.assert_allclose(saved["energy_range_ev"], [expected[-1], expected[1]])
     times, values = t[:4], y[:4]
     settings = dict(family="none", normalization=[1., 0., 0.], temperature_k=0., t0_us=0., flight_path_m=10.)
     def fit(sn):
@@ -89,7 +116,8 @@ def check_ratio_warning(reference):
         result = fit([1., 2., 4., 100.])
     assert len(messages)==1 and "about 3 effective counts per bin across 4" in result.provenance.warnings[0]
     assert not getattr(fit([1., 4., 9., 30.]).provenance, "warnings", None)
-    cube = np.broadcast_to(values[:, None, None], (4, 1, 3))
+    cube = np.broadcast_to(values[:, None, None], (4, 1, 3)).copy()
+    cube[0, 0, 0] += .03
     sigma = cube / np.sqrt([4., 4., 100.])
     sigma[0, 0, 1] = np.inf
     mask = np.zeros(cube.shape, bool)
@@ -97,8 +125,13 @@ def check_ratio_warning(reference):
     with pytest.warns(UserWarning, match="1 pixel meets the low-count condition") as messages:
         result = analysis.map(*transmission("map", times, cube, sigma, items, **settings), excluded=mask)
     assert len(messages)==1 and result.fitted.all()
-    assert not result.pixel(0, 2).provenance.as_dict().get("warnings")
-    assert not result.pixel(0, 0).provenance.as_dict().get("warnings")
+    for other, errors, axis in [(cube + .1, sigma, times), (cube, sigma * 2, times), (cube, sigma, times + 1.)]:
+        changed = analysis.Dataset.transmission(other, errors, times_us=axis, t0_us=0., flight_path_m=10.)
+        with pytest.raises(analysis.AnalysisError, match="original inputs"):
+            result.pixel(0, 0, changed)
+    for col in (2, 0):
+        warnings = result.pixel(0, col).provenance.warnings
+        assert len(warnings) == 1 and "cannot be checked" in warnings[0]
     geometry = dict(family="none", temperature_k=0., t0_us=(.02, -.3, .3), flight_path_m=10.)
     with pytest.warns(UserWarning, match="may bias the fit") as messages:
         cal = analysis.calibrate(*transmission("calibrate", t, y, y/2, items, **geometry))
@@ -213,3 +246,21 @@ def check_region_uncertainties(flat, errors, times, isotope, settings, mask, war
     assert a.spectrum(ratios, roi).region_warning == warning
     assert a.fit(ratios, roi, isotope, settings).region_warning == warning
     assert a.spectrum(ratios, a.Selection.pixel(0, 0)).region_warning is None
+
+
+def check_paired_replay(data, settings, isotope, mask, times, sample, beam, partial):
+    import pytest
+    beam = beam.copy()
+    beam[3, 0, 2] = 0.
+    paired = analysis.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=2.,
+                              t0_us=0., flight_path_m=10., detect_pixels=False)
+    mapped = analysis.map(paired, mask, isotope, settings)
+    replay = mapped.pixel(0, 2)
+    assert np.isnan(replay.predicted[3])
+    masked = analysis.map(paired, [[True, True, False]], isotope, settings)
+    with pytest.raises(analysis.AnalysisError, match="masked"):
+        masked.pixel(0, 2, analysis.Dataset(sample, open_beam=beam, times_us=times, exposure_ratio=3.,
+                                            t0_us=0., flight_path_m=10., detect_pixels=False))
+    np.testing.assert_equal(replay.predicted, mapped.pixel(0, 2, paired).predicted)
+    with pytest.raises(analysis.AnalysisError, match="positive infinity"):
+        partial.pixel(0, 1, data)

@@ -118,6 +118,9 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     ui.label("Unsaved settings, regions and results will be lost.");
                 }
                 if let Some(job) = &s.job {
+                    if job.op == Operation::Save {
+                        job.indicator(ui);
+                    }
                     ui.label(if job.can_cancel() {
                         "Wait for the job to finish or cancel it first."
                     } else {
@@ -128,29 +131,48 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
+                // Don't transfer a pending Tab or activation to a newly available action.
+                let save = reason.is_none() && crate::guided::can_save(s);
+                let discard = s.job.as_ref().is_none_or(|j| j.can_cancel());
+                let [save_ready, discard_ready] = ui.data_mut(|d| {
+                    let passes = d.get_temp_mut_or_default::<[u8; 2]>(id);
+                    if opening {
+                        *passes = [0; 2];
+                    }
+                    for (n, enabled) in passes.iter_mut().zip([save, discard]) {
+                        *n = if enabled { n.saturating_add(1) } else { 0 };
+                    }
+                    passes.map(|n| n > 3)
+                });
+                let settling = (save && !save_ready) || (discard && !discard_ready);
+                if settling {
+                    ui.ctx().request_repaint();
+                }
+                if !discard || settling {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+                }
                 let actions = |ui: &mut egui::Ui| {
-                    if crate::theme::enabled_ui(
-                        ui,
-                        reason.is_none() && crate::guided::can_save(s),
-                        |ui| crate::widgets::design::btn_primary(ui, "Save"),
-                    )
+                    if crate::theme::enabled_ui(ui, save, |ui| {
+                        crate::widgets::design::btn_primary(ui, "Save")
+                    })
                     .inner
                     .clicked()
+                        && save_ready
                     {
                         choice = 2;
                     }
                     if crate::theme::control(
                         ui,
-                        s.job.as_ref().is_none_or(|j| j.can_cancel()),
-                        egui::Button::new("Discard")
-                            .frame(s.job.as_ref().is_none_or(|j| j.can_cancel())),
+                        discard,
+                        egui::Button::new("Discard").frame(discard),
                     )
                     .clicked()
+                        && discard_ready
                     {
                         choice = 3;
                     }
                     let cancel = ui.button("Cancel");
-                    if opening {
+                    if opening || settling || ui.memory(|m| m.focused().is_none()) {
                         cancel.request_focus();
                     }
                     if cancel.clicked() {
@@ -260,8 +282,6 @@ impl Inputs {
             "Fit path"
         } else if self.pulse != b.pulse {
             "Pulse settings"
-        } else if self.exposure != b.exposure {
-            "Exposure"
         } else if self.unweighted != b.unweighted {
             "Weighting"
         } else if self.uncertainty != b.uncertainty {
@@ -289,6 +309,8 @@ impl Inputs {
             "Regions"
         } else if target == Some(Selection::Pixel) && self.pixel != b.pixel {
             "Selected pixel"
+        } else if self.exposure != b.exposure {
+            "Exposure"
         } else {
             return None;
         })
@@ -523,16 +545,20 @@ pub(crate) fn banner(s: &mut AppState) {
             )
         } else {
             let current = inputs.get_or_insert_with(|| Inputs::read(s));
-            stale_for(s, t, current).map(|reason| {
-                let mut text = format!("{reason} changed since this fit.");
-                if t != Selection::Pixel
-                    && reason != "Regions"
-                    && fitted.is_some_and(|old| old.rois != s.rois)
-                {
-                    text.push_str(" Regions changed since this fit.");
-                }
-                text
-            })
+            stale_for(s, t, current)
+                .filter(|reason| {
+                    *reason != "Exposure" || crate::guided::normalize::exposure_hint(s).is_none()
+                })
+                .map(|reason| {
+                    let mut text = format!("{reason} changed since this fit.");
+                    if t != Selection::Pixel
+                        && reason != "Regions"
+                        && fitted.is_some_and(|old| old.rois != s.rois)
+                    {
+                        text.push_str(" Regions changed since this fit.");
+                    }
+                    text
+                })
         };
         set_banner(s, step, Some(t), text);
     }
@@ -561,7 +587,7 @@ fn set_banner(s: &mut AppState, step: GuidedStep, fit: Option<Selection>, text: 
         s.notices.source = step;
         s.notices.warn(
             &text,
-            "The displayed result retains its original settings.".into(),
+            "The stored result retains its original settings.".into(),
             Action::Fit(fit),
         );
         s.notices.source = s.guided_step;

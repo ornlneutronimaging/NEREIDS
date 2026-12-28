@@ -149,7 +149,7 @@ Minimal single-spectrum manifest:
 ---
 ```
 
-Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
+Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Choose the evaluation with `library` on the isotope or in `analysis`. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
 
 Fits, maps and calibrations require an instrument response. To choose no broadening explicitly, use this manifest setting.
 
@@ -201,13 +201,19 @@ Supply transmission uncertainties or choose `"unweighted": true` in `data` for e
 For N transmission planes, supply N energies in frame order for point samples
 or N+1 increasing detector time edges in `data.bin_edges_us` for bin means.
 An `energy_grid` with `start_ev`, `stop_ev` and `n_points` is linear in energy.
+Bare `energy_min_ev` and `energy_max_ev` apply only without a measured axis.
+An explicit grid or `energies_ev` list can correct an energy column in the same order, with a warning.
 For evenly spaced flight times, supply the actual energies or measured edges.
 
-Paired counts need matching shapes and N+1 increasing time edges. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree.
+Paired counts need matching shapes and N+1 increasing time edges. NeXus histograms retain their acquisition order. The sample and open-beam edges must agree before a correction. Use `data.bin_edges_us` to correct them. A different `fit.bin_edges_us` leaves the measured edges in use and gives a warning.
 
 `calibrate_counts` and `calibrate_transmission` hold `config.temperature_k` (free-gas effective temperature in kelvin) and each reference `density` or `initial_density` fixed. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). With scalar inputs, calibration fits geometry and the timing width. To hold the widths fixed, bound the time origin alone, e.g. `"t0_us": [0, -0.2, 0.2]` in `config`. A measured table stays fixed by default.
 
-Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. Otherwise provide the geometry. NeXus metadata can supply the nominal flight path.
+Supply a finite reference density for each isotope or group. A component can be zero. The total density must be positive. If both `nominal_time` and `t0_us` are supplied, their starting values must agree. Both tools return `calibration` and `fit_statistics`. Set `fit.calibration` to the record or its JSON filename relative to the manifest for either sample fit. A calibration file must contain a JSON object. An inline `null` leaves the calibration unset. A calibration supplies the fitted length for the energy scale and response. It may differ from the nominal length recorded at acquisition.
+
+Use `data.flight_path_m` or a scalar `fit.flight_path_m` to correct the nominal length in NPZ or NeXus files. Validation and processing warn with the file and chosen lengths. Otherwise the files must agree, including both NeXus arms. Repeated lengths agree when they differ by less than one part per million (25 µm at 25 m). Time origins, switches and integer settings must match exactly. The length rule includes the starting length of a free parameter. An enabled response can repeat the correction. On its own its length must match the files. A disabled response contributes no length. With a calibration, put any correction in `data`.
+
+Check `Not used` warnings for misspelled settings. Give each setting once. Repeated sections or values must agree, including `data.delay_us` and the start of `fit.t0_us`, component lists, densities, exposure, detection, weighting and bin edges. Choose a synthetic resonance or an evaluation file. A grid file and an archive energy column must agree. To correct file metadata, give the value in the manifest. Check the warnings for overrides, including masks and a `pc_ratio` that differs from the ratio of the charges.
 
 Example NeXus density-map manifest:
 
@@ -267,13 +273,18 @@ For `density_map` or `spatial_map`, it writes:
 - `nereids_density_map.npz`
 - `nereids_mcp_result.json`
 
-The NPZ array `energies_ev` uses the fit energy scale in acquisition order.
-The calibration sets this scale when supplied. Otherwise the measurement
-geometry sets it. Excluded bins have NaN energy in single spectra, counts
-maps and transmission maps. In transmission maps, a bin used by any selected
+The NPZ array `energies_ev` follows acquisition order. A single spectrum
+uses the fitted time origin and flight path. A map uses the shared starting
+scale from the calibration or measurement. Fitted geometry can vary by pixel.
+Excluded bins have NaN energy in single spectra, counts maps and transmission
+maps. In transmission maps, a bin used by any selected
 pixel keeps its energy. The JSON field `results.energy_range_ev` spans
 retained bins. In single-spectrum exports, excluded observations also have
 NaN `transmission` and infinite `uncertainty`.
+
+For a single spectrum, validation and dry runs include `termination` and any `region_warning`. For maps, validation, dry runs and processing count each pixel in the crop once in `status_counts` as fitted, masked, unvisited or by failure cause. Missing counts are zero. The total number of failures is `n_failed`. Check warnings even on success. Read `first_failure.message` and its zero-based row and column in `detector` and `archive`. The archive keeps individual messages in `fit_errors`.
+
+For density and uncertainty array names, each run of characters other than ASCII letters, digits and underscores becomes one underscore. Leading and trailing underscores disappear. An empty result becomes `isotope`. Choose labels that remain distinct.
 
 Use `statistic_map` for the raw per-pixel chi-square (transmission) or Poisson deviance (counts).
 Divide by `degrees_of_freedom_map` where it is positive to obtain the reduced statistic.

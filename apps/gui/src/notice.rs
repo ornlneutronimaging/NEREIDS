@@ -211,6 +211,22 @@ impl Notices {
         }
     }
 
+    pub(crate) fn visible(&self, step: GuidedStep) -> Option<&Notice> {
+        self.active
+            .iter()
+            .rev()
+            .find(|v| v.step == step && v.severity == Severity::Error)
+            .or_else(|| {
+                self.active.iter().rev().find(|v| {
+                    v.step == step
+                        && !matches!(
+                            v.action,
+                            Some(Action::Repeat | Action::Calibration | Action::Cleared)
+                        )
+                })
+            })
+    }
+
     pub(crate) fn route(&mut self, mut n: Notice) {
         if n.lines.is_empty() {
             let step = n.step.label();
@@ -447,9 +463,16 @@ impl Notices {
     }
 }
 
-fn action_button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> bool {
+fn action_button(ui: &mut egui::Ui, state: &AppState, label: &str, reason: Option<&str>) -> bool {
     let clicked = crate::jobs::button(ui, label, reason).clicked();
-    if let Some(text) = reason.filter(|_| ui.is_enabled()) {
+    let in_title = match state.guided_step {
+        GuidedStep::Analyze if state.target == crate::guided::analyze::Selection::Region => {
+            Some(crate::guided::analyze::DRAW_REGION)
+        }
+        GuidedStep::Results => crate::guided::normalize::exposure_hint(state),
+        _ => None,
+    };
+    if let Some(text) = reason.filter(|_| ui.is_enabled() && reason != in_title) {
         ui.label(text);
     }
     clicked
@@ -519,6 +542,7 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
         Refit
             if action_button(
                 ui,
+                state,
                 crate::edits::refit_label(state),
                 crate::edits::refit_blocked(state),
             ) =>
@@ -572,23 +596,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
             state.notices.clear_where(matches);
         }
     }
-    let notice = state
-        .notices
-        .active
-        .iter()
-        .rev()
-        .find(|v| v.step == step && v.severity == Severity::Error)
-        .or_else(|| {
-            state.notices.active.iter().rev().find(|v| {
-                v.step == step
-                    && !matches!(
-                        v.action,
-                        Some(Action::Repeat | Action::Calibration | Action::Cleared)
-                    )
-            })
-        })
-        .cloned();
-    if let Some(n) = notice {
+    if let Some(n) = state.notices.visible(step).cloned() {
         let id = ui.id().with(("notice", &n.summary));
         let frame = ui.ctx().cumulative_frame_nr();
         let now = ui.input(|i| i.time);
@@ -664,7 +672,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             ) => n.operation.and_then(|op| crate::jobs::blocked(state, op)),
                             _ => None,
                         };
-                        if action_button(ui, label, reason) {
+                        if action_button(ui, state, label, reason) {
                             match n.action {
                                 Some(Action::Uncertainties) => state.file_dialogs.pick_file(
                                     crate::file_dialog::DialogIntent::Uncertainties,

@@ -362,15 +362,17 @@ impl _Dataset {
     }
 
     #[getter]
+    fn flight_path_m(&self) -> Option<f64> {
+        self.0.geometry.flight_path_m
+    }
+    #[getter]
     fn endf_library(&self) -> Option<&str> {
         self.0.endf_library.as_deref()
     }
-
     #[getter]
     fn detected_count(&self) -> usize {
         self.0.detected_count
     }
-
     #[getter]
     fn exposure_source(&self) -> Option<&str> {
         match self.0.measurement {
@@ -500,12 +502,7 @@ impl _Dataset {
                     })?
                     .map_err(error)?;
                 warn_fit(py, &result.provenance)?;
-                let fields = record(py, &result)?;
-                fields.set_item(
-                    "_reduced",
-                    result.statistic.reduced(result.degrees_of_freedom),
-                )?;
-                fields.into_py_any(py)
+                fit_record(py, &result)?.into_py_any(py)
             }
             "calibrate" => {
                 let result = py
@@ -554,10 +551,9 @@ impl _Dataset {
                     .map_err(error)?;
                 warn_fit(py, &map.provenance)?;
                 let d = planes(py, &map)?;
-                d.set_item(
-                    "region_fit",
-                    fit.as_ref().map(|f| record(py, f)).transpose()?,
-                )?;
+                let gaps = map.dropped_bins.iter().any(|&n| n > 0);
+                let region = fit.as_ref().map(|f| fit_record(py, f)).transpose()?;
+                d.set_item("region_fit", region)?;
                 d.set_item("held_nuisance", held)?;
                 d.set_item(
                     "_replay",
@@ -566,7 +562,7 @@ impl _Dataset {
                             Measurement::Transmission {
                                 values,
                                 uncertainty,
-                            } if map.dropped_bins.iter().any(|&n| n > 0) => {
+                            } if gaps => {
                                 let sigma = uncertainty.supplied();
                                 pack(values.indexed_iter().map(|(p, &v)| {
                                     nereids_io::reduce::missing_transmission(
@@ -574,6 +570,11 @@ impl _Dataset {
                                         sigma.map_or(1., |s| s[p]),
                                     )
                                 }))
+                            }
+                            Measurement::Counts { open_beam, .. }
+                                if gaps && settings.path == analysis::FitPath::Transmission =>
+                            {
+                                pack(open_beam.iter().map(|&beam| beam == 0.))
                             }
                             _ => Vec::new(),
                         },
@@ -602,21 +603,14 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
     d.set_item("names", &map.names)?;
     d.set_item("status_counts", &map.status_counts)?;
     d.set_item("domain_excluded", &map.domain_excluded)?;
-    d.set_item(
-        "uniform_fallback_bins",
-        map.uniform_fallback_bins.to_pyarray(py),
-    )?;
-    d.set_item(
-        "max_pre_origin_fraction",
-        map.max_pre_origin_fraction
-            .as_ref()
-            .map(|m| m.to_pyarray(py)),
-    )?;
+    let fraction = map
+        .max_pre_origin_fraction
+        .as_ref()
+        .map(|m| m.to_pyarray(py));
+    d.set_item("max_pre_origin_fraction", fraction)?;
     if map.provenance.settings.path == analysis::FitPath::Counts {
-        d.set_item(
-            "half_deviance",
-            analysis::counts_statistic_maps(map).0.to_pyarray(py),
-        )?;
+        let (half, _) = analysis::counts_statistic_maps(map);
+        d.set_item("half_deviance", half.to_pyarray(py))?;
     }
     macro_rules! planes {
         ($($key:ident),*) => {$(
@@ -629,6 +623,7 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         degrees_of_freedom,
         iterations,
         refinement_level,
+        uniform_fallback_bins,
         termination,
         max_shift,
         reference_ev,
@@ -640,14 +635,20 @@ fn planes<'py>(py: Python<'py>, map: &analysis::MapReport) -> PyResult<Bound<'py
         fields.set_item("value", plane.value.to_pyarray(py))?;
         fields.set_item("standard_error", plane.standard_error.to_pyarray(py))?;
         fields.set_item("bound", plane.bound.to_pyarray(py))?;
-        fields.set_item(
-            "at_limit",
-            numpy::PyArray2::from_owned_array(py, map.at_limit(name).unwrap()),
-        )?;
+        let limit = map.at_limit(name).unwrap();
+        fields.set_item("at_limit", numpy::PyArray2::from_owned_array(py, limit))?;
         fields.set_item("determined", plane.determined.to_pyarray(py))?;
         estimates.set_item(name, fields)?;
     }
     d.set_item("estimates", estimates)?;
+    Ok(d)
+}
+
+fn fit_record<'py>(py: Python<'py>, fit: &analysis::FitReport) -> PyResult<Bound<'py, PyDict>> {
+    let d = record(py, fit)?;
+    let grid = analysis::fitted_energies(fit).map_err(error)?;
+    d.set_item("energies_ev", grid.to_pyarray(py))?;
+    d.set_item("_reduced", fit.statistic.reduced(fit.degrees_of_freedom))?;
     Ok(d)
 }
 
@@ -708,7 +709,7 @@ impl Replay {
                 )
             })
             .map_err(error)?;
-        record(py, &report)
+        fit_record(py, &report)
     }
 }
 
@@ -718,7 +719,8 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         .detach(|| analysis::load_project(std::path::Path::new(path)))
         .map_err(error)?;
     let out = PyDict::new(py);
-    let library = EndfLibrary::from_name(&project.endf_library).unwrap_or_default();
+    let name = project.endf_library.as_str();
+    let library = super::core::parse_library_name((!name.is_empty()).then_some(name))?;
     out.set_item("endf_library", library.name())?;
     out.set_item("transmission", record(py, &project.transmission)?)?;
     out.set_item("counts", record(py, &project.counts)?)?;
@@ -737,13 +739,13 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         "sample",
         project
             .sample_data
-            .map(|v| numpy::PyArray3::from_owned_array(py, v)),
+            .map(|v| numpy::PyArray3::from_owned_array(py, std::sync::Arc::unwrap_or_clone(v))),
     )?;
     out.set_item(
         "open",
         project
             .open_beam_data
-            .map(|v| numpy::PyArray3::from_owned_array(py, v)),
+            .map(|v| numpy::PyArray3::from_owned_array(py, std::sync::Arc::unwrap_or_clone(v))),
     )?;
     out.set_item("edges", project.measured_edges_us)?;
     out.set_item(

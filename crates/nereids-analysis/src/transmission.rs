@@ -400,6 +400,7 @@ pub(super) fn replay(
             .enumerate()
             .map(|(i, (v, p))| (!input.excluded[i] && !data.missing[i]).then_some(v - p)),
     );
+    crate::report::check_statistic(report, Some(&data.uncertainty))?;
     let variance = if map.unweighted {
         report.statistic.reduced(report.degrees_of_freedom)
     } else {

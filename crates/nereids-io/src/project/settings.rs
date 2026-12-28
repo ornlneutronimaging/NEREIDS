@@ -1,6 +1,6 @@
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{IoError, ProjectSnapshot, hdf5_err, read_str_attr};
+use super::{EmbeddedData, IoError, ProjectSnapshot, hdf5_err, read_str_attr};
 
 pub use crate::settings::*;
 
@@ -51,7 +51,11 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
     serde_json::from_str(&read_str_attr(&group, "settings")?).map_err(|e| hdf5_err(path, e))
 }
 
-pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn write_document(
+    file: &hdf5::File,
+    snap: &ProjectSnapshot,
+    embedded_axis: Option<&[f64]>,
+) -> Result<(), IoError> {
     let r = &snap.reports;
     super::reports::validate(r)?;
     super::write_str_attr(file, "temperature_model", &snap.temperature_model)?;
@@ -82,10 +86,18 @@ pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
         },
     )?;
     if let Some(edges) = &snap.measured_edges_us {
-        file.new_dataset_builder()
-            .with_data(edges)
-            .create("data/bin_edges_us")
-            .map_err(|e| hdf5_err("data/bin_edges_us", e))?;
+        let path = "data/bin_edges_us";
+        if embedded_axis.is_some_and(|axis| {
+            bytemuck::cast_slice::<_, u8>(axis) == bytemuck::cast_slice::<_, u8>(edges)
+        }) {
+            file.link_hard("data/embedded/spectrum", path)
+        } else {
+            file.new_dataset_builder()
+                .with_data(edges)
+                .create(path)
+                .map(drop)
+        }
+        .map_err(|e| hdf5_err(path, e))?;
     }
     Ok(())
 }
@@ -193,10 +205,13 @@ pub(super) fn read_analysis(file: &hdf5::File, snap: &mut ProjectSnapshot) -> Re
         validate_edges(&edges)?;
         snap.measured_edges_us = Some(edges);
     }
-    validate(snap)
+    validate(snap, snap.embedded_data().as_ref())
 }
 
-pub(super) fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn validate(
+    snap: &ProjectSnapshot,
+    embedded: Option<&EmbeddedData<'_>>,
+) -> Result<(), IoError> {
     for settings in [&snap.transmission, &snap.counts] {
         settings
             .validate()
@@ -205,14 +220,14 @@ pub(super) fn validate(snap: &ProjectSnapshot) -> Result<(), IoError> {
     if let Some(edges) = &snap.measured_edges_us {
         validate_edges(edges)?;
         let n = edges.len() - 1;
-        if snap
-            .sample_data
+        if embedded.is_some_and(|data| {
+            [data.sample, data.open_beam]
+                .into_iter()
+                .flatten()
+                .any(|v| v.dim().0 != n)
+        }) || [&snap.counts.spectrum, &snap.transmission.spectrum]
             .iter()
-            .chain(&snap.open_beam_data)
-            .any(|v| v.dim().0 != n)
-            || [&snap.counts.spectrum, &snap.transmission.spectrum]
-                .iter()
-                .any(|s| !s.excluded.is_empty() && s.excluded.len() != n)
+            .any(|s| !s.excluded.is_empty() && s.excluded.len() != n)
             || snap
                 .counts
                 .background_shapes

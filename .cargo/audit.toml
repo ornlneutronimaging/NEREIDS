@@ -2,9 +2,7 @@
 # Every ignore needs a reason and a revisit condition. Vulnerabilities that are
 # fixable in our tree are bumped (see Dependabot / cargo update), not ignored.
 [advisories]
-# Only the Linux desktop uses zbus 5.13.2. A local message with an unknown
-# header field can stop screen reader access until restart. Open log folder
-# connects anew on each click and may open the folder without selecting the log.
-# Fits and files do not use zbus. Recheck before 0.4.0. Remove this exception
-# when neither resolved dependency tree (eframe or opener) contains affected zbus.
+# The locked zbus 5.19.1 ignores unknown header fields. RustSec still lists
+# only 6.9.0 and later as patched. Remove this exception when the advisory
+# lists 5.19.1 and recheck before 0.4.0.
 ignore = ["RUSTSEC-2026-0724"]

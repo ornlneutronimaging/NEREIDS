@@ -98,7 +98,7 @@ pub(crate) fn blocked(state: &AppState, step: GuidedStep) -> Option<&'static str
         return Some(reason);
     }
     if step == Analyze && (state.normalized.is_none() || state.energies.is_none()) {
-        return Some("Normalize the data first.");
+        return normalize::exposure_hint(state).or(Some("Normalize the data first."));
     }
     None
 }
@@ -136,6 +136,9 @@ pub(crate) fn step_bar(ui: &mut egui::Ui, state: &mut AppState) {
                 _ => "Available",
             };
             n.set_label(format!("{name} · {status}"));
+            if let Some(reason) = reason {
+                n.set_description(reason);
+            }
         });
         if step_button.clicked() {
             state.guided_step = step;
@@ -223,6 +226,15 @@ fn title(ui: &mut egui::Ui, state: &mut AppState, action: &str, reason: Option<&
         crate::jobs::cancel(state);
     }
     crate::edits::banner(state);
+    if matches!(
+        state.guided_step,
+        GuidedStep::Normalize | GuidedStep::Results
+    ) && let Some(hint) = normalize::exposure_hint(state)
+    {
+        ui.label(hint);
+    } else {
+        ui.skip_ahead_auto_ids(1);
+    }
     // Reserve one ID even without a notice so typing keeps focus when one appears.
     if state
         .notices

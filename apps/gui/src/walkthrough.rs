@@ -211,7 +211,7 @@ fn accessible_workflow_steps() {
     access::preferences();
 }
 
-mod configuration;
+pub(crate) mod configuration;
 pub(crate) mod fixture;
 
 use configuration::{add_iron, configure, finish_selection};
@@ -292,9 +292,7 @@ fn measured_tiff_axis_and_normalization() {
     add_iron(&mut gui);
     combo(&mut gui, "Family", "None");
     step(&mut gui, GuidedStep::Normalize);
-    number(&mut gui, "Sample charge", 1.);
-    number(&mut gui, "Open beam charge", 1.);
-    press(&mut gui, "Normalize");
+    configuration::fresh_pair(&mut gui);
     let data = gui.state().state.normalized.clone().unwrap();
     let events = gui.state().state.provenance_log.len();
     step(&mut gui, GuidedStep::Load);
@@ -477,7 +475,7 @@ pub(crate) fn transmission_file(
     snap.transmission.spectrum.temperature = snap.counts.spectrum.temperature;
     let file = root.join("transmission.nrd.h5");
     let data = EmbeddedData {
-        sample: snap.normalized.as_ref(),
+        sample: snap.normalized.as_deref(),
         open_beam: None,
         spectrum: state.spectrum_values().map(Vec::as_slice),
     };
@@ -544,6 +542,7 @@ fn both_panels_fit_and_restore_a_pixel() {
     press(&mut gui, "Normalize");
     step(&mut gui, GuidedStep::Analyze);
     gui.get_by_label(crate::quantity::FIT_PAIRED);
+    surface::map_exposure(&gui.state().state);
     let mut tx = open_transmission(&gui);
     for gui in [&mut tx, &mut gui] {
         shortcut(gui, egui::Modifiers::COMMAND, egui::Key::Enter);
@@ -684,9 +683,9 @@ mod experiment;
 mod failures;
 mod feedback;
 mod gallery;
-
 pub(crate) mod surface;
 mod tools;
+mod zoom;
 
 fn check_job_wake() {
     let ctx = egui::Context::default();

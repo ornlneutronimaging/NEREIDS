@@ -136,26 +136,7 @@ impl<'a> Inputs<'a> {
                 "Set pre_origin_limit strictly between zero and one.".into(),
             ));
         }
-        for (param, measured, name) in [
-            (
-                settings.time_zero_us,
-                dataset.geometry.time_zero_us,
-                "time origin",
-            ),
-            (
-                settings.flight_path_m,
-                dataset.geometry.flight_path_m,
-                "flight path",
-            ),
-        ] {
-            if let Some(param) = param
-                && measured != Some(param.start())
-            {
-                return Err(AnalysisError::Geometry(
-                    format!("Use the dataset {name} as the fixed value or starting point.").into(),
-                ));
-            }
-        }
+        defaults::validate_geometry(dataset, settings)?;
         if settings.path == FitPath::Counts {
             if settings.uniform_flux && dataset.incident_flux.is_some() {
                 return Err(AnalysisError::Input(
@@ -484,17 +465,19 @@ fn calibrate_reference(
         ));
     }
     for (group, density) in groups.iter_mut().zip(known.densities) {
-        group.density = Param::Fixed(density.filter(|d| d.is_finite() && *d >= 0.).ok_or_else(
-            || {
-                AnalysisError::Input(
-                    format!(
-                        "Enter the reference density of {} in atoms/barn.",
-                        group.name
-                    )
-                    .into(),
-                )
-            },
-        )?);
+        let Some(value) = density.filter(|d| d.is_finite() && *d >= 0.) else {
+            let message = format!(
+                "Enter the reference density of {} in atoms/barn.",
+                group.name
+            );
+            return Err(AnalysisError::Input(message.into()));
+        };
+        group.density = Param::Fixed(value);
+    }
+    if groups.iter().all(|group| group.density.start() == 0.) {
+        return Err(AnalysisError::Input(
+            "Supply a reference with positive total density.".into(),
+        ));
     }
     let mut inputs =
         Inputs::for_operation(dataset, reference, &settings, prior, Operation::Calibration)?;
@@ -615,7 +598,14 @@ pub(super) fn replay(
     let (row, column) = p;
     let estimates = map
         .pixel(row, column)
-        .ok_or_else(|| AnalysisError::Input("Select a fitted map pixel.".into()))?
+        .ok_or_else(|| {
+            let reason = match map.status.get(p) {
+                Some(&pixel_status::MASKED) => "This pixel was masked.",
+                Some(&UNVISITED) => "This pixel was not visited.",
+                _ => "Select a fitted map pixel.",
+            };
+            AnalysisError::Input(reason.into())
+        })?
         .map_err(|e| {
             let message = map
                 .failure_messages
@@ -719,6 +709,7 @@ pub(super) fn replay(
         settings.instrument = Some(crate::TransmissionInstrument::NoBroadening);
     }
     let mut inputs = Inputs::new(&dataset, isotopes, &settings, cal.as_ref())?;
+    report::check_replay(provenance, Arc::make_mut(&mut inputs.provenance))?;
     if let Some(mask) = excluded {
         if mask.len() != bins {
             return Err(AnalysisError::Input(

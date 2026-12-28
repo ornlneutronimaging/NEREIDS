@@ -2,7 +2,6 @@ use super::{analyze, landing, result_widgets};
 use crate::quantity as q;
 use crate::state::{AppState, Colormap};
 use crate::widgets::{design, image_view};
-use egui_plot::Line;
 
 pub(crate) fn results_step(ui: &mut egui::Ui, state: &mut AppState) {
     if let Some(map) = &state.spatial_result
@@ -172,8 +171,50 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
         if state.results_tab == 0 {
             ui.label("Current data only.");
             analyze::spectrum_view(ui, state, height);
+            if paused
+                && let Some(map) = state
+                    .spatial_result
+                    .as_ref()
+                    .and_then(|m| m.report.as_ref())
+            {
+                let p = (y, x);
+                let dof = map.degrees_of_freedom[p];
+                let quality = q::quality(
+                    map.provenance.settings.path == nereids_analysis::FitPath::Counts,
+                    map.pixel_statistic(p).reduced(dof),
+                    map.unweighted,
+                );
+                ui.label(format!("{quality} · {dof} degrees of freedom"));
+                if let Some(message) = map.stop_messages.get(&(y * map.status.ncols() + x)) {
+                    ui.label(message);
+                } else if map.termination[p] == nereids_analysis::ROUNDOFF_CODE {
+                    ui.label(nereids_analysis::ROUNDOFF);
+                }
+                for group in &map.provenance.settings.spectrum.groups {
+                    if let Some(d) = map.estimate(nereids_analysis::EstimateRole::Density(group)) {
+                        let flag = match d.bound[p] {
+                            1 => "Lower limit",
+                            2 => "Upper limit",
+                            3 => "Fixed",
+                            _ if d.determined[p] == 0 => "Undetermined",
+                            _ => "Free",
+                        };
+                        ui.label(format!(
+                            "{}   {} · {flag}",
+                            group.name,
+                            q::DENSITY.with_unit(d.value[p])
+                        ));
+                    }
+                }
+            }
         }
         return;
+    }
+    if state.inspecting_map()
+        && let Some((y, x)) = state.display_pixel()
+        && let Some(report) = analyze::map_pixel(state, y, x)
+    {
+        analyze::results::replay_warnings(ui, &report);
     }
     if state.results_tab == 1 {
         let report = state
@@ -219,7 +260,7 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                     q::NUMBER.value(rms)
                 ));
             }
-            let Ok(energies) = nereids_analysis::result_energies(&report.provenance) else {
+            let Ok(energies) = nereids_analysis::fitted_energies(&report) else {
                 ui.label(q::AXIS_UNAVAILABLE);
                 return;
             };
@@ -227,10 +268,15 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                 ui.label(q::RESIDUAL_LENGTH);
                 return;
             }
-            let points: Vec<[f64; 2]> = energies
-                .into_iter()
-                .zip(&residuals.values)
-                .filter_map(|(energy, v)| Some([energy, (*v)?]))
+            let values: Vec<_> = residuals
+                .values
+                .iter()
+                .map(|v| v.unwrap_or(f64::NAN))
+                .collect();
+            let points: Vec<_> = energies
+                .iter()
+                .zip(&values)
+                .filter_map(|(&x, &y)| nereids_analysis::plot_point(x, y))
                 .collect();
             if state.expert
                 && let Some(max) = residuals.max_abs
@@ -269,9 +315,15 @@ fn details(ui: &mut egui::Ui, state: &mut AppState, height: f32) {
                             egui_plot::HLine::new(q::Series::Zero.name(), 0.).color(zero),
                             q::Series::Zero.style(),
                         ));
-                        plot.line(
-                            Line::new(q::Series::Residual.name(), points).color(palette.accent),
-                        );
+                        for line in design::build_fit_lines(
+                            palette.accent,
+                            &energies,
+                            &values,
+                            1.,
+                            q::Series::Residual,
+                        ) {
+                            plot.add(line);
+                        }
                     })
             });
         } else {
@@ -346,17 +398,33 @@ fn provenance(ui: &mut egui::Ui, state: &AppState) {
     if let Some(v) = omitted {
         ui.label(format!("Maximum omitted pulse fraction   {v:.6e}"));
     }
-    for (quantity, value) in [
-        (q::PATH, p.geometry.flight_path_m),
-        (q::ORIGIN, p.geometry.time_zero_us),
-        (
-            q::TEMPERATURE,
-            settings.spectrum.temperature.map(|t| t.start()),
-        ),
-    ] {
-        if let Some(value) = value {
-            ui.label(format!("{}   {}", quantity.name, quantity.with_unit(value)));
-        }
+    if p.axis.unit == nereids_io::spectrum::SpectrumUnit::EnergyEv {
+        ui.label(format!(
+            "File geometry · {}",
+            crate::notice::geometry(p.geometry)
+        ));
+    } else if p.calibration.is_none() {
+        ui.label(format!(
+            "Input geometry · {}",
+            crate::notice::geometry(p.geometry)
+        ));
+    }
+    if let Some(c) = &p.calibration {
+        ui.label(format!(
+            "Calibrated · {}",
+            crate::notice::geometry(nereids_analysis::Geometry {
+                flight_path_m: Some(c.flight_path_m),
+                time_zero_us: Some(c.time_zero_us)
+            })
+        ));
+    }
+    ui.label("Starting values");
+    if let Some(t) = settings.spectrum.temperature {
+        ui.label(format!(
+            "{}   {}",
+            q::TEMPERATURE.name,
+            q::TEMPERATURE.with_unit(t.start())
+        ));
     }
     for group in &settings.spectrum.groups {
         ui.label(format!(

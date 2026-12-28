@@ -1,5 +1,4 @@
 import json
-
 from pathlib import Path
 
 import numpy as np
@@ -288,6 +287,7 @@ def test_density_map_and_cancellation():
     assert a.map(whole, mask, isotope, settings, excluded=excluded).region_fit is not None
     assert a.map(pair(sample + .5), mask, isotope, settings).region_fit is not None
     mapped = a.map(counts, mask, isotope, settings, excluded=excluded)
+    cases.check_paired_replay(counts, settings, isotope, mask, times, sample, beam, partial)
     restored = a.FitSettings.from_dict(settings.as_dict())
     assert mapped.statistic.tobytes() == a.map(counts, mask, isotope, restored, excluded=excluded).statistic.tobytes()
     with pytest.raises(a.AnalysisError, match="bin, row, column") as error:
@@ -368,7 +368,7 @@ def test_regional_poisson_spectra():
             assert abs(np.mean(sums) - truth) < abs(np.mean(means) - truth)
 
 
-def test_calibration_exchange():
+def test_calibration_exchange(tmp_path):
     isotope, times, values, sigma = _reference()
     np.testing.assert_allclose(cases.bins([100., 101.], [(isotope[0][0], 0.)], family="none", temperature_k=0., t0_us=0., flight_path_m=10.), [1.])
     for calibrate in (False, True):
@@ -461,7 +461,9 @@ def test_calibration_exchange():
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats.statistic
     prior = nereids.Calibration.from_dict(c.as_dict() | {"t0_us": .1, "flight_path_m": 10.1})
-    settings.instrument = {"Gaussian": [a.Param.free(.3, .2, .8), a.Param.fixed(0.), a.Param.fixed(.3)]}
+    table = tmp_path / "delay.txt"
+    table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
+    settings.instrument = a.measured_response(nereids.load_resolution(str(table), 10.1))
     repeated = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings, calibration=prior)
     assert repeated.calibration.as_dict() == c.as_dict()
     assert repeated.statistic == direct.statistic
@@ -474,29 +476,29 @@ def test_calibration_exchange():
 
 
 def test_moderator_pre_origin_limit():
-    isotope, _, _, _ = _reference()
+    reference = [(nereids.create_resonance_data(26, 56, 55., 0., [], formalism="slbw"), .00015)]
     edges = 127.8 + .16 * np.arange(7)
     counts = np.full(6, 1000)
     pulse = dict(family="moderator", shape=(.48, .27, .1, .13, 0., 0.), grid=(5., 300., 3, 32), temperature_k=293.6)
-    c, stats = cases.reference(engine.calibrate(*cases.counts("calibrate", counts, counts, edges, [], c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
+    c, stats = cases.reference(engine.calibrate(*cases.counts("calibrate", counts, counts, edges, reference, c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
                                         **pulse)))
-    assert stats.grid.max_pre_origin_fraction == pytest.approx(4.995099348963058e-7, rel=1e-10, abs=0.)
     with pytest.raises(nereids.CountsFitError, match="Too much of the pulse") as rejected:
         engine.fit(*cases.counts("fit", counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=1e-8))
     assert "pre_origin_limit" in rejected.value.detail
     fitted_beam = engine.fit(*cases.counts("fit", counts, counts, edges, [], c=1., calibration=c, temperature_k=293.6, pre_origin_limit=2e-6))
     assert fitted_beam.counts.expected_open == pytest.approx(counts)
     assert c.as_dict()["moderator"] == [["sqrt_energy", [.48, .27]], .1, ["constant", [.13]], 0., 0.]
-    flat = engine.fit(*cases.transmission("fit", None, np.full(6, .8), np.ones(6), [(isotope[0][0], 0.)],
+    flat = engine.fit(*cases.transmission("fit", None, np.full(6, .8), np.ones(6), [(reference[0][0], 0.)],
                                     bin_edges_us=edges, calibration=c, fix_densities=True,
                                     temperature_k=0., normalization=[(1., .1, 2.), 0., 0.]))
     assert cases.estimate(flat, "normalization coefficient 1").value == pytest.approx(.8)
     assert flat.grid.max_pre_origin_fraction == pytest.approx(3.79384167575198e-7, rel=1e-10)
-    direct = engine.fit(*cases.counts("fit", counts, counts, edges, [], c=1., t0_us=0., flight_path_m=25.,
-                                **pulse))
-    assert direct.grid.max_pre_origin_fraction == pytest.approx(stats.grid.max_pre_origin_fraction)
+    for items, expected in [([], 4.995099348963058e-7), (reference, stats.grid.max_pre_origin_fraction)]:
+        direct = engine.fit(*cases.counts("fit", counts, counts, edges, items, c=1., t0_us=0., flight_path_m=25.,
+                                         fix_densities=True, **pulse))
+        assert direct.grid.max_pre_origin_fraction == pytest.approx(expected, rel=1e-10, abs=0.)
     with pytest.raises(ValueError, match="Too much of the pulse") as rejected:
-        cases.reference(engine.calibrate(*cases.counts("calibrate", counts, counts, edges, [], c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
+        cases.reference(engine.calibrate(*cases.counts("calibrate", counts, counts, edges, reference, c=1., t0_us=(0., 0., 1.), flight_path_m=25.,
                                  pre_origin_limit=1e-8, **pulse)))
     assert "127.800000" in rejected.value.detail and "pre_origin_limit" in rejected.value.detail
 

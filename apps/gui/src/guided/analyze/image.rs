@@ -1,5 +1,21 @@
 use super::*;
 use crate::quantity as q;
+pub(super) fn selection_hint(ui: &mut egui::Ui, state: &AppState) {
+    use crate::notice::Action;
+    let refit = matches!(
+        state
+            .notices
+            .visible(state.guided_step)
+            .and_then(|n| n.action),
+        Some(Action::Fit(_) | Action::Refit)
+    );
+    if fit_blocked(state, state.target) != Some(DRAW_REGION)
+        && !(refit && crate::edits::refit_blocked(state) == Some(DRAW_REGION))
+    {
+        ui.label("Click a pixel or Shift-drag on the image to select a region.");
+    }
+}
+
 pub(super) fn image_tool_strip(
     ui: &mut egui::Ui,
     state: &mut AppState,

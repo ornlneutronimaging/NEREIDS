@@ -299,6 +299,57 @@ pub fn counts_statistic_maps(report: &MapReport) -> (Array2<f64>, Array2<f64>) {
     )
 }
 
+pub(super) fn wrong_observations() -> AnalysisError {
+    AnalysisError::Input(
+        "Map replay failed. The observations, nuclear evaluations or exclusion mask may differ. Reopen the saved project, restore the original inputs or refit the map.".into(),
+    )
+}
+
+pub(super) fn check_statistic(
+    report: &FitReport,
+    sigma: Option<&[f64]>,
+) -> Result<(), AnalysisError> {
+    let (Statistic::ChiSquare(value) | Statistic::Deviance(value)) = report.statistic;
+    let mut replayed = 0.;
+    let mut bins = 0;
+    for (i, residual) in report.residuals.values.iter().enumerate() {
+        if let Some(r) = residual {
+            replayed += (r / sigma.map_or(1., |s| s[i])).powi(2);
+            bins += 1;
+        }
+    }
+    if (value - replayed).abs() <= 1e-8 * value + 1e-12 * f64::from(bins) {
+        Ok(())
+    } else {
+        Err(wrong_observations())
+    }
+}
+
+pub(super) fn check_replay(
+    recorded: &Provenance,
+    supplied: &mut Provenance,
+) -> Result<(), AnalysisError> {
+    let saved = &recorded.evaluations;
+    let current = &supplied.evaluations;
+    if (!saved.is_empty() && saved.len() != current.len())
+        || saved.iter().zip(current).any(|(a, b)| {
+            a.isotope != b.isotope
+                || (a.evaluation.sha256.is_some() && a.evaluation.sha256 != b.evaluation.sha256)
+        })
+    {
+        return Err(AnalysisError::Input(
+            "Nuclear data differ from this map. Load the original evaluation or refit the map."
+                .into(),
+        ));
+    }
+    if (saved.is_empty() && !current.is_empty())
+        || saved.iter().any(|m| m.evaluation.sha256.is_none())
+    {
+        supplied.warnings.push("No digest was saved for one or more evaluations. The nuclear data for this curve cannot be checked.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn evaluation_library(
     members: &[MemberEvaluation],
     dataset: &Dataset,

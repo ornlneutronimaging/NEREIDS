@@ -27,15 +27,12 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
             .collect()
     };
 
-    let normalized = state
-        .normalized
-        .as_ref()
-        .map(|nd| nd.transmission.as_ref().clone());
+    let normalized = state.normalized.as_ref().map(|nd| nd.transmission.clone());
     let normalized_uncertainty = state
         .normalized
         .as_ref()
-        .map(|nd| nd.uncertainty.as_ref().clone())
-        .or_else(|| state.uncertainties.as_deref().cloned());
+        .map(|nd| nd.uncertainty.clone())
+        .or_else(|| state.uncertainties.clone());
 
     let path =
         |p: &Option<std::path::PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -144,6 +141,7 @@ pub(crate) fn snapshot_from_state(state: &AppState) -> ProjectSnapshot {
         spectrum_kind: spectrum_kind.into(),
         rebin_factor: state.rebin_factor.min(u32::MAX as usize) as u32,
         rebin_applied: state.rebin_applied,
+        project_path: state.project_file_path.clone(),
         normalized,
         normalized_uncertainty,
         energies: state.energies.clone(),

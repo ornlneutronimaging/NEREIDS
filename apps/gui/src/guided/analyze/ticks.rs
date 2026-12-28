@@ -1,11 +1,16 @@
 use super::*;
 use crate::quantity as q;
+
+fn marker(energy: f64, time_axis: Option<nereids_analysis::Geometry>) -> Option<f64> {
+    time_axis.map_or(Some(energy), |g| nereids_analysis::detector_time(energy, g))
+}
+
 pub(super) fn draw_aligned_tick_row(
     ui: &mut egui::Ui,
     row_index: usize,
     row: &TickRow<'_>,
     transform: &PlotTransform,
-    state: &AppState,
+    time_axis: Option<nereids_analysis::Geometry>,
 ) -> Option<DraggedResonanceRuler> {
     let strip_height = crate::theme::size(ui, 18.);
 
@@ -50,13 +55,7 @@ pub(super) fn draw_aligned_tick_row(
     for range in row.data.ranges.iter().filter(|r| r.resolved) {
         for lg in &range.l_groups {
             for res in &lg.resonances {
-                let Some(x) = design::resonance_energy_to_axis(
-                    res.energy,
-                    state.analyze_spectrum_axis,
-                    state.axis.unit,
-                    state.geometry.flight_path_m.unwrap_or_default(),
-                    state.geometry.time_zero_us.unwrap_or(f64::NAN),
-                ) else {
+                let Some(x) = marker(res.energy, time_axis) else {
                     continue;
                 };
                 if x < x_lo || x > x_hi {
@@ -66,7 +65,6 @@ pub(super) fn draw_aligned_tick_row(
                     .position_from_point_x(x)
                     .clamp(track_rect.left(), track_rect.right());
                 candidates.push(TickCandidate {
-                    axis_x: x,
                     energy_ev: res.energy,
                     x_pos,
                 });
@@ -134,7 +132,6 @@ fn dragged_resonance_from_response(
                 DraggedResonanceRuler {
                     label: row.label.clone(),
                     color: row.color,
-                    axis_x: candidate.axis_x,
                     energy_ev: candidate.energy_ev,
                 },
             );
@@ -157,26 +154,29 @@ pub(super) fn draw_dragged_resonance_ruler(
     ui: &egui::Ui,
     transform: &PlotTransform,
     ruler: &DraggedResonanceRuler,
-    state: &AppState,
+    time_axis: Option<nereids_analysis::Geometry>,
 ) {
+    let Some(value) = marker(ruler.energy_ev, time_axis) else {
+        return;
+    };
     let frame = *transform.frame();
     let x = transform
-        .position_from_point_x(ruler.axis_x)
+        .position_from_point_x(value)
         .clamp(frame.left(), frame.right());
     let pointer_y = ui
         .input(|i| i.pointer.hover_pos())
         .map_or(frame.top() + 14.0, |pos| {
             pos.y.clamp(frame.top() + 14.0, frame.bottom() - 14.0)
         });
-    let label = match state.analyze_spectrum_axis {
-        SpectrumAxis::EnergyEv => {
+    let label = match time_axis {
+        None => {
             format!("{}  {}", ruler.label, q::ENERGY.with_unit(ruler.energy_ev))
         }
-        SpectrumAxis::TofMicroseconds => {
+        Some(_) => {
             format!(
                 "{}  {} ({})",
                 ruler.label,
-                q::ORIGIN.with_unit(ruler.axis_x),
+                q::ORIGIN.with_unit(value),
                 q::ENERGY.with_unit(ruler.energy_ev)
             )
         }

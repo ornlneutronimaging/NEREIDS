@@ -29,7 +29,7 @@ pub(super) fn read_data_links(
     Ok(())
 }
 
-fn cube(group: &hdf5::Group, name: &str, embedded: bool) -> Result<Array3<f64>, IoError> {
+fn cube(group: &hdf5::Group, name: &str, embedded: bool) -> Result<Arc<Array3<f64>>, IoError> {
     let ds = group.dataset(name).map_err(|e| hdf5_err(name, e))?;
     let path = format!("{}/{name}", group.name());
     let shape = ds.shape();
@@ -45,6 +45,7 @@ fn cube(group: &hdf5::Group, name: &str, embedded: bool) -> Result<Array3<f64>, 
     };
     let data = ds.read_raw().map_err(|e| hdf5_err(&path, e))?;
     Array3::from_shape_vec((frames, rows, cols), data)
+        .map(Arc::new)
         .map_err(|e| hdf5_err(&format!("{path} reshape"), e))
 }
 

@@ -1,0 +1,194 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+
+from nereids.mcp import server, workflow
+
+
+def check_values(root, iron):
+    check_library(root, iron)
+    check_axis(root, iron)
+    check_arms(root, iron)
+    path = root / "analysis.json"
+    data = dict(kind="counts", path="duplicate.npz", flight_path_m=10., delay_us=0., pc_ratio=1.)
+    fit = dict(temperature_k=0., fix_densities=True)
+    edges = [100., 101., 102., 103.]
+    base = dict(data=data, fit=fit, isotopes=[iron], resolution="none", mode="single_spectrum")
+    arrays = dict(sample_counts=[80]*3, open_beam_counts=[100]*3, tof_edges_us=edges)
+    np.savez(root / data["path"], **arrays)
+
+    def check(manifest, *conflicts):
+        path.write_text(json.dumps(manifest))
+        report = server.validate_resonance_dataset(str(path))
+        dry = server.process_resonance_dataset(str(path), dry_run=True)
+        run = server.process_resonance_dataset(str(path))
+        assert report == dry["validation"]
+        if conflicts:
+            assert not report["valid"] and not run["success"], (report, run)
+            assert all(key in run["error"] for key in conflicts), run["error"]
+            return
+        assert report["valid"] and run["success"], (report, run)
+        assert report["termination"] == run["results"]["termination"]
+        assert report["warnings"] == run["validation_warnings"]
+        return report["warnings"]
+
+    for value in (None, [], 3):
+        (root / "scale.json").write_text(json.dumps(value))
+        check(dict(base, fit=dict(fit, calibration="scale.json")), "scale.json", "object")
+    same = dict(fit, isotopes=[iron], c=1., t0_us=0., bin_edges_us=edges)
+    check(dict(base, input=data, fit=same, fitting=same))
+    check(dict(base, fit=dict(fit, detect_pixels=None, calibration=None, t0_us=None), groups=None))
+    assert not any("NPZ" in w for w in check(dict(base, fit=dict(fit, c=1.0000001))))
+    unused = dict(base, memo="test", data=dict(data, dealy_us=.1), resolution=dict(kind="none", flight_pat_m=11.))
+    notes = check(unused)
+    assert [w for w in notes if w.startswith("Not used")] == ["Not used: data.dealy_us, memo, resolution.flight_pat_m"]
+    np.savetxt(root / "points.txt", [[52., .9, .01], [51., .2, .01], [50., .6, .01]])
+    text = dict(path="points.txt", mask_key="missing", edges_key="missing", detect_pixels=True,
+                energy_grid=dict(star_ev=52.))
+    notes = check(dict(base, data=text, name="demo", physics="neutron-resonance"))
+    assert notes == ["Not used: data.detect_pixels, data.edges_key, data.energy_grid.star_ev, data.mask_key"]
+    check(dict(base, fit=dict(fit, t0_us=.5)), "delay_us", "t0_us", "0.5")
+    check(dict(base, data=dict(data, delay_us=1000.), fit=dict(fit, t0_us=1000.0005)), "delay_us", "t0_us")
+    check(dict(base, fit=dict(fit, c=2.)), "pc_ratio", "fit.c")
+    check(dict(base, fit=dict(fit, proton_charges="12")), "proton charges")
+    check(dict(base, data=dict(data, detect_pixels=True), fit=dict(fit, detect_pixels=False)),
+          "data.detect_pixels", "fit.detect_pixels")
+    check(dict(base, data=dict(data, bin_edges_us=edges), fit=dict(fit, bin_edges_us=[1, 2, 3, 4])),
+          "data.bin_edges_us", "fit.bin_edges_us")
+    check(dict(base, fitting=dict(fit, temperature_k=300.)), "fit", "fitting")
+    check(dict(base, isotopes=[dict(iron, density=.1)]), "initial_density", "density")
+    check(dict(base, isotopes=[dict(iron, endf_file="ignored")]), "synthetic_resonance", "endf_file")
+
+    np.savez(root / data["path"], **arrays, delay_us=.5, pc_ratio=2., dead_pixels=[[True]])
+    recorded = dict(kind="counts", path=data["path"], flight_path_m=10., dead_pixels=[[False]])
+    check(dict(base, data=recorded))
+    corrected = dict(data, dead_pixels=[[False]], proton_charge_sample=6., proton_charge_ob=2.)
+    notes = " ".join(check(dict(base, data=corrected)))
+    assert all(k in notes for k in ("NPZ.delay_us", "NPZ.pc_ratio", "charge ratio", "archive mask"))
+    np.savez(root / data["path"], **arrays, delay_us=[1., 2.], pc_ratio="bad", dead_pixels=[2])
+    notes = check(dict(base, data=dict(data, dead_pixels=[[False]])))
+    assert sum("Discarded" in w for w in notes) == 3
+    check(base, "pixel mask")
+    check(dict(base, data=dict(data, pc_ratio=None)), "pc_ratio")
+    check(dict(base, data=dict(data, delay_us=None)), "delay_us")
+    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[51., 50., 49.])
+    points = dict(kind="transmission", path=data["path"], unweighted=True)
+    check(dict(base, data=points, fit=dict(fit, unweighted=False)), "data.unweighted", "fit.unweighted")
+    np.savetxt(root / "grid.txt", [51., 50., 47.])
+    check(dict(base, data=dict(points, energy_grid="grid.txt")), "energies_ev", "energy_grid.path")
+
+    np.savez(root / data["path"], **arrays, delay_us=[1., 2.], pc_ratio="bad", dead_pixels=[2])
+    notes = check(dict(base, data=dict(data, dead_pixels=[[False]])))
+    assert sum("Discarded" in w for w in notes) == 3
+    check(base, "pixel mask")
+    check(dict(base, data=dict(data, pc_ratio=None)), "pc_ratio")
+    check(dict(base, data=dict(data, delay_us=None)), "delay_us")
+    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[52., 51., 50.], uncertainty=[.01, .01, np.inf])
+    check(dict(base, data=dict(points, unweighted=False)))
+    result = server.process_resonance_dataset(str(path))["results"]
+    assert result["energy_range_ev"] == [51., 52.]
+
+
+def check_reference(tool, args, config, iron, expected):
+    if tool is server.calibrate_counts:
+        with pytest.raises(server.nereids.AnalysisError, match="proton charges"):
+            tool(*args, [dict(iron, initial_density=.00015)], dict(config, proton_charges="12"))
+    for value in (None, "0.001", False, np.inf):
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [dict(iron, initial_density=value)], config)
+        group = dict(name="Fe", members=[dict(iron, fraction=1.)], density=value)
+        with pytest.raises(ValueError, match="initial_density.*density"):
+            tool(*args, [], dict(config, groups=[group]))
+    with pytest.raises(server.nereids.AnalysisError, match="positive total density"):
+        tool(*args, [iron], config)
+    alias = dict(iron, initial_density=None, density=.00015)
+    for time in (1., [1., 0., 2.]):
+        with pytest.raises(ValueError, match="nominal_time.*t0_us"):
+            tool(*args, [alias], dict(config, nominal_time=0., t0_us=time))
+    assert tool(*args, [alias], dict(config, nominal_time=0.)) == expected
+    assert tool(*args, [alias], config) == expected
+    zero = dict(iron, isotope="Fe-57")
+    mixture = tool(*args, [alias, zero], config)
+    assert mixture == tool(*args, [alias, dict(zero, initial_density=None, density=0)], config)
+
+
+def check_library(root, iron):
+    fe = workflow._components({}, [iron], root)[0]["isotopes"][0][0]
+    loader = Mock(return_value=fe)
+    np.savez(root / "point.npz", energies_ev=[52., 51., 50.], transmission=[.9, .2, .6])
+    data = dict(kind="transmission", path="point.npz", unweighted=True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(workflow.nereids, "load_endf", loader)
+        for library, label in [(None, "jeff3.3"), ("endf8.1", None), ("endf8.1", "endf8.1"), ("endf8.1", "jeff3.3")]:
+            config = dict(data=data, isotopes=["Fe-56"])
+            if library:
+                config["library"] = library
+            if label:
+                config["endf_library"] = label
+            loader.reset_mock()
+            workflow._inputs(root, {"frontmatter": config}, False)
+            loader.assert_called_once_with(26, 56, library=library)
+
+
+def check_axis(root, iron):
+    data = dict(kind="transmission", path="axis.npz", unweighted=True, energy_min_ev=45., energy_max_ev=55.,
+                flight_path_m=10., delay_us=0.)
+
+    def read():
+        config = dict(data=data, isotopes=[iron])
+        notes = {"overrides": []}
+        args, *_ = workflow._inputs(root, {"frontmatter": config}, False, notes=notes)
+        if "energy_grid" in data or "energies_ev" in data:
+            assert "file.energies_ev" in notes["overrides"][0]
+        return list(zip(args[0].axis.values, args[0].values.ravel(), strict=True))
+
+    np.savez(root / "axis.npz", transmission=[.9, .2, .6])
+    assert read() == [(45., .9), (50., .2), (55., .6)]
+    np.savez(root / "axis.npz", energies_ev=[52., 51., 50.], transmission=[.9, .2, .6])
+    assert read() == [(52., .9), (51., .2), (50., .6)]
+    for key, correction, reverse in [
+        ("energy_grid", dict(start_ev=55., stop_ev=45.), dict(start_ev=45., stop_ev=55.)),
+        ("energies_ev", [55., 50., 45.], [45., 50., 55.]),
+    ]:
+        data[key] = correction
+        assert read() == [(55., .9), (50., .2), (45., .6)]
+        data[key] = reverse
+        with pytest.raises(ValueError, match="same order"):
+            read()
+        del data[key]
+    np.savez(root / "axis.npz", tof_edges_us=[98., 99., 100., 101.], transmission=[.9, .2, .6])
+    args, *_ = workflow._inputs(root, {"frontmatter": dict(data=data, isotopes=[iron])}, False)
+    np.testing.assert_array_equal(args[0].axis.values, [98., 99., 100., 101.])
+    raw = np.arange(4, dtype=np.float64) + 98.1
+    np.savez(root / "axis.npz", raw_edges=raw, tof_edges_us=raw + 1, bin_edges_us=raw.astype(np.float32),
+             transmission=[.9, .2, .6])
+    config = {"frontmatter": dict(data=data, isotopes=[iron])}
+    with pytest.raises(ValueError, match="tof_edges_us.*bin_edges_us"):
+        workflow._inputs(root, config, False)
+    data["edges_key"] = "raw_edges"
+    args, *_ = workflow._inputs(root, config, False)
+    np.testing.assert_array_equal(args[0].axis.values, raw)
+
+
+def check_arms(root, iron):
+    def load(path, **kwargs):
+        edges = [98., 99., 100.] if Path(path).name == "sample" else [98., 99.5, 100.]
+        return SimpleNamespace(counts=np.ones((2, 1, 1)), dead_pixels=None, tof_edges_us=edges,
+                               flight_path_m=10., _flight_paths=[], time_note=None)
+
+    data = dict(kind="nexus", sample_path="sample", open_beam_path="beam", flight_path_m=10.,
+                delay_us=0., pc_ratio=1., bin_edges_us=[98., 99., 100.])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(workflow.nereids, "load_nexus_histogram", load)
+        manifest = {"frontmatter": dict(data=data, isotopes=[iron])}
+        with pytest.raises(ValueError, match="edges must match"):
+            workflow._inputs(root, manifest, False)
+        data.update(open_beam_path="sample", bin_edges_us=[98., 99.25, 100.])
+        notes = {"overrides": [], "time": []}
+        args, *_ = workflow._inputs(root, manifest, False, notes=notes)
+        np.testing.assert_array_equal(args[0].axis.values, data["bin_edges_us"])
+        assert "NeXus edges" in notes["overrides"][0]
