@@ -145,7 +145,9 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     let norm = match state.normalized {
         Some(ref n) => n,
         None => {
-            ui.label("No normalized data available.");
+            if crate::guided::normalize::exposure_hint(state).is_none() {
+                ui.label("No normalized data available.");
+            }
             return;
         }
     };
@@ -245,7 +247,13 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         let mut sample: Vec<_> = f.sample.iter().map(|&v| v as f64).collect();
         let mut beam = f.scaled_open.clone();
         // Masked bins in a report hold placeholders, including both arms of a pair.
-        let current = live().ok();
+        let current = live();
+        if let Err(e) = &current
+            && e == crate::guided::normalize::CALCULATING
+        {
+            ui.label(e);
+        }
+        let current = current.ok();
         let raw = current
             .as_ref()
             .and_then(|d| d.counts.as_ref())

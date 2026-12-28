@@ -447,9 +447,12 @@ impl Notices {
     }
 }
 
-fn action_button(ui: &mut egui::Ui, label: &str, reason: Option<&str>) -> bool {
+fn action_button(ui: &mut egui::Ui, state: &AppState, label: &str, reason: Option<&str>) -> bool {
     let clicked = crate::jobs::button(ui, label, reason).clicked();
-    if let Some(text) = reason.filter(|_| ui.is_enabled()) {
+    let in_title = state.guided_step == GuidedStep::Analyze
+        && state.target == crate::guided::analyze::Selection::Region
+        && reason == Some(crate::guided::analyze::DRAW_REGION);
+    if let Some(text) = reason.filter(|_| ui.is_enabled() && !in_title) {
         ui.label(text);
     }
     clicked
@@ -519,6 +522,7 @@ fn recovery(ui: &mut egui::Ui, state: &mut AppState, action: Action) {
         Refit
             if action_button(
                 ui,
+                state,
                 crate::edits::refit_label(state),
                 crate::edits::refit_blocked(state),
             ) =>
@@ -664,7 +668,7 @@ pub(crate) fn present(ui: &mut egui::Ui, state: &mut AppState) {
                             ) => n.operation.and_then(|op| crate::jobs::blocked(state, op)),
                             _ => None,
                         };
-                        if action_button(ui, label, reason) {
+                        if action_button(ui, state, label, reason) {
                             match n.action {
                                 Some(Action::Uncertainties) => state.file_dialogs.pick_file(
                                     crate::file_dialog::DialogIntent::Uncertainties,

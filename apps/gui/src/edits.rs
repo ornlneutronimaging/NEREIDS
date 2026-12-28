@@ -514,7 +514,7 @@ pub(crate) fn banner(s: &mut AppState) {
             continue;
         };
         let (fitted, comparison) = fitted_inputs(s, t);
-        let text = if !has_fit(s, t) {
+        let text = if !has_fit(s, t) || crate::guided::normalize::exposure_hint(s).is_some() {
             None
         } else if comparison.is_err() {
             Some(

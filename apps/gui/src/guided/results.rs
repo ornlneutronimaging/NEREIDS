@@ -570,7 +570,9 @@ fn map_view(ui: &mut egui::Ui, state: &mut AppState) {
 }
 
 fn export(ui: &mut egui::Ui, state: &mut AppState) {
-    if let Some(reason) = crate::edits::stale(state) {
+    if super::normalize::exposure_hint(state).is_none()
+        && let Some(reason) = crate::edits::stale(state)
+    {
         ui.strong(format!(
             "{reason} changed. Export uses the settings saved with this fit."
         ));

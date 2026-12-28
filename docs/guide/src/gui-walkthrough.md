@@ -105,6 +105,8 @@ appears again when the desktop next saves a session.
 Enter both proton charges or the sample-to-open-beam **Exposure ratio**.
 The ratio takes precedence. Enter **1** for this equal-exposure example.
 Choose **Normalize**. **Processing history** records the sample-to-open-beam ratio.
+You can keep working while **Calculating spectrum** is shown. If you change
+the exposure, run **Normalize** again to enable **Analyze**.
 Inspect the transmission preview and move the time-bin
 slider to check another frame. If you supplied transmission directly, use
 **Prepare transmission**. Check the masked-pixel count before continuing.

@@ -8,7 +8,9 @@ use egui_plot::{PlotPoints, VLine};
 use ndarray::Axis;
 use nereids_analysis::{Selection, SpectrumData};
 use nereids_io::spectrum::SpectrumUnit;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+
+pub(super) const CALCULATING: &str = "Calculating spectrum";
 
 /// Draw the normalization controls within the guided scroll area.
 pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
@@ -66,6 +68,15 @@ pub(crate) fn normalize_step(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(8.0);
         transmission_preview_card(ui, state);
     }
+}
+
+pub(crate) fn exposure_hint(state: &AppState) -> Option<&'static str> {
+    (state.normalized.is_none()
+        && state.energies.is_some()
+        && state.sample_data.is_some()
+        && state.open_beam_data.is_some()
+        && state.exposure().is_ok())
+    .then_some("Exposure changed. Run Normalize again to enable Analyze.")
 }
 
 pub(super) fn exposure_required(state: &AppState) -> Option<&'static str> {
@@ -189,6 +200,7 @@ pub(crate) struct PreviewSpectrum {
     axis: nereids_analysis::Axis,
     energies: Option<Vec<f64>>,
     recent: Vec<CachedSpectrum>,
+    pending: Option<mpsc::Receiver<CachedSpectrum>>,
     #[cfg(test)]
     pub(crate) scans: usize,
 }
@@ -244,15 +256,32 @@ pub(crate) fn preview_spectrum(
                 .then(|| state.energies.clone())
                 .flatten(),
             recent: Vec::new(),
+            pending: None,
             #[cfg(test)]
             scans: 0,
         });
     }
     let cache = cache.as_mut().unwrap();
     let recent = &mut cache.recent;
+    if let Some(rx) = &cache.pending {
+        match rx.try_recv() {
+            Ok(entry) => {
+                recent.insert(0, entry);
+                cache.pending = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => (),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                cache.pending = None;
+                return Err("Could not calculate the spectrum.".into());
+            }
+        }
+    }
     if let Some(i) = recent.iter().position(|entry| entry.selection == selection) {
         recent[..=i].rotate_right(1);
         return recent[0].data.clone();
+    }
+    if cache.pending.is_some() {
+        return Err(CALCULATING.into());
     }
     // Normalize, Analyze and Results may each display a different region.
     recent.truncate(2);
@@ -260,15 +289,33 @@ pub(crate) fn preview_spectrum(
     {
         cache.scans += 1;
     }
-    let data = super::analyze::run::display_spectrum(state, norm, selection.clone()).map(Arc::new);
-    recent.insert(
-        0,
-        CachedSpectrum {
-            selection,
-            data: data.clone(),
-        },
-    );
-    data
+    let calculate = move |s: &AppState| CachedSpectrum {
+        data: super::analyze::run::display_spectrum(
+            s,
+            s.normalized.as_ref().unwrap(),
+            selection.clone(),
+        )
+        .map(Arc::new),
+        selection,
+    };
+    // Keep one scan in flight per input set, even while dragging a region.
+    if norm.transmission.len() > 262_144 {
+        let build = crate::jobs::snapshot(state);
+        let ctx = state.egui_ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send(calculate(&build()));
+                if let Some(ctx) = ctx {
+                    ctx.request_repaint();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        cache.pending = Some(rx);
+        return Err(CALCULATING.into());
+    }
+    recent.insert(0, calculate(state));
+    recent[0].data.clone()
 }
 
 fn preview_spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {

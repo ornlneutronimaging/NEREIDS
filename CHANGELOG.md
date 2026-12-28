@@ -36,8 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   request even if another worker finishes its check later.
 - Region fits check that the sample and open beam have the same dimensions
   before summing counts.
-- Normalize, Analyze and Results reuse the last three region spectra across
-  page changes. After changing exposure, run Normalize to restore the preview.
+- Normalize, Analyze and Results calculate large spectra in the background
+  and reuse the last three across page changes and calibration. After an
+  exposure change, the desktop points back to Normalize to enable Analyze.
+  Clearing the last region leaves one drawing hint.
 - Buttons that would restart a job wait for it to stop. Disabled refits and
   repeat exports explain what to do. **Show log** stays available.
   **Refit region** points to Normalize first if needed, then to Analyze to

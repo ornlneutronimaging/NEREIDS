@@ -503,7 +503,7 @@ fn commit(
             if !failed && !s.unsaved && matches!(s.confirm, Some(crate::edits::Confirm::Close)) {
                 s.confirm = None;
             }
-            if loaded || matches!(op, Calibrate | Normalize | Rebin | Uncertainty) {
+            if loaded || matches!(op, Normalize | Rebin | Uncertainty) {
                 s.preview_spectrum.take();
             }
         }

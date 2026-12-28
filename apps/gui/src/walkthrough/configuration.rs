@@ -155,16 +155,42 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
         let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
         let disabled = |label: &str| page.get_by_label(label).accesskit_node().is_disabled();
         assert!(disabled("Refit region"));
+        assert_eq!(page.query_all_by_label_contains("Shift-drag").count(), 1);
         if step == GuidedStep::Analyze {
             assert!(disabled("Fit region"));
         } else {
             page.get_by_label("In Analyze, Shift-drag on the image to draw a region.");
         }
     }
-    s.set_counts_charge_ratio_override(Some(2.));
+    s.target = Selection::Pixel;
+    s.guided_step = GuidedStep::Analyze;
     let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
-    page.get_by_label("Normalize the data first.");
+    assert_eq!(page.query_all_by_label_contains("Shift-drag").count(), 1);
     drop(page);
+    s.set_counts_charge_ratio_override(Some(2.));
+    let hint = "Exposure changed. Run Normalize again to enable Analyze.";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("changed.nrd.h5");
+    crate::project::on_save_project_picked(s, path.clone(), crate::state::SaveDataMode::Embedded);
+    crate::jobs::wait(s);
+    let mut opened = crate::state::AppState::default();
+    crate::project::load_project_from_path(&mut opened, &path);
+    crate::jobs::wait(&mut opened);
+    for state in [&mut *s, &mut opened] {
+        assert_eq!(
+            crate::guided::blocked(state, GuidedStep::Analyze),
+            Some(hint)
+        );
+        for step in [GuidedStep::Normalize, GuidedStep::Results] {
+            state.guided_step = step;
+            let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, state));
+            page.get_by_label(hint);
+            assert!(
+                page.query_by_label_contains("changed since this fit")
+                    .is_none()
+            );
+        }
+    }
     s.rois = original;
 }
 

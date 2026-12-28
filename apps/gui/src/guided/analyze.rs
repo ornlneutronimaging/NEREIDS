@@ -74,7 +74,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                     .inner;
                 ui.vertical(|ui| {
                     options(ui, state);
-                    ui.label("Click a pixel or Shift-drag on the image to select a region.");
+                    image::selection_hint(ui, state);
                 });
                 strip
             })
@@ -97,7 +97,7 @@ pub(crate) fn analyze_step(ui: &mut egui::Ui, state: &mut AppState) {
                 egui::vec2(width, 422.),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
-                    ui.label("Click a pixel or Shift-drag on the image to select a region.");
+                    image::selection_hint(ui, state);
                     if let Some(strip) = image_panel(ui, state) {
                         image::image_tool_strip(ui, state, strip);
                     }
@@ -154,9 +154,6 @@ fn options(ui: &mut egui::Ui, state: &mut AppState) {
         });
         fit_controls(ui, state);
         ui.label(state.fit_label());
-        if state.target == Selection::Region && state.rois.is_empty() {
-            ui.label("Shift-drag to draw a region first.");
-        }
         if state.target == Selection::Map && !state.rois.is_empty() {
             ui.label("Map only the drawn regions.");
         }
@@ -181,6 +178,8 @@ fn target_name(target: Selection) -> &'static str {
     }
 }
 
+pub(crate) const DRAW_REGION: &str = "In Analyze, Shift-drag on the image to draw a region.";
+
 pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'static str> {
     if let Some(reason) = crate::jobs::blocked(state, run::operation(target)) {
         return Some(reason);
@@ -192,7 +191,7 @@ pub(crate) fn fit_blocked(state: &AppState, target: Selection) -> Option<&'stati
         return Some(reason);
     }
     if target == Selection::Region && state.rois.is_empty() {
-        return Some("In Analyze, Shift-drag on the image to draw a region.");
+        return Some(DRAW_REGION);
     }
     state
         .temperature_k
