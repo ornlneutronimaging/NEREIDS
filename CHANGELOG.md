@@ -11,9 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Desktop saves compress data in parallel and show the percentage saved. On Unix, saves can also reuse unchanged image data. Windows recompresses all images.
-- MCP reports failed and empty maps during validation and processing. It rejects labels that would overwrite a density or uncertainty array.
-- MCP rejects conflicting declarations, including flight paths, time origins and isotope identities. Corrections to file metadata produce a warning. Spectrum validation reports termination and region warnings. Python checks measured response lengths and rejects unknown project libraries. A calibrated length may differ from the nominal length. Python dataset fields are read-only. Make a new dataset to change a measurement.
+- The MCP server rejects conflicting settings, including flight path, time
+  zero and isotope identity. Candidate 1 could give a wrong density without
+  a warning. Corrections to file values and unused settings produce warnings.
+  A calibrated length may differ from the nominal flight path.
+- MCP validation reports why a spectrum fit stopped and any region warning.
+  For maps, validation and processing report failed pixels and empty maps.
+  Labels that would overwrite another density or uncertainty array are rejected.
+- MCP reference densities must be finite numbers. A named calibration file
+  must contain a JSON object.
+- Python checks the flight path of a measured response and rejects unknown
+  nuclear library names when reading project inputs.
+- Desktop saves compress images in parallel and show progress in the status
+  bar and **Close project?** On Unix, a save can reuse unchanged images
+  from a project on the same filesystem. Windows recompresses all images.
 - Spectra and residuals use the fitted time origin and flight path. The same
   energies are available in `fit.json`, Python fit reports and single-spectrum
   MCP archives. The fit window selects the original detector bins.
@@ -125,6 +136,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   templates. There is no direct replacement for the `from_counts_with_nuisance`
   background cube. Pass `dead_pixels` as `a.Dataset(pixel_mask=...)` (True
   excludes). In `a.map`, True selects.
+- Python `Dataset` fields and array views are read-only. Leave the input
+  arrays unchanged and create a new dataset to change a measurement.
 - Replace `*_typed` calls with `a.fit` or `a.map` and settings. For unknown
   density as in `calibrate_energy`, fit transmission with free geometry and
   read `report.estimates`. For known densities use `a.calibrate` and read
@@ -147,6 +160,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cancellation. Pass `(level, order)` together to `stencil_quadrature`.
   The new `doppler::broaden_with_stop` also takes a final stop check and
   returns `Ok(None)` on cancellation. `doppler::broaden` keeps its signature.
+- In Rust, `save_project` and `save_project_with_data` now return
+  `Result<Option<SavedCubes>, IoError>`. `ProjectSnapshot` holds its image
+  arrays in `Arc` and adds `saved_cubes` and `save_progress`. Handle
+  `IoError::Destination` for output errors. `NexusHistogramData` adds
+  `flight_paths` for the lengths recorded in different groups.
+- Use `nereids_analysis::fitted_energies` for the displayed spectrum and
+  `result_energies` for the scale used to select bins.
 - Desktop HDF5 maps replace `chi_squared` with `reduced_chi_squared` or
   `residual_variance` for transmission. Counts use `half_deviance` and
   `reduced_deviance`. MCP returns paths in a fresh `nereids_fit_N` folder.
