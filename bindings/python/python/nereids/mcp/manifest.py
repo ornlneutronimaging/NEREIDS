@@ -249,9 +249,9 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
 
 def _get_isotope_entries(config: dict[str, Any], frontmatter: dict[str, Any]) -> list[Any]:
     entries = _aliases(config, "isotopes", "nuclides")
-    if entries is None and "isotope" in config:
+    if entries is None and config.get("isotope") is not None:
         entries = [{"isotope": config["isotope"]}]
-    if entries is None and "isotope" in frontmatter:
+    if entries is None and frontmatter.get("isotope") is not None:
         entries = [{"isotope": frontmatter["isotope"]}]
     if entries is None:
         return []

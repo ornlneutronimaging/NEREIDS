@@ -31,6 +31,7 @@ def check_values(root, iron):
 
     same = dict(fit, isotopes=[iron], c=1., t0_us=0., bin_edges_us=edges)
     check(dict(base, input=data, fit=same, fitting=same))
+    check(dict(base, fit=dict(fit, detect_pixels=None, calibration=None, t0_us=None), groups=None))
     assert not any("NPZ" in w for w in check(dict(base, fit=dict(fit, c=1.0000001))))
     unused = dict(base, memo="test", data=dict(data, dealy_us=.1), resolution=dict(kind="none", flight_pat_m=11.))
     notes = check(unused)
@@ -56,3 +57,8 @@ def check_values(root, iron):
     check(dict(base, data=points, fit=dict(fit, unweighted=False)), "data.unweighted", "fit.unweighted")
     np.savetxt(root / "grid.txt", [51., 50., 47.])
     check(dict(base, data=dict(points, energy_grid="grid.txt")), "energies_ev", "energy_grid.path")
+
+    np.savez(root / data["path"], transmission=[.8]*3, energies_ev=[52., 51., 50.], uncertainty=[.01, .01, np.inf])
+    check(dict(base, data=dict(points, unweighted=False)))
+    result = server.process_resonance_dataset(str(path))["results"]
+    assert result["energy_range_ev"] == [51., 52.]

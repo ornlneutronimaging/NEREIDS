@@ -156,7 +156,7 @@ def _instrument_kwargs(base, resolution_config, length):
 
 def _components(config, entries, base, options=None):
     if options is not None:
-        groups = config.get("groups", [])
+        groups = config.get("groups") or []
         for key, declared in (("isotopes", entries), ("groups", groups)):
             _one({key: declared, f"fit.{key}": options.pop(key, None)})
         densities = options.get("initial_densities")
@@ -340,7 +340,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         return value.item()
 
     def setting(key, option):
-        value = _one({f"data.{key}": meta.get(key), f"fit.{option}": options.get(option)},
+        value = _one({f"data.{key}": meta.get(key), f"fit.{option}": options.pop(option, None)},
                      {f"NPZ.{key}": scalar(key)}, warnings)
         if value is not None:
             options[option] = value
@@ -479,13 +479,14 @@ def _process_single_spectrum(base, manifest, output_dir, notes=None):
         density_uncertainties=np.asarray([e.standard_error for e in densities], dtype=float),
         isotope_names=np.asarray(names),
     )
+    used = energies[np.isfinite(result.residuals.values)]
     summary = _fit_result_summary(result, names)
     summary.update(
         {
             "mode": "single_spectrum",
             "data_path": str(data_path),
             "output_npz": str(result_npz),
-            "energy_range_ev": [float(np.nanmin(energies)), float(np.nanmax(energies))],
+            "energy_range_ev": [float(used.min()), float(used.max())],
             "n_energy": int(energies.size),
         }
     )
