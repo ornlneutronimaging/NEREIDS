@@ -10,7 +10,7 @@ def check_lengths(tmp_path, path, mode, data, fit, iron, refuse):
     import h5py
 
     for key in ("flight_path_m", "tof_offset_ns"):
-        for bad in ("25.1", [25., 26.]):
+        for bad in ("25.1", [25., 26.], h5py.Empty("f8")):
             with h5py.File(tmp_path / "beam.h5", "r+") as f:
                 f["entry"].attrs[key] = bad
             with pytest.raises((ValueError, OSError, RuntimeError), match=f"beam.h5.*{key}.*shape"):
@@ -33,7 +33,13 @@ def check_lengths(tmp_path, path, mode, data, fit, iron, refuse):
     assert workflow._resolution_kwargs(tmp_path, disabled, {}, 11.)["flight_path_m"] == 11.
     with pytest.raises(ValueError, match="data.flight_path_m"):
         workflow._resolution_kwargs(tmp_path, None, dict(calibration={}, flight_path_m=11.), files={"file": 10.})
-    workflow._components({}, [dict(iron, z=26, a=56)], tmp_path)
+    workflow._components({}, [dict(iron, z=None, a=None)], tmp_path)
+    with pytest.MonkeyPatch.context() as patch:
+        data_fe = workflow._components({}, [dict(iron, z=26, a=56)], tmp_path)[0]["isotopes"][0][0]
+        patch.setattr(workflow.nereids, "load_endf", lambda z, a, library: data_fe)
+        workflow._components({}, [dict(isotope="Fe56", z=26, a=56)], tmp_path)
+        with pytest.raises(ValueError, match="Fe57"):
+            workflow._components({}, [dict(isotope="Fe57", z=26, a=56)], tmp_path)
     for key in ("z", "a"):
         with pytest.raises(ValueError, match=f"Declared {key}="):
             workflow._components({}, [dict(iron, **{key: 1})], tmp_path)
@@ -52,6 +58,8 @@ def check_lengths(tmp_path, path, mode, data, fit, iron, refuse):
     manifest(data, fit | dict(flight_path_m=[10., 9., 11.]))
     with pytest.warns(UserWarning):
         refuse(path, "Conflicting flight paths")
+    fit = fit | dict(calibration=None)
+    pulse["flight_path_m"] = 10.300005
     for source in ("data", "fit"):
         for response in ("none", pulse):
             override = dict(flight_path_m=10.3)

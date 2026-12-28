@@ -629,8 +629,9 @@ fn read_f64_attr(group: &hdf5::Group, name: &str) -> Result<Option<f64>, IoError
         .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
     if attr.size() == 1
         && let Ok(values) = attr.read_raw::<f64>()
+        && let [value] = values.as_slice()
     {
-        return Ok(values.first().copied());
+        return Ok(Some(*value));
     }
     Err(IoError::InvalidParameter(format!(
         "{}: {} attribute {name}, shape {:?}, must contain one number.",

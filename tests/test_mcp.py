@@ -753,7 +753,7 @@ def _check_reference_density():
         (server.calibrate_counts, ([100, 100], [100, 100], edges), dict(geometry, c=1.)),
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
-        with pytest.raises(ValueError, match="resolution.*10.1.*fit.*10.0"):
+        with pytest.raises(ValueError, match="fit.*10.0.*resolution.*10.1"):
             tool(*args, reference, dict(config, resolution=dict(kind="gaussian", flight_path_m=10.1)))
         expected = tool(*args, reference, config)
         assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
