@@ -1,4 +1,5 @@
 use super::*;
+mod preview;
 
 pub(super) fn endf_warning(gui: &mut Gui) {
     let mut warnings = Vec::new();
@@ -146,6 +147,7 @@ pub(super) fn fresh_pair(gui: &mut Gui) {
     assert_eq!(reason(&s), Some("Normalize the data first."));
     press(gui, "Normalize");
     super::zoom::file_path(&gui.state().state);
+    preview::fixed_ratio(gui);
 }
 
 pub(super) fn region_revisit(s: &mut crate::state::AppState) {
@@ -182,6 +184,8 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, s));
     assert_eq!(page.query_all_by_label_contains("Shift-drag").count(), 1);
     drop(page);
+    preview::drawing(s);
+    s.rois = original;
     s.set_counts_charge_ratio_override(Some(2.));
     let hint = "Exposure changed. Run Normalize again to enable Analyze.";
     let dir = tempfile::tempdir().unwrap();
@@ -206,7 +210,7 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
             );
         }
     }
-    s.rois = original;
+    preview::export(&mut opened);
 }
 
 pub(super) fn map_disabled(gui: &Gui, expected: bool) {

@@ -603,6 +603,7 @@ mod tests {
         use crate::guided::normalize::preview_spectrum;
         let mut large = crate::jobs::snapshot(&state)();
         large.dead_pixels = None;
+        large.energies = Some(vec![1., f64::NAN]);
         let select = selected_region(&large);
         for level in [0.25, 0.75] {
             large.normalized = Some(Arc::new(NormalizedData {
@@ -615,14 +616,26 @@ mod tests {
             );
         }
         let start = std::time::Instant::now();
-        loop {
-            if let Ok(ready) = preview_spectrum(&large, select.clone()) {
-                assert_eq!(ready.values[0], 0.75);
-                break;
+        let ready = loop {
+            if let Ok(data) = preview_spectrum(&large, select.clone()) {
+                break data;
             }
             assert!(start.elapsed().as_secs() < 1);
-            std::thread::yield_now();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(ready.values[0], 0.75);
+        for _ in 0..3 {
+            assert!(Arc::ptr_eq(
+                &ready,
+                &preview_spectrum(&large, select.clone()).unwrap()
+            ));
         }
+        assert_eq!(large.preview_spectrum.borrow().as_ref().unwrap().scans, 1);
+        large.energies.as_mut().unwrap()[0] = 1.5;
+        assert_eq!(
+            preview_spectrum(&large, select).unwrap_err(),
+            "Calculating spectrum"
+        );
 
         state.sample_data = Some(Arc::new(ndarray::arr3(&[[[1., 9.]], [[1., 2.]]])));
         state.open_beam_data = Some(Arc::new(ndarray::arr3(&[[[2., 10.]], [[0., 0.]]])));

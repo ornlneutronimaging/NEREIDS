@@ -263,8 +263,6 @@ impl Inputs {
             "Fit path"
         } else if self.pulse != b.pulse {
             "Pulse settings"
-        } else if self.exposure != b.exposure {
-            "Exposure"
         } else if self.unweighted != b.unweighted {
             "Weighting"
         } else if self.uncertainty != b.uncertainty {
@@ -292,6 +290,8 @@ impl Inputs {
             "Regions"
         } else if target == Some(Selection::Pixel) && self.pixel != b.pixel {
             "Selected pixel"
+        } else if self.exposure != b.exposure {
+            "Exposure"
         } else {
             return None;
         })
@@ -517,7 +517,7 @@ pub(crate) fn banner(s: &mut AppState) {
             continue;
         };
         let (fitted, comparison) = fitted_inputs(s, t);
-        let text = if !has_fit(s, t) || crate::guided::normalize::exposure_hint(s).is_some() {
+        let text = if !has_fit(s, t) {
             None
         } else if comparison.is_err() {
             Some(
@@ -526,16 +526,20 @@ pub(crate) fn banner(s: &mut AppState) {
             )
         } else {
             let current = inputs.get_or_insert_with(|| Inputs::read(s));
-            stale_for(s, t, current).map(|reason| {
-                let mut text = format!("{reason} changed since this fit.");
-                if t != Selection::Pixel
-                    && reason != "Regions"
-                    && fitted.is_some_and(|old| old.rois != s.rois)
-                {
-                    text.push_str(" Regions changed since this fit.");
-                }
-                text
-            })
+            stale_for(s, t, current)
+                .filter(|reason| {
+                    *reason != "Exposure" || crate::guided::normalize::exposure_hint(s).is_none()
+                })
+                .map(|reason| {
+                    let mut text = format!("{reason} changed since this fit.");
+                    if t != Selection::Pixel
+                        && reason != "Regions"
+                        && fitted.is_some_and(|old| old.rois != s.rois)
+                    {
+                        text.push_str(" Regions changed since this fit.");
+                    }
+                    text
+                })
         };
         set_banner(s, step, Some(t), text);
     }

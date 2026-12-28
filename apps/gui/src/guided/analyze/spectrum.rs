@@ -202,10 +202,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         match saved.as_deref() {
             Some(grid) if results && grid.len() == n_tof => energies = Some(grid),
             Some(grid)
-                if energies.is_some_and(|e| {
-                    e.len() == grid.len()
-                        && e.iter().zip(grid).all(|(a, b)| a.to_bits() == b.to_bits())
-                }) => {}
+                if energies.is_some_and(|e| crate::guided::normalize::same_grid(e, grid)) => {}
             _ => {
                 report = None;
                 source = None;

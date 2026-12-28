@@ -89,7 +89,7 @@ pub(super) fn exposure_required(state: &AppState) -> Option<&'static str> {
 fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
     design::card_with_header(ui, "Exposure and masks", None, |ui| {
         if state.input_mode != InputMode::TransmissionTiff {
-            let previous_charges = (state.proton_charge_sample, state.proton_charge_ob);
+            let previous = state.exposure().ok();
             ui.horizontal_wrapped(|ui| {
                 for (name, charge) in [
                     ("Sample charge", &mut state.proton_charge_sample),
@@ -100,15 +100,15 @@ fn normalization_controls_card(ui: &mut egui::Ui, state: &mut AppState) {
                     });
                 }
             });
+            if previous != state.exposure().ok() {
+                charges_changed(state);
+            }
             ui.horizontal_wrapped(|ui| {
                 crate::counts::exposure_control(ui, state);
                 if state.counts_charge_ratio_override.is_some() {
                     ui.label("The exposure ratio overrides both charges.");
                 }
             });
-            if previous_charges != (state.proton_charge_sample, state.proton_charge_ob) {
-                charges_changed(state);
-            }
         }
         if state.normalized.is_some() && state.energies.is_some() {
             ui.label(format!(
@@ -197,12 +197,18 @@ pub(crate) struct PreviewSpectrum {
     mode: InputMode,
     unweighted: bool,
     estimated: bool,
-    axis: nereids_analysis::Axis,
-    energies: Option<Vec<f64>>,
+    axis: Option<(SpectrumUnit, nereids_analysis::SpectrumValueKind)>,
+    grid: Vec<f64>,
     recent: Vec<CachedSpectrum>,
     pending: Option<mpsc::Receiver<CachedSpectrum>>,
     #[cfg(test)]
     pub(crate) scans: usize,
+}
+
+pub(super) fn same_grid(a: &[f64], b: &[f64]) -> bool {
+    a.iter()
+        .map(|v| v.to_bits())
+        .eq(b.iter().map(|v| v.to_bits()))
 }
 
 pub(crate) fn preview_spectrum(
@@ -225,6 +231,11 @@ pub(crate) fn preview_spectrum(
         .unwrap_or_default();
     let normalized = Arc::downgrade(norm);
     let exposure = state.exposure().ok();
+    let measured = state.spectrum_values();
+    let axis = measured.map(|_| (state.axis.unit, state.axis.kind));
+    let grid = measured
+        .or(state.energies.as_ref())
+        .ok_or_else(|| crate::notice::operation::missing_axis().to_string())?;
     let mut cache = state.preview_spectrum.borrow_mut();
     let fresh = cache.as_ref().is_some_and(|c| {
         c.normalized.ptr_eq(&normalized)
@@ -235,8 +246,8 @@ pub(crate) fn preview_spectrum(
             && c.mode == state.input_mode
             && c.unweighted == state.unweighted
             && c.estimated == state.uncertainty_is_estimated
-            && c.axis == state.axis
-            && (!state.axis.values.is_empty() || c.energies == state.energies)
+            && c.axis == axis
+            && same_grid(&c.grid, grid)
     });
     if !fresh {
         *cache = Some(PreviewSpectrum {
@@ -248,13 +259,8 @@ pub(crate) fn preview_spectrum(
             mode: state.input_mode,
             unweighted: state.unweighted,
             estimated: state.uncertainty_is_estimated,
-            axis: state.axis.clone(),
-            energies: state
-                .axis
-                .values
-                .is_empty()
-                .then(|| state.energies.clone())
-                .flatten(),
+            axis,
+            grid: grid.clone(),
             recent: Vec::new(),
             pending: None,
             #[cfg(test)]
