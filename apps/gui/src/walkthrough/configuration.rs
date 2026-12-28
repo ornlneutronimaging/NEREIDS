@@ -602,3 +602,22 @@ fn check_settings(s: &mut crate::state::AppState) {
         s.rois => vec![RoiSelection { y_start: 0, y_end: 0, x_start: 0, x_end: 0 }],
     }
 }
+
+pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::AppState, f64) {
+    let mut s = crate::jobs::snapshot(source)();
+    let fit = s.pixel_fit_result.as_mut().unwrap();
+    let r = std::sync::Arc::make_mut(fit.report.as_mut().unwrap());
+    for (name, value) in [("time origin", 2.), ("flight path", 10.1)] {
+        let e = r.estimates.iter_mut().find(|e| e.name == name).unwrap();
+        e.bound = nereids_analysis::Bound::Free;
+        e.value = value;
+    }
+    (
+        s,
+        nereids_core::units::EnergyScale {
+            t0_us: 2.,
+            flight_path_m: 10.1,
+        }
+        .energy_ev(405.),
+    )
+}

@@ -211,7 +211,7 @@ fn accessible_workflow_steps() {
     access::preferences();
 }
 
-mod configuration;
+pub(crate) mod configuration;
 pub(crate) mod fixture;
 
 use configuration::{add_iron, configure, finish_selection};

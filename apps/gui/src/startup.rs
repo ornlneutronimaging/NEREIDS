@@ -166,7 +166,7 @@ fn check_plot_grid(mut masked: crate::state::AppState, tx: &NereidsApp) {
         });
     };
     let mut changed = crate::jobs::snapshot(&tx.state)();
-    let (mut shifted, x) = crate::walkthrough::fixture::shift_scale(&tx.state);
+    let (mut shifted, x) = crate::walkthrough::configuration::shift_scale(&tx.state);
     check(&mut shifted, Analyze, EnergyEv, (x, 16, true));
     check(&mut shifted, Results, EnergyEv, (x, 16, true));
     let fitted = changed.energies.as_ref().unwrap()[0];
