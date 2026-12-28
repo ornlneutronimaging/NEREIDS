@@ -144,6 +144,8 @@ pub(super) fn fresh_pair(gui: &mut Gui) {
     s.axis.unit = nereids_analysis::SpectrumUnit::EnergyEv;
     crate::guided::normalize::beamline_changed(&mut s);
     assert_eq!(reason(&s), Some("Normalize the data first."));
+    press(gui, "Normalize");
+    super::zoom::file_path(&gui.state().state);
 }
 
 pub(super) fn region_revisit(s: &mut crate::state::AppState) {
@@ -725,31 +727,34 @@ pub(crate) fn shift_scale(source: &crate::state::AppState) -> (crate::state::App
     let mut view = Harness::builder().build_ui_state(crate::guided::results::results_step, panel);
     let markers = |ctx: &egui::Context| {
         ctx.data(|d| {
-            d.get_temp::<(Option<(f64, f64)>, Option<nereids_analysis::Geometry>)>(egui::Id::new(
+            d.get_temp::<([Option<f64>; 2], Option<nereids_analysis::Geometry>)>(egui::Id::new(
                 "spectrum markers",
             ))
             .unwrap()
         })
     };
-    let (lo, hi) = markers(&view.ctx).0.unwrap();
+    let [lo, hi] = markers(&view.ctx).0.map(Option::unwrap);
     assert!(
         (lo - fitted.energy_ev(507.)).abs() < 1e-12 && (hi - fitted.energy_ev(433.)).abs() < 1e-12
     );
-    let id = egui::Id::new(("spectrum range", true));
-    let mut mem = egui_plot::PlotMemory::load(&view.ctx, id).unwrap();
-    let mut zoom = *mem.bounds();
-    zoom.expand_x(-zoom.width() * 0.1);
-    mem.set_bounds(zoom);
-    mem.store(&view.ctx, id);
+    let zoom = super::zoom::manual(&view.ctx, true);
     report(view.state_mut(), 3.);
     view.run_steps(2);
-    assert_eq!(
-        egui_plot::PlotMemory::load(&view.ctx, id)
-            .unwrap()
-            .bounds()
-            .range_x(),
-        zoom.range_x()
-    );
+    assert_eq!(super::zoom::bounds(&view.ctx).range_x(), zoom.range_x());
+    use std::sync::Arc;
+    let fit = view.state_mut().pixel_fit_result.as_mut().unwrap();
+    let r = Arc::make_mut(fit.report.as_mut().unwrap());
+    Arc::make_mut(&mut r.provenance)
+        .settings
+        .spectrum
+        .energy_range_ev = Some((48., 1e6));
+    view.step();
+    let time = nereids_core::units::EnergyScale::nominal(10.05).tof_us(48.);
+    let shifted = nereids_core::units::EnergyScale {
+        t0_us: 3.,
+        ..fitted
+    };
+    assert_eq!(markers(&view.ctx).0, [Some(shifted.energy_ev(time)), None]);
     view.state_mut().analyze_spectrum_axis = crate::state::SpectrumAxis::TofMicroseconds;
     view.step();
     let time =

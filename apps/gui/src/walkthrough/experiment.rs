@@ -690,6 +690,7 @@ pub(super) fn zero_open_beam_map(gui: &mut Gui) {
     assert_eq!(restarted.n_converged, 2);
     assert!(restarted.density_plane(0, false).is_some());
     gui.get_by_label("Density (atoms/barn)");
+    super::zoom::loading(state);
 }
 
 pub(super) fn energy_axis_without_path(gui: &mut Gui, dir: &Path) {

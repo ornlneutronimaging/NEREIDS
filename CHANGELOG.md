@@ -77,12 +77,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The Python and MCP warning for a missing NeXus time-of-flight unit now reads
   “Time-of-flight axis unit missing. Read as nanoseconds.”
 
-### Known issues
-
-- On Linux, a local message with an unknown header field can interrupt screen
-  reader access until restart. **Open log folder** may open the folder without
-  selecting the log. Try again. Fits and project files do not use this connection.
-
 ### Reproducing a fit
 
 - 0.3.1 read only File 2. Totals now include tabulated File 3 cross sections

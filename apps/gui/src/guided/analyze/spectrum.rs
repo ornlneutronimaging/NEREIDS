@@ -25,7 +25,7 @@ fn superscript_u32(value: u32) -> String {
         .collect()
 }
 
-use nereids_analysis::Selection as Target;
+use nereids_analysis::{Geometry, Selection as Target};
 
 fn active_spectrum_selection(state: &AppState) -> Option<Target> {
     if !state.inspecting_map() {
@@ -189,10 +189,16 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter(|_| results)
         .map_or_else(|| display_as_counts(state), counts);
     let mut report = fit.as_deref().filter(|r| counts(r) == show_counts);
+    // A map has a window and a detector scale even before its pixel report arrives.
+    let mut source = report.map(|r| r.provenance.as_ref()).or_else(|| {
+        let map = state.spatial_result.as_ref()?.report.as_ref()?;
+        let p = map.provenance.as_ref();
+        (state.inspecting_map() && super::run::measured_axis(state).ok()? == p.axis).then_some(p)
+    });
     let mut energies = state.energies.as_deref();
     let saved;
-    if let Some(r) = report {
-        saved = nereids_analysis::result_energies(&r.provenance).ok();
+    if let Some(p) = source {
+        saved = nereids_analysis::result_energies(p).ok();
         match saved.as_deref() {
             Some(grid) if results && grid.len() == n_tof => energies = Some(grid),
             Some(grid)
@@ -200,15 +206,18 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     e.len() == grid.len()
                         && e.iter().zip(grid).all(|(a, b)| a.to_bits() == b.to_bits())
                 }) => {}
-            _ => report = None,
+            _ => {
+                report = None;
+                source = None;
+            }
         }
     }
-    let window = report
+    let window = source
         .filter(|_| results)
-        .map_or(state.fit_energy_range, |r| {
-            r.provenance.settings.spectrum.energy_range_ev
+        .map_or(state.fit_energy_range, |p| {
+            p.settings.spectrum.energy_range_ev
         });
-    let geometry = report.map_or_else(|| state.fit_geometry(), |r| r.provenance.geometry);
+    let geometry = source.map_or_else(|| state.fit_geometry(), |p| p.geometry);
     let Some((mut x_values, x_label)) =
         design::build_spectrum_x_axis(&design::SpectrumXAxisParams {
             axis: state.analyze_spectrum_axis,
@@ -221,11 +230,11 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
             n_tof,
         })
     else {
-        if let Some(reason) = state.fit_path_requirement() {
-            ui.label(reason);
-        } else {
-            ui.label("Load and normalize data to see spectrum.");
-        }
+        let reason = match state.analyze_spectrum_axis {
+            SpectrumAxis::TofMicroseconds => "Check the flight path and time origin in Set up.",
+            SpectrumAxis::EnergyEv => "Load and normalize data to see spectrum.",
+        };
+        ui.label(state.fit_path_requirement().unwrap_or(reason));
         return;
     };
 
@@ -315,10 +324,17 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         }
     };
     // Select the same detector bins as the fit, then plot them at their fitted energies.
-    let (start, fitted_geometry) = report.map_or(
-        (state.geometry, state.geometry),
-        nereids_analysis::fit_geometries,
-    );
+    let (start, fitted_geometry) = if let Some(r) = report {
+        nereids_analysis::fit_geometries(r)
+    } else {
+        let scale = source.map_or(state.geometry, |p| {
+            p.calibration.as_ref().map_or(p.geometry, |c| Geometry {
+                time_zero_us: Some(c.time_zero_us),
+                flight_path_m: Some(c.flight_path_m),
+            })
+        });
+        (scale, scale)
+    };
     let time_axis = (x_label == q::TIME_AXIS).then_some(fitted_geometry);
     let project = |e| {
         if start == fitted_geometry {
@@ -332,7 +348,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
     };
     let markers = window
         .filter(|_| x_label == q::ENERGY_AXIS)
-        .and_then(|(lo, hi)| Some((project(lo)?, project(hi)?)));
+        .map_or([None; 2], |(lo, hi)| [lo, hi].map(project));
     if x_label == q::ENERGY_AXIS
         && let Some(r) = report
     {
@@ -400,9 +416,8 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         if !bounds.is_finite() {
             return None;
         }
-        if let Some((lo, hi)) = markers {
-            bounds.extend_with_x(lo);
-            bounds.extend_with_x(hi);
+        for x in markers.into_iter().flatten() {
+            bounds.extend_with_x(x);
         }
         bounds.expand_x(if bounds.is_valid_x() {
             bounds.width() * 0.04
@@ -498,10 +513,10 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         0.0
     };
 
-    let range = (x_label, window, start);
+    let range = (x_label, window, [geometry, start]);
     #[derive(Clone)]
     struct View {
-        range: (&'static str, Option<(f64, f64)>, nereids_analysis::Geometry),
+        range: (&'static str, Option<(f64, f64)>, [Geometry; 2]),
         data: std::sync::Weak<crate::state::NormalizedData>,
         limits: Option<egui_plot::PlotBounds>,
         full: bool,
@@ -592,17 +607,16 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
                     ));
                 }
 
-                if let Some((min_ev, max_ev)) = markers {
-                    let style = q::Series::Minimum.style();
-                    let colour = palette.fg2;
-                    plot_ui.add(design::Pattern(
-                        VLine::new(q::Series::Minimum.name(), min_ev).color(colour),
-                        style,
-                    ));
-                    plot_ui.add(design::Pattern(
-                        VLine::new(q::Series::Maximum.name(), max_ev).color(colour),
-                        style,
-                    ));
+                for (series, x) in [q::Series::Minimum, q::Series::Maximum]
+                    .into_iter()
+                    .zip(markers)
+                {
+                    if let Some(x) = x {
+                        plot_ui.add(design::Pattern(
+                            VLine::new(series.name(), x).color(palette.fg2),
+                            series.style(),
+                        ));
+                    }
                 }
             })
     });

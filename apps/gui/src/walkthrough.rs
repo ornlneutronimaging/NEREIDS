@@ -293,7 +293,6 @@ fn measured_tiff_axis_and_normalization() {
     combo(&mut gui, "Family", "None");
     step(&mut gui, GuidedStep::Normalize);
     configuration::fresh_pair(&mut gui);
-    press(&mut gui, "Normalize");
     let data = gui.state().state.normalized.clone().unwrap();
     let events = gui.state().state.provenance_log.len();
     step(&mut gui, GuidedStep::Load);
@@ -684,9 +683,9 @@ mod experiment;
 mod failures;
 mod feedback;
 mod gallery;
-
 pub(crate) mod surface;
 mod tools;
+mod zoom;
 
 fn check_job_wake() {
     let ctx = egui::Context::default();
