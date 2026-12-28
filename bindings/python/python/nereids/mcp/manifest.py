@@ -109,15 +109,18 @@ def _parse_frontmatter(raw: str) -> dict[str, Any]:
 
 def _find_manifest_path(dataset_path: Path) -> Path:
     """Find a supported sMCP/NEREIDS manifest file."""
-    if dataset_path.is_file() and dataset_path.name in _MANIFEST_NAMES:
-        return dataset_path
-    root = dataset_path if dataset_path.is_dir() else dataset_path.parent
+    if not dataset_path.exists():
+        raise FileNotFoundError(f"No such manifest file or folder: {dataset_path}")
+    if not dataset_path.is_dir():
+        if dataset_path.is_file() and dataset_path.suffix.lower() in {".json", ".md"}:
+            return dataset_path
+        raise ValueError(f"Expected a JSON or Markdown manifest file or a folder, got {dataset_path}.")
     for name in _MANIFEST_NAMES:
-        candidate = root / name
+        candidate = dataset_path / name
         if candidate.exists():
             return candidate
     raise FileNotFoundError(
-        f"No NEREIDS sMCP manifest found in {root}. "
+        f"No NEREIDS sMCP manifest found in {dataset_path}. "
         f"Expected one of: {', '.join(_MANIFEST_NAMES)}"
     )
 
@@ -180,7 +183,7 @@ def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
     manifest_path = _find_manifest_path(path)
     dataset_root = manifest_path.parent
 
-    if manifest_path.suffix == ".json":
+    if manifest_path.suffix.lower() == ".json":
         frontmatter = json.loads(manifest_path.read_text())
         if not isinstance(frontmatter, dict):
             raise ValueError(f"{manifest_path} must contain a JSON object")

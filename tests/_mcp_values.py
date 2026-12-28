@@ -36,6 +36,25 @@ def check_values(root, iron):
         assert report["warnings"] == run["validation_warnings"]
         return report["warnings"]
 
+    path.write_text(json.dumps(base))
+    hot = root / "analysis_hot.json"
+    hot.write_text(json.dumps(dict(base, fit=dict(fit, temperature_k=900.))))
+    markdown = root / "smcp_manifest.md"
+    markdown.write_text("---\n" + hot.read_text() + "\n---\n")
+    for requested, chosen, temperature in [(hot, hot, 900.), (root, markdown, 900.), (path, path, 0.)]:
+        name = str(requested)
+        assert server.extract_resonance_manifest(name)["manifest_path"] == str(chosen)
+        assert server.validate_resonance_dataset(name)["manifest_path"] == str(chosen)
+        assert server.process_resonance_dataset(name, dry_run=True)["validation"]["manifest_path"] == str(chosen)
+        run = server.process_resonance_dataset(name)
+        assert run["success"] and run["manifest_path"] == str(chosen)
+        assert run["results"]["temperature_k"] == temperature
+    for file, error in [(root / "missing.json", "missing.json"), (root / data["path"], "manifest file or")]:
+        with pytest.raises((ValueError, FileNotFoundError), match=error):
+            server.extract_resonance_manifest(str(file))
+        assert error in server.validate_resonance_dataset(str(file))["errors"][0]
+        assert error in server.process_resonance_dataset(str(file))["error"]
+
     for value in (None, [], 3):
         (root / "scale.json").write_text(json.dumps(value))
         check(dict(base, fit=dict(fit, calibration="scale.json")), "scale.json", "object")

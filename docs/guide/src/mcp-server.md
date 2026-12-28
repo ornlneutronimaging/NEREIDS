@@ -97,7 +97,7 @@ Workflow tools operate on a dataset directory or a manifest path:
 
 ## Dataset Manifests
 
-The workflow tools look for one of these files in the dataset directory:
+Give the exact path to a JSON (`.json`) or Markdown (`.md`) manifest, or a dataset directory. Only a directory triggers a search. The first file found in this order wins.
 
 - `manifest_intermediate.md`
 - `smcp_manifest.md`
