@@ -32,8 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   retries and preparation of fits and maps. The desktop logs cancelled
   calculations as information and shows **Stopping** until the job ends.
   It discards a cancelled map and keeps any previous map. Python and Rust
-  can return the completed pixels. Transmission map workers keep a stop
-  request even if another worker finishes its check later.
+  can return the completed pixels.
 - Region fits check that the sample and open beam have the same dimensions
   before summing counts.
 - Normalize, Analyze and Results reuse the last three region spectra across
