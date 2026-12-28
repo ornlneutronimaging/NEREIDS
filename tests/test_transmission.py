@@ -1,5 +1,4 @@
 import json
-
 from pathlib import Path
 
 import numpy as np
@@ -369,7 +368,7 @@ def test_regional_poisson_spectra():
             assert abs(np.mean(sums) - truth) < abs(np.mean(means) - truth)
 
 
-def test_calibration_exchange():
+def test_calibration_exchange(tmp_path):
     isotope, times, values, sigma = _reference()
     np.testing.assert_allclose(cases.bins([100., 101.], [(isotope[0][0], 0.)], family="none", temperature_k=0., t0_us=0., flight_path_m=10.), [1.])
     for calibrate in (False, True):
@@ -462,7 +461,9 @@ def test_calibration_exchange():
     assert direct.calibration.as_dict() == c.as_dict()
     assert direct.statistic == stats.statistic
     prior = nereids.Calibration.from_dict(c.as_dict() | {"t0_us": .1, "flight_path_m": 10.1})
-    settings.instrument = {"Gaussian": [a.Param.free(.3, .2, .8), a.Param.fixed(0.), a.Param.fixed(.3)]}
+    table = tmp_path / "delay.txt"
+    table.write_text("triangular\n-----\n50.0 0\n-1 0\n0 1\n1 0\n\n100.0 0\n-1 0\n0 1\n1 0\n")
+    settings.instrument = a.measured_response(nereids.load_resolution(str(table), 10.1))
     repeated = a.calibrate(data, a.Selection.pixel(0, 0), isotope, settings, calibration=prior)
     assert repeated.calibration.as_dict() == c.as_dict()
     assert repeated.statistic == direct.statistic

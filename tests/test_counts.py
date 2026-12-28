@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 
@@ -93,7 +94,6 @@ def test_measured_edges_and_reference_only_geometry(tmp_path):
     with pytest.raises(nereids.AnalysisError) as exc:
         _counts_calibration(flight_path_m=10., delta_t_us=(0., 0., 1.), delta_l_m=.01)
     assert str(exc.value) == "Supply a positive starting Gaussian time width in microseconds."
-    import h5py
     project_path = Path(__file__).resolve().parents[1] / "crates/nereids-io/tests/data/project-v21.h5"
     with h5py.File(project_path) as project:
         assert set(gaussian) == set(project["results/calibration_report/calibration"])
@@ -774,10 +774,13 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     fixture.write_bytes((root / "apps/gui/tests/data/single-pixel.h5").read_bytes())
     project = analysis._native._project_inputs(str(fixture))
     assert project["endf_library"] == "ENDF/B-VIII.1"
+    with h5py.File(fixture, "r+") as f:
+        f["config"].attrs["endf_library"] = "misspelled"
+    with pytest.raises(ValueError, match="Unknown library.*misspelled"):
+        analysis._native._project_inputs(str(fixture))
+    geometry = dict(t0_us=project["time"], flight_path_m=project["path"], endf_library=project["endf_library"])
     dataset = analysis.Dataset.counts(project["sample"], project["open"], project["edges"],
-                                      t0_us=project["time"], flight_path_m=project["path"],
-                                      endf_library=project["endf_library"],
-                                      exposure_ratio=1., proton_charges=project["charges"])
+                                      exposure_ratio=1., proton_charges=project["charges"], **geometry)
     pixel = analysis.Selection.pixel(0, 0)
     reports = os.getenv("NEREIDS_GUI_REPORTS")
     gui = json.loads(Path(reports).read_text()) if reports else None
@@ -787,9 +790,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
         data = dataset
         if path == "transmission":
             y, sigma = nereids.normalize(project["sample"], project["open"], 1., 1.)
-            data = analysis.Dataset.transmission(y, sigma, bin_edges_us=project["edges"],
-                                                t0_us=project["time"], flight_path_m=project["path"],
-                                                endf_library=project["endf_library"])
+            data = analysis.Dataset.transmission(y, sigma, bin_edges_us=project["edges"], **geometry)
         result = analysis.fit(data, pixel, project["isotopes"], settings)
         assert result.provenance.endf_library == project["endf_library"]
         embedded = result.provenance.evaluations[0].evaluation

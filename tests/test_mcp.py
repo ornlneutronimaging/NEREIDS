@@ -31,12 +31,18 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         _check_manifest(directory, case, monkeypatch)
 
     if "bad_mode" in cases:
+        for spec in ({"a": 57}, {"z": 26, "a": 57}):
+            wrong = dict(IRON, synthetic_resonance=IRON["synthetic_resonance"] | spec)
+            with pytest.raises(ValueError, match="Fe-56.*Fe-57"):
+                server._components({}, [wrong], tmp_path)
         sections = Path(__file__).parent / "data/endf/sections"
         with pytest.warns(UserWarning, match="K-40 MF=2 MT=151"):
             server._components({}, [{"endf_file": "K-40.endf"}], sections)
         with pytest.raises(ValueError, match=r"Be-10 .*JEFF-3.3.*JENDL-5"):
             server.load_endf("Be-10", library="jeff3.3")
     if "transmission" in cases:
+        from _mcp_values import check_values
+        check_values(tmp_path, IRON)
         _check_calibrated_export(tmp_path)
         _check_temperatures(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
@@ -67,9 +73,9 @@ def _check_calibrated_export(root):
     calibration = dict(t0_us=.005, flight_path_m=25., gaussian=[0., 0., 0.],
                        covariance_roles=[], values=[], active_bounds=[], covariance=[])
     config = dict(isotopes=[IRON], data=dict(kind="counts", path="early.npz", pc_ratio=1.,
-                                            flight_path_m=25., delay_us=0.),
+                                            flight_path_m=25.1, delay_us=0.),
                   fit=dict(fix_densities=True, temperature_k=0., calibration=calibration,
-                           bin_edges_us=[201., 202., 203., 204., 205.],
+                           bin_edges_us=[.086, 100., 101., 102., 103.],
                            normalization=[[1., .1, 2.], 0., 0.]))
     manifest = root / "analysis.json"
     expected = energy_at(np.array([100.5, 101.5, 102.5]) - .005)
@@ -119,6 +125,7 @@ def _check_calibrated_export(root):
         assert archive["error_status_labels"][archive["error_status"][i, 0, 0]] == "lower limit"
     config["fit"]["normalization"][0] = [1., .1, 2.]
     del config["fit"]["keep_map_spectra"]
+    config["data"]["flight_path_m"] = 25.
     del config["data"]["detect_pixels"], config["fit"]["calibration"], config["fit"]["bin_edges_us"]
     config.update(mode="single_spectrum", resolution="none")
     config["fit"].update(excluded=[False, True, False, False, False], fit_energy_range=[1., 350.])
@@ -132,7 +139,7 @@ def _check_calibrated_export(root):
         assert np.isnan(archive["energies_ev"][:2]).all()
     config["fit"]["isotopes"] = []
     manifest.write_text(json.dumps(config))
-    validation = _check_refusal(manifest, "one density")
+    validation = _check_refusal(manifest, "fit.isotopes")
     assert server.process_resonance_dataset(str(manifest))["error"] == validation["errors"][0]
     del config["fit"]["excluded"], config["fit"]["isotopes"]
     manifest.write_text(json.dumps(config))
@@ -425,12 +432,24 @@ def _check_manifest(tmp_path, case, monkeypatch):
         assert json.loads(Path(run["summary_json"]).read_text())["results"]["provenance"] == result["provenance"]
         if not is_transmission:
             assert "Beam spectrum" in validation["warnings"][0]
+        if mode == "density_map":
+            from _mcp_map import check_map
+            check_map(tmp_path, config, arrays, is_transmission)
         if case == "counts_map":
             fit["isotopes"] = []
             path.write_text("---\n" + json.dumps(config) + "\n---\n")
-            rejection = _check_refusal(path, "one density")
+            rejection = _check_refusal(path, "fit.isotopes")
             assert server.process_resonance_dataset(str(path))["error"] == rejection["errors"][0]
         if case == "counts":
+            for value in (["10.1"], [10., 10.1]):
+                np.savez(tmp_path / "measurement.npz", flight_path_m=value, **arrays)
+                _check_refusal(path, "flight_path_m, shape")
+            np.savez(tmp_path / "measurement.npz", flight_path_m=[10.1], **arrays)
+            fixed = server.process_resonance_dataset(str(path))
+            warning = fixed["results"]["warnings"][0]
+            assert "NPZ = 10.1 m" in warning and "Using 10.0 m" in warning
+            assert warning in server.validate_resonance_dataset(str(path))["warnings"]
+            np.savez(tmp_path / "measurement.npz", **arrays)
             del config["data"]["flight_path_m"]
             for key in ("selection", "unknown_setting"):
                 config["fit"] = {key: None, "resolution": "none"}
@@ -546,6 +565,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     fit = workflow._process_single_spectrum(tmp_path, manifest, tmp_path)
     assert fit["provenance"]["settings"]["instrument"] == "None"
     assert fit["normalization"][0] == pytest.approx(.8)
+    dry = workflow._process_single_spectrum(tmp_path, manifest, None)
+    assert dry["region_warning"] == fit["region_warning"] and dry["termination"] == fit["termination"]
     assert fit["errors_scaled_by_residual_variance"]
     with np.load(tmp_path / "nereids_spectrum_fit.npz") as archive:
         assert "scattering_warning" not in archive
@@ -565,6 +586,8 @@ def _check_cube_mean(tmp_path, monkeypatch):
     mapped = workflow._process_density_map(tmp_path, manifest, tmp_path, None)
     assert mapped["status_counts"]["masked"] == 2
     assert mapped["region_warning"].startswith("Omitted 1 missing transmission value.")
+    dry = workflow._process_density_map(tmp_path, manifest, None, None)
+    assert dry["region_warning"] == mapped["region_warning"] and dry["status_counts"] == mapped["status_counts"]
     clear = [[False] * 3]
     for key, expected in (("dead_pixels", [[False, False, True]]), ("detected_dead_pixels", [[False, True, False]])):
         config["data"][key] = clear
@@ -659,6 +682,8 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
             assert json.loads(Path(ignored["summary_json"]).read_text())["results"]["data_path"] is None
             del data["path"]
 
+    from _mcp_geometry import check_lengths
+    check_lengths(tmp_path, path, mode, data, fit, IRON, _check_refusal)
     for fault in (dict(open_beam_path="missing.h5"), dict(mask_path="missing.npy")):
         path.write_text(json.dumps(dict(mode=mode, isotopes=[IRON], resolution="none", data=data | fault)))
         with pytest.warns(UserWarning, match="Time-of-flight axis unit missing") as caught:
@@ -697,7 +722,7 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     def load(path, **kwargs):
         sample = Path(path).name == "sample.h5"
         return SimpleNamespace(time_note=None, counts=np.full((4, 1, 4), 10), tof_edges_us=np.arange(97., 102.),
-                               dead_pixels=np.array([[sample, not sample, False, False]]), flight_path_m=None)
+                               dead_pixels=np.array([[sample, not sample, False, False]]), _flight_paths=[])
     monkeypatch.setattr(workflow.nereids, "load_nexus_histogram", load)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": {
         "kind": "nexus", "sample_path": "sample.h5", "open_beam_path": "beam.h5"}}}}
@@ -730,14 +755,17 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
 
 
 def _check_reference_density():
-    edges = [99., 100., 101.]
+    from _mcp_values import check_reference
     reference = [dict(IRON, initial_density=.00015)]
     geometry = dict(t0_us=[0., -.2, .2], flight_path_m=10., resolution="none", temperature_k=0.)
     for tool, args, config in [
-        (server.calibrate_counts, ([100, 100], [100, 100], edges), dict(geometry, c=1.)),
+        (server.calibrate_counts, ([100, 100], [100, 100], [99., 100., 101.]), dict(geometry, c=1.)),
         (server.calibrate_transmission, ([99.5, 100.5], [1., 1.], [.02, .02]), geometry),
     ]:
+        with pytest.raises(ValueError, match="fit.*10.0.*resolution.*10.1"):
+            tool(*args, reference, dict(config, resolution=dict(kind="gaussian", flight_path_m=10.1)))
         expected = tool(*args, reference, config)
+        check_reference(tool, args, config, IRON, expected)
         assert list(expected["fit_statistics"]["standard_errors"]) == expected["calibration"]["covariance_roles"]
         options = dict(config, selection={"Pixel": [0, 0]}, progress=None, prediction=[], keep_map_spectra=True)
         assert tool(*args, reference, options) == expected
@@ -746,7 +774,7 @@ def _check_reference_density():
                 with pytest.raises(server.nereids.AnalysisError, match="Measured detector") as exc:
                     tool(*args, reference, dict(config, energies=energies))
                 assert exc.value.kind == "Input"
-            for extra in (dict(bin_edges_us=edges), dict(bin_edges_us=edges, energies=None)):
+            for extra in (dict(bin_edges_us=args[2]), dict(bin_edges_us=args[2], energies=None)):
                 with pytest.raises(TypeError, match="bin_edges_us"):
                     tool(*args, reference, config | extra)
             del config["t0_us"]

@@ -605,7 +605,36 @@ def tabulated(tmp_path):
     return nr.load_resolution(str(table), 10.)
 
 
-def test_load_resolution(tabulated):
+def test_load_resolution(tabulated, iron):
+    observations = np.ones(3)
+    dataset = engine.Dataset.transmission(observations, np.ones(3), energies_ev=E, flight_path_m=10.1, t0_us=0.)
+    assert observations.flags.writeable and np.shares_memory(observations, dataset.values)
+    settings = engine.defaults.fit(dataset, [iron])
+    settings.instrument = engine.measured_response(tabulated)
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.geometry.flight_path_m = 10.
+    with pytest.raises(AttributeError, match="new Dataset"):
+        dataset.exposure_ratio = 5.
+    for field in (dataset.values, dataset.sigma, dataset.axis.values, dataset.energies_ev):
+        with pytest.raises(ValueError, match="read-only"):
+            field.flat[0] = 1.
+    with pytest.raises(nr.AnalysisError, match="dataset.*10.1.*resolution.*10.0"):
+        engine.predict_bins(dataset, [iron], settings)
+
+    rounded = engine.Dataset.transmission(np.ones(3), np.ones(3), energies_ev=E,
+                                          flight_path_m=float(np.float32(10.1)), t0_us=1000.)
+    settings.instrument = "None"
+    settings.spectrum.temperature = engine.Param.fixed(0.)
+    settings.flight_path_m = engine.Param.fixed(10.1)
+    assert np.isfinite(engine.predict_bins(rounded, [iron], settings)).all()
+    settings.time_zero_us = engine.Param.fixed(1000.0005)
+    with pytest.raises(nr.AnalysisError, match="dataset time origin"):
+        engine.predict_bins(rounded, [iron], settings)
+    settings.time_zero_us = engine.Param.fixed(1000.)
+    settings.flight_path_m = engine.Param.fixed(10.10002)
+    with pytest.raises(nr.AnalysisError, match="dataset flight path"):
+        engine.predict_bins(rounded, [iron], settings)
+
     assert tabulated.n_energies == 2
     assert tabulated.energy_range == pytest.approx([50., 100.])
 

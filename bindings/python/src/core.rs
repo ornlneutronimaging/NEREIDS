@@ -117,7 +117,7 @@ impl PyResonanceData {
 }
 
 /// Parse a library name string into an `EndfLibrary` enum variant.
-fn parse_library_name(library: Option<&str>) -> PyResult<EndfLibrary> {
+pub(super) fn parse_library_name(library: Option<&str>) -> PyResult<EndfLibrary> {
     let Some(library) = library else {
         return Ok(EndfLibrary::default());
     };

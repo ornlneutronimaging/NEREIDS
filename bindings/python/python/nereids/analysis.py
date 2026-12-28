@@ -119,7 +119,25 @@ def _float_chunks(a):
         yield values
 
 
-class Dataset(_Record):
+def _readonly(value):
+    if isinstance(value, np.ndarray):
+        value = value.view()
+        value.setflags(write=False)
+    return tuple(value) if isinstance(value, list) else value
+
+
+class _DatasetFields(_Record):
+    def __init__(self, **fields):
+        self.__dict__.update({k: _readonly(v) for k, v in fields.items()})
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Dataset fields are read-only. Make a new Dataset to change the measurement.")
+
+    def __delattr__(self, name):
+        self.__setattr__(name, None)
+
+
+class Dataset(_DatasetFields):
     """A detector measurement with 1-D count background templates interpreted per pixel.
 
     Use endf_library for hand-built evaluations. Named library loads carry their own source.
@@ -151,13 +169,13 @@ class Dataset(_Record):
         open_cube = None if open_beam is None else _cube(open_beam)
         errors = None if sigma is None else _cube(sigma)
         flux = None if incident_flux is None else [tuple(pair) for pair in incident_flux]
-        self._data = _native._Dataset(
+        self.__dict__["_data"] = _native._Dataset(
             _json(axis), _json(geometry), cube, open_cube, errors, unweighted,
             None if pixel_mask is None else np.asarray(pixel_mask, dtype=bool),
             None if detected_pixels is None else np.asarray(detected_pixels, dtype=bool),
             proton_charges, exposure_ratio, flux, times_us, energies_ev, detect_pixels and open_beam is not None and np.ndim(values) == 3,
             _float_chunks, endf_library)
-        super().__init__(axis=axis, geometry=geometry, values=cube, open_beam=open_cube,
+        super().__init__(axis=_DatasetFields(**axis), geometry=_DatasetFields(**geometry), values=cube, open_beam=open_cube,
                          endf_library=self._data.endf_library,
                          sigma=errors, unweighted=unweighted, pixel_mask=self._data.mask(),
                          detected_count=self._data.detected_count, exposure_source=self._data.exposure_source,
@@ -173,7 +191,7 @@ class Dataset(_Record):
 
     @property
     def energies_ev(self):
-        return np.asarray(self._data.energies())
+        return _readonly(np.asarray(self._data.energies()))
 
 
 def _isotopes(items):
@@ -535,6 +553,27 @@ def spectrum(dataset, selection):
                         exposure_source=dataset.exposure_source)
 
 
+def _flight_path(sources, files=None, *, correct=False, warnings=None):
+    explicit = {k: float(v) for k, v in sources.items() if v is not None}
+    paths = explicit | (files or {})
+    if not paths:
+        return None
+    def agree(values):
+        if not all(np.isfinite(v) for v in values):
+            return False
+        lo, hi = min(values), max(values)
+        return lo == hi or hi - lo < 1e-6 * max(abs(lo), abs(hi))
+
+    length = next(iter(paths.values()))
+    if not agree(paths.values()):
+        details = ", ".join(f"{k} = {float(v)} m" for k, v in paths.items())
+        if not correct or not agree(explicit.values()):
+            raise _input(f"Conflicting flight paths (flight_path_m): {details}. Use one nominal length.")
+        if warnings is not None:
+            warnings.append(f"Overriding the file flight path: {details}. Using {length} m.")
+    return length
+
+
 def _run(mode, dataset, selection, isotopes, settings, calibration, progress, prediction=None, excluded=None):
     if isinstance(calibration, dict):
         calibration = Calibration.from_dict(calibration)
@@ -542,13 +581,21 @@ def _run(mode, dataset, selection, isotopes, settings, calibration, progress, pr
     if settings is None:
         create = defaults.calibration if mode == "calibrate" else defaults.fit
         settings = create(dataset, isotopes)
+    fields = _plain(settings)
+    pulse = fields.get("instrument")
+    if isinstance(pulse, dict):
+        for params in (pulse.get("Measured") or pulse).values():
+            if isinstance(params, dict) and "flight_path_m" in params:
+                length = params.pop("flight_path_m")
+                if calibration is None:
+                    _flight_path({"dataset": dataset._data.flight_path_m, "resolution": length})
     for item in isotopes:
         group = item[0] if isinstance(item, tuple) else item
         if isinstance(group, _native.IsotopeGroup) and group.subset_info is not None:
             if not any(g.get("subset") == group.subset_info and g["name"] == group.name
-                       for g in _plain(settings)["spectrum"]["groups"]):
+                       for g in fields["spectrum"]["groups"]):
                 raise _input(f"Use the subset mode and isotopes of {group.name} in the fit settings.")
-    return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(settings), calibration, progress,
+    return dataset._data.run(mode, _json(selection), list(_isotopes(isotopes)), _json(fields), calibration, progress,
                              excluded, prediction)
 
 
@@ -581,7 +628,9 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
 
 def measured_response(resolution):
     """Use a tabulated or moderator response without varying its shape."""
-    return {"Measured": _native._resolution(resolution)}
+    saved = _native._resolution(resolution)
+    next(iter(saved.values()))["flight_path_m"] = resolution.flight_path_m
+    return {"Measured": saved}
 
 
 def predict_bins(dataset, isotopes, settings=None, expected_open=None, *, level=0, calibration=None):

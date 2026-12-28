@@ -136,20 +136,17 @@ impl<'a> Inputs<'a> {
                 "Set pre_origin_limit strictly between zero and one.".into(),
             ));
         }
-        for (param, measured, name) in [
-            (
-                settings.time_zero_us,
-                dataset.geometry.time_zero_us,
-                "time origin",
-            ),
-            (
-                settings.flight_path_m,
-                dataset.geometry.flight_path_m,
-                "flight path",
-            ),
+        let g = dataset.geometry;
+        for (param, measured, name, tolerance) in [
+            (settings.time_zero_us, g.time_zero_us, "time origin", 0.),
+            (settings.flight_path_m, g.flight_path_m, "flight path", 1e-6),
         ] {
             if let Some(param) = param
-                && measured != Some(param.start())
+                && !measured.is_some_and(|value| {
+                    let start = param.start();
+                    value == start
+                        || (value - start).abs() < tolerance * value.abs().max(start.abs())
+                })
             {
                 return Err(AnalysisError::Geometry(
                     format!("Use the dataset {name} as the fixed value or starting point.").into(),

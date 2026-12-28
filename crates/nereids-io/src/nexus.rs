@@ -143,6 +143,8 @@ pub struct NexusHistogramData {
     pub tof_edges_us: Vec<f64>,
     /// Flight path in meters, when recorded.
     pub flight_path_m: Option<f64>,
+    /// Group and length in metres for each path attribute.
+    pub flight_paths: Vec<(String, f64)>,
     /// Declared mask in row and column order.
     pub dead_pixels: Option<ndarray::Array2<bool>>,
     /// Number of input rotation angles.
@@ -184,8 +186,8 @@ pub fn probe_nexus(path: &Path) -> Result<NexusMetadata, IoError> {
 
     let (has_events, n_events) = probe_event_group(&entry);
 
-    let flight_path_m = read_f64_attr(&entry, "flight_path_m");
-    let tof_offset_ns = read_f64_attr(&entry, "tof_offset_ns");
+    let flight_path_m = read_f64_attr(&entry, "flight_path_m")?;
+    let tof_offset_ns = read_f64_attr(&entry, "tof_offset_ns")?;
 
     Ok(NexusMetadata {
         has_histogram,
@@ -310,8 +312,8 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         )));
     }
 
-    let flight_path_m = read_f64_attr(&hist_group, "flight_path_m")
-        .or_else(|| read_f64_attr(&entry, "flight_path_m"));
+    let flight_paths = flight_paths(&hist_group, &entry)?;
+    let flight_path_m = flight_paths.first().map(|p| p.1);
 
     let dead_pixels = read_dead_pixel_mask(&entry, (counts_f64.shape()[1], counts_f64.shape()[2]))?;
 
@@ -321,6 +323,7 @@ pub fn load_histogram(path: &Path, mode: MultiAngleMode) -> Result<NexusHistogra
         counts: counts_f64,
         tof_edges_us,
         flight_path_m,
+        flight_paths,
         dead_pixels,
         n_rotation_angles: n_rot,
         event_stats: None,
@@ -456,8 +459,8 @@ pub fn load_nexus_events(
     }
 
     let applied_offset_us = correct_time_axis(&entry, &mut tof_edges_us)?;
-    let flight_path_m = read_f64_attr(&neutrons, "flight_path_m")
-        .or_else(|| read_f64_attr(&entry, "flight_path_m"));
+    let flight_paths = flight_paths(&neutrons, &entry)?;
+    let flight_path_m = flight_paths.first().map(|p| p.1);
 
     let dead_pixels = read_dead_pixel_mask(&entry, (params.height, params.width))?;
 
@@ -478,6 +481,7 @@ pub fn load_nexus_events(
         ),
         tof_edges_us,
         flight_path_m,
+        flight_paths,
         dead_pixels,
         n_rotation_angles: 1,
         event_stats: Some(EventRetentionStats {
@@ -589,14 +593,7 @@ fn read_tof_axis(hist_group: &hdf5::Group) -> Result<(Vec<f64>, bool), IoError> 
 }
 
 fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f64>, IoError> {
-    let attrs = entry
-        .attr_names()
-        .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
-    if attrs.iter().any(|name| name == "tof_offset_ns") {
-        let offset = entry
-            .attr("tof_offset_ns")
-            .and_then(|a| a.read_scalar::<f64>())
-            .map_err(|e| IoError::InvalidParameter(format!("invalid tof_offset_ns: {e}")))?;
+    if let Some(offset) = read_f64_attr(entry, "tof_offset_ns")? {
         if !offset.is_finite() {
             return Err(IoError::InvalidParameter(
                 "tof_offset_ns must be finite".into(),
@@ -610,11 +607,38 @@ fn correct_time_axis(entry: &hdf5::Group, times: &mut [f64]) -> Result<Option<f6
     Ok(None)
 }
 
-fn read_f64_attr(group: &hdf5::Group, name: &str) -> Option<f64> {
-    group
+fn flight_paths(data: &hdf5::Group, entry: &hdf5::Group) -> Result<Vec<(String, f64)>, IoError> {
+    let mut paths = Vec::new();
+    for group in [data, entry] {
+        if let Some(length) = read_f64_attr(group, "flight_path_m")? {
+            paths.push((group.name(), length));
+        }
+    }
+    Ok(paths)
+}
+
+fn read_f64_attr(group: &hdf5::Group, name: &str) -> Result<Option<f64>, IoError> {
+    let attrs = group
+        .attr_names()
+        .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
+    if !attrs.iter().any(|n| n == name) {
+        return Ok(None);
+    }
+    let attr = group
         .attr(name)
-        .ok()
-        .and_then(|a| a.read_scalar::<f64>().ok())
+        .map_err(|e| IoError::Hdf5Error(e.to_string()))?;
+    if attr.size() == 1
+        && let Ok(values) = attr.read_raw::<f64>()
+        && let [value] = values.as_slice()
+    {
+        return Ok(Some(*value));
+    }
+    Err(IoError::InvalidParameter(format!(
+        "{}: {} attribute {name}, shape {:?}, must contain one number.",
+        group.filename(),
+        group.name(),
+        attr.shape()
+    )))
 }
 
 fn read_dead_pixel_mask(
