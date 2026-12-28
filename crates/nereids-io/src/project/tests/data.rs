@@ -14,17 +14,19 @@ fn test_roundtrip_embedded_sample_only() {
     assert_eq!(loaded.data_mode, "embedded");
     let loaded_sample = loaded.sample_data.unwrap();
     assert_eq!(loaded_sample.shape(), [5, 3, 4]);
-    assert_eq!(loaded_sample, sample);
+    assert_eq!(*loaded_sample, sample);
     assert!(loaded.open_beam_data.is_none());
     assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
 }
 
 #[test]
 fn test_roundtrip_embedded_full() {
-    let snap = minimal_snapshot();
+    resave_cubes();
+    let mut snap = minimal_snapshot();
     let sample = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 + 0.5);
     let ob = Array3::from_shape_fn((4, 2, 3), |(t, y, x)| (t * 6 + y * 3 + x) as f64 * 2.0);
     let spectrum = vec![10.0, 20.0, 30.0, 40.0, 50.0];
+    snap.measured_edges_us = Some(spectrum.clone());
     let emb = EmbeddedData {
         sample: Some(&sample),
         open_beam: Some(&ob),
@@ -33,8 +35,9 @@ fn test_roundtrip_embedded_full() {
     let loaded = roundtrip(&snap, Some(&emb));
 
     assert_eq!(loaded.data_mode, "embedded");
-    assert_eq!(loaded.sample_data.unwrap(), sample);
-    assert_eq!(loaded.open_beam_data.unwrap(), ob);
+    assert_eq!(*loaded.sample_data.unwrap(), sample);
+    assert_eq!(*loaded.open_beam_data.unwrap(), ob);
+    assert_eq!(loaded.measured_edges_us.unwrap(), spectrum);
     assert_eq!(loaded.spectrum_values.unwrap(), spectrum);
 }
 
@@ -421,4 +424,207 @@ fn test_roundtrip_workflow_mode_and_event_params() {
     assert!((loaded.event_tof_max_us - 30000.0).abs() < 1e-10);
     assert_eq!(loaded.event_height, 512);
     assert_eq!(loaded.event_width, 512);
+}
+
+fn resave_cubes() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.h5");
+    let second = dir.path().join("second.h5");
+    let mut snap = minimal_snapshot();
+    snap.data_mode = "embedded".into();
+    let cube = |value| {
+        Arc::new(Array3::from_shape_fn((7, 2, 3), |(t, y, x)| {
+            value + (6 * t + 3 * y + x) as f64
+        }))
+    };
+    snap.sample_data = Some(cube(1.));
+    snap.open_beam_data = Some(cube(2.));
+    snap.normalized = Some(cube(0.5));
+    snap.normalized_uncertainty = Some(cube(0.1));
+    save_project(&first, &snap).unwrap();
+    let beam = "data/embedded/open_beam";
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        f.unlink(beam).unwrap();
+        f.new_dataset::<f64>()
+            .shape((7, 2, 3))
+            .chunk((7, 2, 3))
+            .deflate(4)
+            .create(beam)
+            .unwrap()
+            .write_raw(snap.open_beam_data.as_ref().unwrap().as_slice().unwrap())
+            .unwrap();
+    }
+    let read = |path: &Path| read_project(path, |_| unreachable!()).unwrap();
+    let mut s = read(&first);
+    let original = std::fs::read(&first).unwrap();
+    #[derive(Debug)]
+    struct Cancel;
+    impl SaveProgress for Cancel {
+        fn update(&self, done: usize, total: usize) -> bool {
+            assert_eq!(total, 4 * 42 * 8);
+            assert!(done == 0 || done == 42 * 8);
+            done > 0
+        }
+    }
+    for project in [&mut s, &mut snap] {
+        project.save_progress = Some(Arc::new(Cancel));
+        assert!(matches!(
+            save_project(&first, project),
+            Err(IoError::WriteError(_))
+        ));
+        project.save_progress = None;
+        assert_eq!(std::fs::read(&first).unwrap(), original);
+        project.density_maps = Some(vec![Array2::zeros((2, 3))]);
+        project.result_isotope_labels = Some(vec!["bad/label".into()]);
+        assert!(matches!(
+            save_project(&first, project),
+            Err(IoError::MapLabel(_))
+        ));
+        project.density_maps = None;
+        project.result_isotope_labels = None;
+        assert_eq!(std::fs::read(&first).unwrap(), original);
+    }
+    let check = |path: &Path, expected: &ProjectSnapshot| {
+        let loaded = read(path);
+        assert_eq!(loaded.sample_data, expected.sample_data);
+        assert_eq!(loaded.open_beam_data, expected.open_beam_data);
+        assert_eq!(loaded.normalized, expected.normalized);
+        assert_eq!(
+            loaded.normalized_uncertainty,
+            expected.normalized_uncertainty
+        );
+    };
+    snap.open_beam_data = Some(cube(18.));
+    save_project(&second, &snap).unwrap();
+    Arc::make_mut(s.sample_data.as_mut().unwrap())[[1, 0, 0]] = 4.;
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert_eq!(std::fs::read(&first).unwrap(), original);
+    let copied = || {
+        hdf5::File::open(&second)
+            .unwrap()
+            .dataset(beam)
+            .unwrap()
+            .filters()
+            == [hdf5::filters::Filter::Deflate(4)]
+    };
+    assert_eq!(copied(), cfg!(unix));
+    s.normalized = Some(cube(0.75));
+    s.normalized_uncertainty = Some(cube(0.2));
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert_eq!(copied(), cfg!(unix));
+    save_project(&second, &snap).unwrap();
+    save_project(&second, &s).unwrap();
+    check(&second, &s);
+    assert!(!copied());
+    std::fs::remove_file(&second).unwrap();
+    s.saved_cubes = save_project(&second, &s).unwrap();
+    check(&second, &s);
+    let resave = |mut project: ProjectSnapshot| {
+        for _ in 0..2 {
+            project.saved_cubes = save_project(&second, &project).unwrap();
+            check(&second, &project);
+            assert!(!copied());
+        }
+    };
+    let source = read(&first);
+    let meta = first.metadata().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(10));
+    hdf5::File::open_rw(&first)
+        .unwrap()
+        .dataset(beam)
+        .unwrap()
+        .write_raw(&[0.; 42])
+        .unwrap();
+    let file = std::fs::File::options().write(true).open(&first).unwrap();
+    assert!(file.metadata().unwrap().len() <= meta.len());
+    file.set_len(meta.len()).unwrap();
+    file.set_modified(meta.modified().unwrap()).unwrap();
+    drop(file);
+    assert_eq!(first.metadata().unwrap().len(), meta.len());
+    assert_eq!(
+        first.metadata().unwrap().modified().unwrap(),
+        meta.modified().unwrap()
+    );
+    assert_ne!(read(&first).open_beam_data, source.open_beam_data);
+    resave(source);
+
+    let beam_values = Array3::from_shape_fn((257, 2, 3), |(t, y, x)| (6 * t + 3 * y + x) as f64);
+    for unlimited in [true, false] {
+        {
+            let f = hdf5::File::open_rw(&first).unwrap();
+            f.unlink(beam).unwrap();
+            let builder = f.new_dataset::<f64>().chunk((256, 2, 3)).deflate(4);
+            let ds = if unlimited {
+                builder.shape((257.., 2, 3))
+            } else {
+                builder
+                    .chunk_opts(hdf5::dataset::ChunkOpts::DONT_FILTER_PARTIAL_CHUNKS)
+                    .shape(beam_values.dim())
+            }
+            .create(beam)
+            .unwrap();
+            ds.write(&beam_values).unwrap();
+        }
+        let project = read(&first);
+        assert_eq!(project.open_beam_data.as_deref(), Some(&beam_values));
+        resave(project);
+    }
+
+    std::fs::write(&first, &original).unwrap();
+    {
+        let f = hdf5::File::open_rw(&first).unwrap();
+        let ds = f.dataset(beam).unwrap();
+        let values = cube(9.);
+        let raw: &[u8] = bytemuck::cast_slice(values.as_slice().unwrap());
+        // SAFETY: a full rank-three chunk with deflate skipped is stored as native f64.
+        hdf5::sync::sync(|| unsafe {
+            hdf5::h5check(hdf5_metno_sys::h5d::H5Dwrite_chunk(
+                ds.id(),
+                0,
+                1,
+                [0, 0, 0].as_ptr(),
+                raw.len(),
+                raw.as_ptr().cast(),
+            ))
+        })
+        .unwrap();
+    }
+    let masked = read(&first);
+    assert_eq!(masked.open_beam_data, Some(cube(9.)));
+    resave(masked);
+
+    #[derive(Debug)]
+    struct MoveSource(std::path::PathBuf);
+    impl SaveProgress for MoveSource {
+        fn update(&self, done: usize, total: usize) -> bool {
+            assert!(done <= total);
+            if done > 0 && self.0.exists() {
+                std::fs::rename(&self.0, self.0.with_extension("moved")).unwrap();
+            }
+            false
+        }
+    }
+    std::fs::write(&first, &original).unwrap();
+    let mut moved = read(&first);
+    moved.sample_data = None;
+    moved.save_progress = Some(Arc::new(MoveSource(first.clone())));
+    resave(moved);
+    assert!(!first.exists());
+    s = read(&second);
+    s.save_progress = Some(Arc::new(MoveSource(second.clone())));
+    let rebinned = Array3::from_shape_fn((257, 2, 3), |(t, y, x)| (t + 3 * y + x) as f64);
+    s.sample_data = Some(Arc::new(rebinned.permuted_axes([0, 2, 1])));
+    s.open_beam_data = None;
+    s.normalized = None;
+    s.normalized_uncertainty = None;
+    s.rebin_applied = true;
+    s.rebin_factor = 7;
+    s.saved_cubes = save_project(&first, &s).unwrap();
+    check(&first, &s);
+    assert!(!second.exists());
+    save_project(&first, &s).unwrap();
+    check(&first, &s);
 }

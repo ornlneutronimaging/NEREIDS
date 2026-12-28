@@ -266,39 +266,35 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
     crate::jobs::start(state, crate::notice::Operation::Save, move |state| {
         use crate::notice::operation::FileError;
         use nereids_io::error::IoError;
-        let save = || -> Result<(), FileError> {
-            let snap = snapshot_from_state(state);
-            let dir = path.parent().unwrap_or_else(|| Path::new("."));
-            let stage = tempfile::tempdir_in(dir).map_err(FileError::Destination)?;
-            let file = stage.path().join("project.nrd.h5");
+        let mut snap = snapshot_from_state(state);
+        snap.save_progress = Some(Arc::new(state.progress.clone()));
+        let save = if mode == SaveDataMode::Embedded {
+            snap.sample_data.clone_from(&state.sample_data);
+            snap.open_beam_data.clone_from(&state.open_beam_data);
             let data = EmbeddedData {
                 sample: state.sample_data.as_deref(),
                 open_beam: state.open_beam_data.as_deref(),
                 spectrum: state.spectrum_values().map(|v| v.as_slice()),
             };
-            if mode == SaveDataMode::Embedded {
-                nereids_io::project::save_project_with_data(&file, &snap, Some(&data))
-            } else {
-                nereids_io::project::save_project(&file, &snap)
-            }?;
-            #[cfg(unix)]
-            match std::fs::metadata(&path) {
-                Ok(meta) => std::fs::set_permissions(&file, meta.permissions())
-                    .map_err(FileError::Destination)?,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(FileError::Destination(e)),
-            }
-            state.progress.publish().map_err(IoError::WriteError)?;
-            std::fs::rename(file, &path).map_err(FileError::Destination)
+            nereids_io::project::save_project_with_data(&path, &snap, Some(&data))
+        } else {
+            nereids_io::project::save_project(&path, &snap)
         };
-        match save() {
-            Ok(()) => {
+        match save {
+            Ok(saved) => {
+                state.saved_cubes = saved;
                 state.project_file_path = Some(path);
                 state.last_save_mode = mode;
                 state.notices.info("Project saved".into());
                 state.log_provenance(ProvenanceEventKind::ProjectSaved, "Project saved");
             }
-            Err(e) => state.notices.io(crate::notice::Operation::Save, e),
+            Err(e) => state.notices.io(
+                crate::notice::Operation::Save,
+                match e {
+                    IoError::Destination(e) => FileError::Destination(e),
+                    other => other.into(),
+                },
+            ),
         }
     });
 }

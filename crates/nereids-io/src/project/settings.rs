@@ -51,7 +51,11 @@ fn read<T: DeserializeOwned>(file: &hdf5::File, path: &str) -> Result<T, IoError
     serde_json::from_str(&read_str_attr(&group, "settings")?).map_err(|e| hdf5_err(path, e))
 }
 
-pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
+pub(super) fn write_document(
+    file: &hdf5::File,
+    snap: &ProjectSnapshot,
+    embedded_axis: Option<&[f64]>,
+) -> Result<(), IoError> {
     let r = &snap.reports;
     super::reports::validate(r)?;
     super::write_str_attr(file, "temperature_model", &snap.temperature_model)?;
@@ -82,10 +86,18 @@ pub(super) fn write_document(file: &hdf5::File, snap: &ProjectSnapshot) -> Resul
         },
     )?;
     if let Some(edges) = &snap.measured_edges_us {
-        file.new_dataset_builder()
-            .with_data(edges)
-            .create("data/bin_edges_us")
-            .map_err(|e| hdf5_err("data/bin_edges_us", e))?;
+        let path = "data/bin_edges_us";
+        if embedded_axis.is_some_and(|axis| {
+            bytemuck::cast_slice::<_, u8>(axis) == bytemuck::cast_slice::<_, u8>(edges)
+        }) {
+            file.link_hard("data/embedded/spectrum", path)
+        } else {
+            file.new_dataset_builder()
+                .with_data(edges)
+                .create(path)
+                .map(drop)
+        }
+        .map_err(|e| hdf5_err(path, e))?;
     }
     Ok(())
 }

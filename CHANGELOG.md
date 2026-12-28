@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Desktop saves compress data in parallel and show the percentage saved. On Unix, saves can also reuse unchanged image data. Windows recompresses all images.
 - MCP reports failed and empty maps during validation and processing. It rejects labels that would overwrite a density or uncertainty array.
 - MCP rejects conflicting declarations, including flight paths, time origins and isotope identities. Corrections to file metadata produce a warning. Spectrum validation reports termination and region warnings. Python checks measured response lengths and rejects unknown project libraries. A calibrated length may differ from the nominal length. Python dataset fields are read-only. Make a new dataset to change a measurement.
 - Spectra and residuals use the fitted time origin and flight path. The same

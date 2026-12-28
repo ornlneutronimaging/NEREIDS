@@ -707,7 +707,7 @@ fn legacy_map(state: &mut crate::state::AppState, fixture: &std::path::Path) {
     );
     let map = Arc::make_mut(old.reports.map.as_mut().unwrap());
     Arc::make_mut(&mut map.provenance).evaluations.clear();
-    old.sample_data.as_mut().unwrap()[[0, 0, 0]] += 0.5;
+    Arc::make_mut(old.sample_data.as_mut().unwrap())[[0, 0, 0]] += 0.5;
     old.transmission.spectrum.energy_range_ev = Some((1., 100.));
     nereids_io::project::save_project(&path, &old).unwrap();
     crate::project::load_project_from_path(&mut reopened, &path);

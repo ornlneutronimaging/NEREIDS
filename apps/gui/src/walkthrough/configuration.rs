@@ -196,10 +196,8 @@ pub(super) fn region_revisit(s: &mut crate::state::AppState) {
     crate::project::load_project_from_path(&mut opened, &path);
     crate::jobs::wait(&mut opened);
     for state in [&mut *s, &mut opened] {
-        assert_eq!(
-            crate::guided::blocked(state, GuidedStep::Analyze),
-            Some(hint)
-        );
+        let reason = crate::guided::blocked(state, GuidedStep::Analyze);
+        assert_eq!(reason, Some(hint));
         for step in [GuidedStep::Normalize, GuidedStep::Results] {
             state.guided_step = step;
             let page = Harness::builder().build_ui(|ui| crate::guided::guided_content(ui, state));
@@ -624,10 +622,12 @@ pub(super) fn save_questions() {
     let s = &mut gui.state_mut().state;
     assert!(s.unsaved);
     let tx = hold_job(s, Save);
+    s.progress.update(45, 100);
     s.progress.publish().unwrap();
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Wait for the file to finish writing.");
+    assert!(gui.query_all(By::new().label("Saving 45 %")).count() >= 2);
     tx.send(()).unwrap();
     feedback::settle(&mut gui);
     let s = &mut gui.state_mut().state;

@@ -2,14 +2,14 @@ use super::*;
 
 fn plane(group: &hdf5::Group, name: &str, map: &Array2<f64>) -> Result<(), IoError> {
     let shape = [map.nrows(), map.ncols()];
-    let data: Vec<_> = map.iter().copied().collect();
+    let data = map.as_standard_layout();
     group
         .new_dataset::<f64>()
         .shape(shape)
         .chunk(shape)
         .deflate(4)
         .create(name)
-        .and_then(|ds| ds.write_raw(&data))
+        .and_then(|ds| ds.write_raw(data.as_slice().unwrap()))
         .map_err(|e| hdf5_err(&format!("{}/{name}", group.name()), e))
 }
 

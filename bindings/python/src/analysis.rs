@@ -739,13 +739,13 @@ fn _project_inputs<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, PyDi
         "sample",
         project
             .sample_data
-            .map(|v| numpy::PyArray3::from_owned_array(py, v)),
+            .map(|v| numpy::PyArray3::from_owned_array(py, std::sync::Arc::unwrap_or_clone(v))),
     )?;
     out.set_item(
         "open",
         project
             .open_beam_data
-            .map(|v| numpy::PyArray3::from_owned_array(py, v)),
+            .map(|v| numpy::PyArray3::from_owned_array(py, std::sync::Arc::unwrap_or_clone(v))),
     )?;
     out.set_item("edges", project.measured_edges_us)?;
     out.set_item(

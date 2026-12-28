@@ -101,6 +101,7 @@ pub(super) fn write_data_links(
     file: &hdf5::File,
     snap: &ProjectSnapshot,
     embedded: Option<&EmbeddedData<'_>>,
+    cubes: &mut CubeWriter,
 ) -> Result<(), IoError> {
     let data = file
         .create_group("data")
@@ -134,7 +135,7 @@ pub(super) fn write_data_links(
     }
 
     if let Some(emb) = embedded {
-        write_embedded_data(&data, emb)?;
+        write_embedded_data(&data, emb, cubes)?;
     } else if let Some(axis) = &snap.spectrum_values {
         fields::values(&data, "spectrum", axis)?;
     }
@@ -142,17 +143,21 @@ pub(super) fn write_data_links(
     Ok(())
 }
 
-fn write_embedded_data(data_group: &hdf5::Group, emb: &EmbeddedData<'_>) -> Result<(), IoError> {
+fn write_embedded_data(
+    data_group: &hdf5::Group,
+    emb: &EmbeddedData<'_>,
+    cubes: &mut CubeWriter,
+) -> Result<(), IoError> {
     let embedded = data_group
         .create_group("embedded")
         .map_err(|e| hdf5_err("create /data/embedded", e))?;
 
     if let Some(sample) = emb.sample {
-        write_chunked_3d(&embedded, "sample", sample, "/data/embedded")?;
+        cubes.write(&embedded, "sample", sample)?;
     }
 
     if let Some(ob) = emb.open_beam {
-        write_chunked_3d(&embedded, "open_beam", ob, "/data/embedded")?;
+        cubes.write(&embedded, "open_beam", ob)?;
     }
 
     if let Some(spectrum) = emb.spectrum {
@@ -168,46 +173,21 @@ fn write_embedded_data(data_group: &hdf5::Group, emb: &EmbeddedData<'_>) -> Resu
     Ok(())
 }
 
-/// Write a nonempty three-dimensional array as a chunked, gzip-compressed dataset.
-fn write_chunked_3d(
-    group: &hdf5::Group,
-    name: &str,
-    arr: &Array3<f64>,
-    path_prefix: &str,
+pub(super) fn write_intermediate(
+    file: &hdf5::File,
+    snap: &ProjectSnapshot,
+    cubes: &mut CubeWriter,
 ) -> Result<(), IoError> {
-    let shape = [arr.shape()[0], arr.shape()[1], arr.shape()[2]];
-    if shape.contains(&0) {
-        return Ok(());
-    }
-    let contiguous = arr.as_standard_layout();
-    let slice = contiguous.as_slice().ok_or_else(|| {
-        hdf5_err(
-            &format!("{path_prefix}/{name}"),
-            "array is not contiguous after as_standard_layout",
-        )
-    })?;
-    group
-        .new_dataset::<f64>()
-        .shape(shape)
-        .chunk(chunk_shape_3d(shape))
-        .deflate(4)
-        .create(name)
-        .and_then(|ds| ds.write_raw(slice))
-        .map_err(|e| hdf5_err(&format!("{path_prefix}/{name}"), e))?;
-    Ok(())
-}
-
-pub(super) fn write_intermediate(file: &hdf5::File, snap: &ProjectSnapshot) -> Result<(), IoError> {
     let inter = file
         .create_group("intermediate")
         .map_err(|e| hdf5_err("create /intermediate", e))?;
 
     if let Some(ref norm) = snap.normalized {
-        write_chunked_3d(&inter, "normalized", norm, "/intermediate")?;
+        cubes.write(&inter, "normalized", norm)?;
     }
 
     if let Some(ref unc) = snap.normalized_uncertainty {
-        write_chunked_3d(&inter, "normalized_uncertainty", unc, "/intermediate")?;
+        cubes.write(&inter, "normalized_uncertainty", unc)?;
     }
 
     if let Some(ref energies) = snap.energies {
@@ -295,10 +275,4 @@ pub(super) fn write_provenance(file: &hdf5::File, snap: &ProjectSnapshot) -> Res
         rows.iter().map(|r| &r.2),
         "parse VarLenUnicode message",
     )
-}
-
-/// Pick a reasonable chunk shape for a 3D dataset.
-fn chunk_shape_3d(shape: [usize; 3]) -> [usize; 3] {
-    let frames = shape[0].clamp(1, 256);
-    [frames, shape[1].max(1), shape[2].max(1)]
 }

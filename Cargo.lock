@@ -2758,12 +2758,16 @@ dependencies = [
 name = "nereids-io"
 version = "0.4.0"
 dependencies = [
+ "bytemuck",
  "dirs",
  "endf-mat",
+ "flate2",
  "hdf5-metno",
+ "hdf5-metno-sys",
  "ndarray",
  "nereids-core",
  "nereids-endf",
+ "rayon",
  "reqwest",
  "ron",
  "serde",

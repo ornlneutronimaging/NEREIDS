@@ -120,7 +120,7 @@ fn test_save_with_intermediate() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inter.nrd.h5");
     let mut snap = minimal_snapshot();
-    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
+    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5).into());
     snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     save_project(&path, &snap).unwrap();
 
@@ -413,7 +413,7 @@ fn test_roundtrip_with_results() {
 #[test]
 fn test_roundtrip_with_intermediate() {
     let mut snap = minimal_snapshot();
-    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5));
+    snap.normalized = Some(Array3::from_elem((10, 3, 4), 0.5).into());
     snap.energies = Some(vec![1.0, 2.0, 3.0, 4.0, 5.0]);
     let loaded = roundtrip(&snap, None);
 
