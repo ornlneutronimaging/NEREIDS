@@ -131,18 +131,23 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                 } else if !crate::guided::can_save(s) {
                     ui.label("Load data before saving a project.");
                 }
+                // Don't transfer a pending Tab or activation to a newly available action.
+                let save = reason.is_none() && crate::guided::can_save(s);
                 let discard = s.job.as_ref().is_none_or(|j| j.can_cancel());
-                if !discard {
+                let previous = ui.data_mut(|d| {
+                    std::mem::replace(d.get_temp_mut_or_default(id), (save, discard))
+                });
+                if !discard || previous != (save, discard) {
                     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
                 }
+                let (was_save, was_discard) = if opening { (false, false) } else { previous };
                 let actions = |ui: &mut egui::Ui| {
-                    if crate::theme::enabled_ui(
-                        ui,
-                        reason.is_none() && crate::guided::can_save(s),
-                        |ui| crate::widgets::design::btn_primary(ui, "Save"),
-                    )
+                    if crate::theme::enabled_ui(ui, save, |ui| {
+                        crate::widgets::design::btn_primary(ui, "Save")
+                    })
                     .inner
                     .clicked()
+                        && was_save
                     {
                         choice = 2;
                     }
@@ -152,6 +157,7 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                         egui::Button::new("Discard").frame(discard),
                     )
                     .clicked()
+                        && was_discard
                     {
                         choice = 3;
                     }

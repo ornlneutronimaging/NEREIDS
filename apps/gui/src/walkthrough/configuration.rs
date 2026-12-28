@@ -1,4 +1,5 @@
 use super::*;
+mod close;
 mod preview;
 
 pub(super) fn endf_warning(gui: &mut Gui) {
@@ -522,6 +523,7 @@ pub(super) fn save_questions() {
     let mut gui = start();
     let dir = tempfile::tempdir().unwrap();
     let path = copy_fixture(dir.path(), "single-pixel.h5");
+    close::after_export(&path);
     pick(&mut gui, "Open project", &path);
     let s = &mut gui.state_mut().state;
     s.unsaved = true;
@@ -587,7 +589,6 @@ pub(super) fn save_questions() {
     assert!(
         s.confirm.is_none() && s.unsaved && !s.allow_close && !s.is_saving && !s.close_after_save
     );
-
     let s = &mut gui.state_mut().state;
     let mut home = start();
     home.state_mut().state.cached_session = crate::state::SessionCache::from_state(s);

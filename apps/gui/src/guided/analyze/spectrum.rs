@@ -189,7 +189,7 @@ pub(super) fn spectrum_panel(ui: &mut egui::Ui, state: &mut AppState) {
         .filter(|_| results)
         .map_or_else(|| display_as_counts(state), counts);
     let mut report = fit.as_deref().filter(|r| counts(r) == show_counts);
-    // A map has a window and a detector scale even before its pixel report arrives.
+    // Keep the saved map scale and window while the pixel report loads.
     let mut source = report.map(|r| r.provenance.as_ref()).or_else(|| {
         let map = state.spatial_result.as_ref()?.report.as_ref()?;
         let p = map.provenance.as_ref();
