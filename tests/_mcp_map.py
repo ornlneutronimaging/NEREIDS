@@ -8,10 +8,10 @@ from nereids.mcp import server
 def check_map(root, config, arrays, transmission):
     path = root / "analysis.json"
     data = dict(config["data"], path="pixels.npz", detect_pixels=False)
-    data["roi"] = dict(x0=1, y0=1, width=2, height=1)
+    roi = dict(x0=1, y0=1, width=2, height=1, widht=2)
     arrays = {k: np.pad(v, ((0, 0), (1, 0), (1, 0)), mode="edge") if np.ndim(v) == 3 else v
               for k, v in arrays.items()}
-    manifest = dict(config, data=data)
+    manifest = dict(config, data=data, roi=roi)
     key = "uncertainty" if transmission else "open_beam_counts"
     for masked, bad in [(True, 0), (False, 1), (False, 2)]:
         data["dead_pixels"] = [[False] * 3, [False, masked, masked]]
@@ -32,6 +32,7 @@ def check_map(root, config, arrays, transmission):
         assert counts.get("fitted", 0) == fitted and counts["masked"] == 2 * masked
         assert counts["unvisited"] == 0
         assert validation["warnings"] == run["validation_warnings"]
+        assert any("roi.widht" in w for w in validation["warnings"])
         assert any("No pixels" in w for w in validation["warnings"]) == (fitted == 0)
         if bad:
             first = validation["first_failure"]

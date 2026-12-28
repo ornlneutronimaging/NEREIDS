@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 
 try:
@@ -16,6 +17,7 @@ except ModuleNotFoundError as exc:
 import nereids
 from nereids.analysis import defaults, energy_grid
 from .manifest import (
+    _Fields,
     _json_safe,
     _read_manifest,
 )
@@ -41,7 +43,9 @@ def _isotope_key(z: int, a: int) -> str:
 
 
 def _reference_options(isotopes, config):
-    options = dict(config)
+    arguments = _Fields(dict(isotopes=isotopes, config=config))
+    isotopes, config = arguments["isotopes"], arguments["config"]
+    options = {k: config[k] for k in config}
     for component in [*isotopes, *options.get("groups", [])]:
         fields = component if isinstance(component, dict) else {}
         values = [fields[k] for k in ("initial_density", "density") if fields.get(k) is not None]
@@ -50,7 +54,19 @@ def _reference_options(isotopes, config):
     components, _ = _components({"groups": options.pop("groups", []), "library": options.pop("library", None)},
                                 isotopes, Path.cwd(), options)
     resolution = options.pop("resolution", None)
-    return components | _resolution_kwargs(Path.cwd(), resolution, options)
+    prepared = components | _resolution_kwargs(Path.cwd(), resolution, options)
+    if isinstance(selection := options.get("selection"), _Fields):
+        for rect in selection.get("Region", []):
+            for key in ("x_start", "x_end", "y_start", "y_end"):
+                rect.get(key)
+        selection.get("Pixel")
+        selection.get("Map")
+    unused = sorted(arguments.unused())
+    # A reference can reuse isotope entries with redundant individual densities.
+    member_density = r"config\.groups\[\d+\]\.members\[\d+\]\.(initial_)?density"
+    if unknown := [k for k in unused if not re.fullmatch(member_density, k)]:
+        raise ValueError("Not used: " + ", ".join(unknown))
+    return prepared, unused
 
 
 @mcp.tool()
@@ -78,7 +94,8 @@ def sample_temperature(effective_k: float, debye_k: float, lines: list[tuple[flo
     return nereids.analysis.sample_temperature(effective_k, debye_k, lines).as_dict()
 
 
-def _reference(path, values, other, axis, options):
+def _reference(path, values, other, axis, prepared):
+    options, unused = prepared
     if path == "counts":
         bound = {"sample_counts", "open_beam_counts", "bin_edges_us", "mode", "path", "values", "other", "axis"}
         if duplicate := bound.intersection(options):
@@ -111,6 +128,8 @@ def _reference(path, values, other, axis, options):
     calibration = report.calibration.as_dict()
     rows = zip(calibration["covariance_roles"], report.standard_errors, calibration["active_bounds"], strict=True)
     statistics.update(_errors(rows, report))
+    if unused:
+        statistics["warnings"] = statistics.get("warnings", []) + ["Not used: " + ", ".join(unused)]
     return {"calibration": calibration, "fit_statistics": statistics}
 
 
@@ -266,7 +285,9 @@ def compute_cross_sections(
 
 
 def _prediction_response(resolution):
-    options = _resolution_kwargs(Path.cwd(), resolution)
+    fields = _Fields(dict(resolution=resolution))
+    options = _resolution_kwargs(Path.cwd(), fields["resolution"])
+    fields.require_used()
     if "family" in options:
         options["resolution"] = options.pop("family")
     return options
@@ -337,7 +358,8 @@ def forward_model(
     -------
     Dict with keys: energies, transmission (as lists)."""
     iso_list = []
-    for entry in isotopes:
+    fields = _Fields(dict(isotopes=isotopes))
+    for entry in fields["isotopes"]:
         key = entry.get("isotope")
         if key is None:
             raise ValueError(f"Missing 'isotope' key in isotope entry: {entry}")
@@ -348,6 +370,7 @@ def forward_model(
         if data is None:
             raise ValueError(f"Isotope {key!r} not loaded. Call load_endf first.")
         iso_list.append((data, thickness))
+    fields.require_used()
     energies = energy_grid(energy_min, energy_max, n_points)
     t = nereids.forward_model(energies, iso_list, temperature_k=temperature_k, **_prediction_response(resolution))
     return {

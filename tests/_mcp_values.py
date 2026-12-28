@@ -40,12 +40,26 @@ def check_values(root, iron):
         (root / "scale.json").write_text(json.dumps(value))
         check(dict(base, fit=dict(fit, calibration="scale.json")), "scale.json", "object")
     same = dict(fit, isotopes=[iron], c=1., t0_us=0., bin_edges_us=edges)
-    check(dict(base, input=data, fit=same, fitting=same))
+    assert not check(dict(base, input=data, fit=same, fitting=same))
     check(dict(base, fit=dict(fit, detect_pixels=None, calibration=None, t0_us=None), groups=None))
     assert not any("NPZ" in w for w in check(dict(base, fit=dict(fit, c=1.0000001))))
     unused = dict(base, memo="test", data=dict(data, dealy_us=.1), resolution=dict(kind="none", flight_pat_m=11.))
     notes = check(unused)
     assert [w for w in notes if w.startswith("Not used")] == ["Not used: data.dealy_us, memo, resolution.flight_pat_m"]
+    spec = dict(iron["synthetic_resonance"], target_spn=2.5)
+    entry = dict(isotope="Fe-56", densty=.0002, libary="jendl5", synthetic_resonance=spec)
+    assert check(dict(base, isotopes=[entry])) == [
+        "Not used: isotopes[0].densty, isotopes[0].libary, isotopes[0].synthetic_resonance.target_spn"]
+    group = dict(name="Fe", members=[dict(iron, fraction=1.)], density=.0002, library="jendl5")
+    assert check(dict(base, isotopes=[], groups=[group])) == [
+        "Not used: groups[0].library, groups[0].members[0].initial_density"]
+    scale = dict(t0_us=0., flight_path_m=10., gaussian=[0., 0., 0.], covariance_roles=[],
+                 active_bounds=[], values=[], covariance=[], delay_us=1.)
+    (root / "scale.json").write_text(json.dumps(scale))
+    for record in (scale, "scale.json"):
+        options = dict(fit, calibration=record, fit_energy_range=dict(min_ev=1., max_ev=200., emin=2.))
+        assert check(dict(base, fit=options, resolution=None)) == [
+            "Not used: fit.calibration.delay_us, fit.fit_energy_range.emin"]
     np.savetxt(root / "points.txt", [[52., .9, .01], [51., .2, .01], [50., .6, .01]])
     text = dict(path="points.txt", mask_key="missing", edges_key="missing", detect_pixels=True,
                 energy_grid=dict(star_ev=52.))
@@ -111,6 +125,16 @@ def check_reference(tool, args, config, iron, expected):
             tool(*args, [alias], dict(config, nominal_time=0., t0_us=time))
     assert tool(*args, [alias], dict(config, nominal_time=0.)) == expected
     assert tool(*args, [alias], config) == expected
+    group = dict(name="Fe", members=[dict(alias, fraction=1.)], density=.00015)
+    result = tool(*args, [], dict(config, groups=[group]))
+    assert "Not used: config.groups[0].members[0].density" in result["fit_statistics"]["warnings"]
+    with pytest.raises(ValueError, match=r"isotopes\[0\].densty"):
+        tool(*args, [dict(alias, densty=1.)], config)
+    with pytest.raises(ValueError, match="config.resolution.delta_e_usx"):
+        tool(*args, [alias], dict(config, resolution=dict(kind="none", delta_e_usx=.5)))
+    rect = dict(y_start=0, y_end=1, x_start=0, x_end=1, width=1)
+    with pytest.raises(ValueError, match=r"config.selection.Region\[0\].width"):
+        tool(*args, [alias], dict(config, selection={"Region": [rect]}))
     zero = dict(iron, isotope="Fe-57")
     mixture = tool(*args, [alias, zero], config)
     assert mixture == tool(*args, [alias, dict(zero, initial_density=None, density=0)], config)
@@ -118,6 +142,12 @@ def check_reference(tool, args, config, iron, expected):
 
 def check_library(root, iron):
     fe = workflow._components({}, [iron], root)[0]["isotopes"][0][0]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(server._registry, "Fe-56", fe)
+        with pytest.raises(ValueError, match=r"isotopes\[0\].temperature_k"):
+            server.forward_model([dict(isotope="Fe-56", thickness=.001, temperature_k=300.)], resolution="none")
+        with pytest.raises(ValueError, match="resolution.delta_t_us"):
+            server.compute_transmission("Fe-56", .001, resolution=dict(kind="none", delta_t_us=.1))
     loader = Mock(return_value=fe)
     np.savez(root / "point.npz", energies_ev=[52., 51., 50.], transmission=[.9, .2, .6])
     data = dict(kind="transmission", path="point.npz", unweighted=True)

@@ -12,6 +12,7 @@ from .settings import _parameter, detector_selection, inputs
 
 from .manifest import (
     _Fields,
+    _present,
     _archive,
     _measured_edges,
     _array_stats,
@@ -35,6 +36,7 @@ def _load_isotopes(
     entries: list[Any],
     base: Path,
     default_library: str | None = None,
+    *, member=False,
 ) -> tuple[list[tuple[nereids.ResonanceData, float]], list[str]]:
     """Load isotope entries from ENDF files, ENDF cache/retrieval, or synthetic specs."""
     loaded: list[tuple[nereids.ResonanceData, float]] = []
@@ -43,15 +45,15 @@ def _load_isotopes(
         raise ValueError("at least one isotope must be configured")
 
     for raw_entry in entries:
-        entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else {k: v for k, v in raw_entry.items() if v is not None}
+        entry = {"isotope": raw_entry} if isinstance(raw_entry, str) else _present(raw_entry)
         isotope = entry.get("isotope") or entry.get("name")
-        library = entry.get("library", default_library)
-        initial_density = float(_aliases(entry, "initial_density", "density", default=defaults.density))
+        # Validate any density on a member, but only the group's density enters the fit.
+        initial_density = float(_aliases(dict(entry) if member else entry, "initial_density", "density", default=defaults.density))
         synthetic = _aliases(entry, "synthetic_resonance", "resonance_data")
         endf_file = _aliases(entry, "endf_file", "endf_path")
         _one({"synthetic_resonance": synthetic, "endf_file": endf_file})
         if synthetic is not None:
-            spec = {k: v for k, v in synthetic.items() if v is not None}
+            spec = _present(synthetic)
             if isotope and ("z" not in spec or "a" not in spec):
                 parsed = nereids.parse_isotope_str(str(isotope))
                 if parsed is not None:
@@ -88,7 +90,7 @@ def _load_isotopes(
                     f"Cannot parse isotope entry {entry!r}; provide isotope, z/a, "
                     "endf_file, or synthetic_resonance"
                 )
-            data = nereids.load_endf(parsed[0], parsed[1], library=library)
+            data = nereids.load_endf(parsed[0], parsed[1], library=entry.get("library", default_library))
 
         if isotope and nereids.parse_isotope_str(str(isotope)) != (data.z, data.a):
             found = f"{nereids.element_symbol(data.z)}-{data.a}"
@@ -183,7 +185,7 @@ def _components(config, entries, base, options=None):
     for spec in config["groups"]:
         members = []
         for entry in spec["members"]:
-            loaded, _ = _load_isotopes([entry], base, library)
+            loaded, _ = _load_isotopes([entry], base, library, member=True)
             members.append((loaded[0][0], float(entry["fraction"])))
         name = str(spec["name"])
         groups.append(nereids.IsotopeGroup.from_data(name, members))
@@ -308,9 +310,7 @@ def _pixel_masks(base, meta, arrays, options, files, shape, warnings):
 
 def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     config = _workflow_config(manifest)
-    meta = {k: v for k, v in _get_data_config(config).items() if v is not None}
-    if notes is not None:
-        notes["data"] = meta = _Fields(meta)
+    meta = _present(_get_data_config(config))
     path = _resolve_path(base, meta.get("path"))
     kind = _normalise_kind(meta.get("kind"), "transmission_npz" if spatial else "counts_npz")
     npz = path is not None and path.suffix == ".npz"
@@ -329,7 +329,7 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
         keys = ["mask_key"] if kind.startswith("nexus") else ["mask_key", "edges_key"]
         _require_npz_keys(arrays, [meta[k] for k in keys if k in meta], context="data")
     fit_config = _get_fit_config(config, base)
-    options = dict(fit_config)
+    options = {k: fit_config[k] for k in fit_config}
     warnings = notes["overrides"] if notes is not None else []
     options["endf_library"] = _one({"fit.endf_library": options.get("endf_library"),
                                     "endf_library": config.get("endf_library")}, default=config.get("library"))
@@ -452,6 +452,10 @@ def _inputs(base, manifest, spatial, max_pixels=None, notes=None):
     excluded = options.pop("excluded") if spatial and np.ndim(options.get("excluded")) == 3 else None
     args = inputs("map" if spatial else "fit", input_kind, values, other,
                    edges if input_kind == "counts" else None, components | options, selection)
+    if isinstance(record := options.get("calibration"), _Fields):
+        for key in args[4].as_dict():
+            record.get(key)
+        record.get("resolution_path_m")  # Omitted on save when equal to flight_path_m.
     if len(args[2]) != len(names):
         raise ValueError("Supply one density per isotope or group.")
     return args, names, path, input_kind, edges, fit_config, keep, crop, excluded
@@ -722,15 +726,7 @@ def _execute(manifest, output_dir, max_pixels=None):
         raise
     if notes["overrides"]:
         result["warnings"] = notes["overrides"] + result.get("warnings", [])
-    sections = [("", frontmatter), ("data.", notes.get("data")), ("resolution.", config.get("resolution")),
-                ("output.", config.get("output"))]
-    if config is not frontmatter:
-        sections.append(("analysis.", config))
-    for k, value in notes.get("data", {}).items():
-        if isinstance(value, _Fields):
-            sections.append((f"data.{k}.", value))
-    unused = [prefix + k for prefix, d in sections if isinstance(d, _Fields)
-              for k in d.keys() - d.read if prefix or k not in {"name", "physics"}]
+    unused = set(frontmatter.unused()) - {"name", "physics"} if isinstance(frontmatter, _Fields) else set()
     if unused:
         result.setdefault("warnings", []).append("Not used: " + ", ".join(sorted(unused)))
     if notes["time"]:
@@ -764,7 +760,7 @@ def _validate_workflow(manifest, max_pixels=None, output_dir=None):
         default = "counts_npz" if mode in {"single_spectrum", "fit_spectrum", "spectrum"} else "transmission_npz"
         paths = []
         for key in ("path", "sample_path", "open_beam_path", "uncertainty_path", "mask_path"):
-            if path := _resolve_path(Path(manifest["dataset_path"]), data.get(key)):
+            if path := _resolve_path(Path(manifest["dataset_path"]), dict.get(data, key)):
                 paths.append({"key": key, "path": str(path), "exists": path.exists()})
         result.update(mode=mode, data_kind=_normalise_kind(data.get("kind"), default), data_paths=paths,
                       isotopes=_get_isotope_entries(config, manifest["frontmatter"]))

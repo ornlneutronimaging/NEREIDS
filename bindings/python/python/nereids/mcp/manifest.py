@@ -126,17 +126,52 @@ class _Fields(dict):
     """Track consumed fields without maintaining a separate list of keys."""
     def __init__(self, values):
         super().__init__(values)
-        self.read = set()
+        self.read = {}
 
     def __getitem__(self, key):
-        self.read.add(key)
         value = super().__getitem__(key)
-        if type(value) is dict:
-            self[key] = value = _Fields(value)
-        return value
+        if key not in self.read:
+            if isinstance(value, dict):
+                self.read[key] = _Fields(value)
+            elif isinstance(value, list) and any(isinstance(v, dict) for v in value):
+                self.read[key] = [_Fields(v) if isinstance(v, dict) else v for v in value]
+            else:
+                self.read[key] = None
+        child = self.read[key]
+        return value if child is None else child
 
     def get(self, key, default=None):
-        return self[key] if key in self else default
+        if key in self:
+            return self[key]
+        self.read[key] = None
+        return default
+
+    def unused(self, prefix=""):
+        # Equal aliases can be compared without parsing the duplicate object.
+        for key in self.keys() - self.read.keys():
+            yield prefix + str(key)
+        for key, value in self.read.items():
+            path = prefix + str(key)
+            if isinstance(value, _Fields) and value.read:
+                yield from value.unused(path + ".")
+            elif isinstance(value, list):
+                for i, item in enumerate(value):
+                    if isinstance(item, _Fields) and item.read:
+                        yield from item.unused(f"{path}[{i}].")
+
+    def require_used(self):
+        if unused := sorted(self.unused()):
+            raise ValueError("Not used: " + ", ".join(unused))
+
+
+def _present(fields):
+    """Keep tracking reads when null entries are treated as absent."""
+    values = {k: v for k, v in fields.items() if v is not None}
+    if isinstance(fields, _Fields):
+        values = _Fields(values)
+        values.read = fields.read
+        values.read.update(dict.fromkeys(fields.keys() - values.keys()))
+    return values
 
 
 def _read_manifest(dataset_path: str | Path) -> dict[str, Any]:
@@ -269,7 +304,10 @@ def _get_fit_config(config: dict[str, Any], base: Path) -> dict[str, Any]:
         record = json.loads((base / fit["calibration"]).read_text())
         if not isinstance(record, dict):
             raise ValueError(f"Calibration file {fit['calibration']} must contain a JSON object.")
-        return {**fit, "calibration": record}
+        if isinstance(fit, _Fields):
+            fit.read["calibration"] = _Fields(record)
+        else:
+            return {**fit, "calibration": record}
     return fit
 
 
