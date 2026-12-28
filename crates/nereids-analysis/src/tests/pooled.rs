@@ -451,3 +451,22 @@ pub(super) fn saved_errors(
     let saved = load_project(path).unwrap().reports.fit.unwrap();
     assert!(saved.counts.as_ref().unwrap().sensitivity.is_none());
 }
+
+pub(super) fn round_trip(
+    path: &std::path::Path,
+    project: &nereids_io::project::ProjectSnapshot,
+    data: &Dataset,
+    isotopes: &Isotopes,
+) {
+    let path = path.with_file_name("perfect.h5");
+    nereids_io::project::save_project(&path, project).unwrap();
+    let mut saved = load_project(&path).unwrap().reports.map.unwrap();
+    let map = Arc::make_mut(&mut saved);
+    let replay = |m: &MapReport| predict_pixel(data, isotopes, m, 0, 0, &|| false);
+    assert!(map.statistic[[0, 0]] < 1e-10, "{:?}", map.statistic);
+    replay(map).unwrap();
+    map.statistic[[0, 0]] += 1e-15;
+    replay(map).unwrap();
+    map.statistic[[0, 0]] += 0.01;
+    assert!(replay(map).is_err());
+}

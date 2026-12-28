@@ -89,7 +89,8 @@ def check_ratio_warning(reference):
         result = fit([1., 2., 4., 100.])
     assert len(messages)==1 and "about 3 effective counts per bin across 4" in result.provenance.warnings[0]
     assert not getattr(fit([1., 4., 9., 30.]).provenance, "warnings", None)
-    cube = np.broadcast_to(values[:, None, None], (4, 1, 3))
+    cube = np.broadcast_to(values[:, None, None], (4, 1, 3)).copy()
+    cube[0, 0, 0] += .03
     sigma = cube / np.sqrt([4., 4., 100.])
     sigma[0, 0, 1] = np.inf
     mask = np.zeros(cube.shape, bool)

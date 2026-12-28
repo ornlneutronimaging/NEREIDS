@@ -305,9 +305,20 @@ pub(super) fn wrong_observations() -> AnalysisError {
     )
 }
 
-pub(super) fn check_statistic(saved: Statistic, replayed: f64) -> Result<(), AnalysisError> {
-    let (Statistic::ChiSquare(value) | Statistic::Deviance(value)) = saved;
-    if (value - replayed).abs() <= 1e-8 * value.abs() {
+pub(super) fn check_statistic(
+    report: &FitReport,
+    sigma: Option<&[f64]>,
+) -> Result<(), AnalysisError> {
+    let (Statistic::ChiSquare(value) | Statistic::Deviance(value)) = report.statistic;
+    let mut replayed = 0.;
+    let mut bins = 0;
+    for (i, residual) in report.residuals.values.iter().enumerate() {
+        if let Some(r) = residual {
+            replayed += (r / sigma.map_or(1., |s| s[i])).powi(2);
+            bins += 1;
+        }
+    }
+    if (value - replayed).abs() <= 1e-8 * (value + f64::from(bins)) {
         Ok(())
     } else {
         Err(wrong_observations())

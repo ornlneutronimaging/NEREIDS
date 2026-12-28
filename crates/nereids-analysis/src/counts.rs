@@ -437,12 +437,7 @@ pub(super) fn replay(
         stop,
     )
     .map_err(error)?;
-    if observed {
-        crate::report::check_statistic(
-            report.statistic,
-            result.residuals.iter().map(|x| x * x).sum(),
-        )?;
-    } else {
+    if !observed {
         data.open.clear();
         data.sample.clear();
         result.open.clear();
@@ -451,6 +446,9 @@ pub(super) fn replay(
     }
     report.provenance = crate::report::with_support(&report.provenance, result.minimum_energy_ev);
     attach_spectra(input, &data, report, None, result);
+    if observed {
+        crate::report::check_statistic(report, None)?;
+    }
     Ok(())
 }
 pub(super) fn fit(
