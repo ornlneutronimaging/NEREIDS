@@ -118,6 +118,9 @@ pub(crate) fn prompts(ctx: &egui::Context, s: &mut AppState) {
                     ui.label("Unsaved settings, regions and results will be lost.");
                 }
                 if let Some(job) = &s.job {
+                    if job.op == Operation::Save {
+                        job.indicator(ui);
+                    }
                     ui.label(if job.can_cancel() {
                         "Wait for the job to finish or cancel it first."
                     } else {

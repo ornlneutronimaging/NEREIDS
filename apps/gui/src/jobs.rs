@@ -16,7 +16,7 @@ const RUNNING: usize = 0;
 const PUBLISHING: usize = 1;
 const CANCELLED: usize = 2;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Progress {
     done: Arc<AtomicUsize>,
     total: Arc<AtomicUsize>,
@@ -65,6 +65,12 @@ impl Progress {
     }
 }
 
+impl nereids_io::project::SaveProgress for Progress {
+    fn update(&self, done: usize, total: usize) -> bool {
+        self.update(done, total)
+    }
+}
+
 type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 
 pub(crate) struct Job {
@@ -84,7 +90,9 @@ impl Job {
         let total = self.progress.total.load(Relaxed);
         let n = self.progress.done();
         let name = crate::notice::operation_name(self.op);
-        if n > 0 && total > 0 {
+        if self.op == Save && total > 0 {
+            format!("Saving {} %", n.saturating_mul(100) / total)
+        } else if n > 0 && total > 0 {
             format!("{name} · {n} of {total}")
         } else {
             format!("{name} · {:.1} s", self.elapsed.as_secs_f32())
@@ -97,7 +105,7 @@ impl Job {
             ui.label(self.text());
             return;
         }
-        if total > 0 && n > 0 {
+        if total > 0 && (n > 0 || self.op == Save) {
             ui.add(
                 egui::ProgressBar::new(n as f32 / total as f32)
                     .fill(crate::theme::ThemeColors::from_ctx(ui.ctx()).accent)

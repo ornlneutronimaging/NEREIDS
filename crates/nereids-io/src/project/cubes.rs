@@ -105,16 +105,52 @@ impl SavedCubes {
 }
 
 pub(super) struct CubeWriter<'a> {
+    progress: Option<&'a dyn SaveProgress>,
+    total: usize,
+    done: usize,
     source: Option<(&'a SavedCubes, hdf5::File)>,
 }
 
 impl<'a> CubeWriter<'a> {
-    pub(super) fn new(snap: &'a ProjectSnapshot, target: &Path) -> Self {
+    pub(super) fn new(
+        snap: &'a ProjectSnapshot,
+        embedded: Option<&EmbeddedData<'_>>,
+        target: &Path,
+    ) -> Result<Self, IoError> {
+        let total = [
+            embedded.and_then(|d| d.sample),
+            embedded.and_then(|d| d.open_beam),
+            snap.normalized.as_deref(),
+            snap.normalized_uncertainty.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|a| a.len() * size_of::<f64>())
+        .sum();
+
         let source = snap
             .saved_cubes
             .as_ref()
             .and_then(|s| Some((s, s.open(target)?)));
-        Self { source }
+        let mut writer = Self {
+            source,
+            total,
+            done: 0,
+            progress: snap.save_progress.as_deref(),
+        };
+        writer.advance(0)?;
+        Ok(writer)
+    }
+
+    fn advance(&mut self, bytes: usize) -> Result<(), IoError> {
+        self.done += bytes;
+        if self
+            .progress
+            .is_some_and(|p| p.update(self.done, self.total))
+        {
+            return Err(IoError::WriteError("Cancelled".into()));
+        }
+        Ok(())
     }
 
     pub(super) fn finish(self) -> Result<(), IoError> {
@@ -207,6 +243,7 @@ impl<'a> CubeWriter<'a> {
                     return Err(hdf5_err(&path, "read chunk"));
                 }
                 write_chunk(&ds, offset, mask, &bytes)?;
+                self.advance(frames.min(n - i * frames) * frame_bytes)?;
             }
         } else {
             let workers = std::thread::available_parallelism()
@@ -232,7 +269,9 @@ impl<'a> CubeWriter<'a> {
                     .collect::<std::io::Result<Vec<_>>>()
                     .map_err(|e| hdf5_err(&path, e))?;
                 for (i, bytes) in chunks.iter().enumerate() {
-                    write_chunk(&ds, [((start + i) * frames) as u64, 0, 0], 0, bytes)?;
+                    let first = (start + i) * frames;
+                    write_chunk(&ds, [first as u64, 0, 0], 0, bytes)?;
+                    self.advance(frames.min(n - first) * frame_bytes)?;
                 }
             }
         }

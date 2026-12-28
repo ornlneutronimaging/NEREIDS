@@ -534,10 +534,12 @@ pub(super) fn save_questions() {
     let s = &mut gui.state_mut().state;
     assert!(s.unsaved);
     let tx = hold_save(s);
+    s.progress.update(45, 100);
     s.progress.publish().unwrap();
     s.confirm = Some(Confirm::Close);
     gui.run_steps(3);
     gui.get_by_label("Wait for the file to finish writing.");
+    assert!(gui.query_all(By::new().label("Saving 45 %")).count() >= 2);
     tx.send(()).unwrap();
     feedback::settle(&mut gui);
     let s = &mut gui.state_mut().state;

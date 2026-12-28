@@ -452,6 +452,33 @@ fn resave_cubes() {
     let read = |path: &Path| read_project(path, |_| unreachable!()).unwrap();
     let mut s = read(&first);
     let original = std::fs::read(&first).unwrap();
+    #[derive(Debug)]
+    struct Cancel;
+    impl SaveProgress for Cancel {
+        fn update(&self, done: usize, total: usize) -> bool {
+            assert_eq!(total, 4 * 42 * 8);
+            assert!(done == 0 || done == 42 * 8);
+            done > 0
+        }
+    }
+    for project in [&mut s, &mut snap] {
+        project.save_progress = Some(Arc::new(Cancel));
+        assert!(matches!(
+            save_project(&first, project),
+            Err(IoError::WriteError(_))
+        ));
+        project.save_progress = None;
+        assert_eq!(std::fs::read(&first).unwrap(), original);
+        project.density_maps = Some(vec![Array2::zeros((2, 3))]);
+        project.result_isotope_labels = Some(vec!["bad/label".into()]);
+        assert!(matches!(
+            save_project(&first, project),
+            Err(IoError::MapLabel(_))
+        ));
+        project.density_maps = None;
+        project.result_isotope_labels = None;
+        assert_eq!(std::fs::read(&first).unwrap(), original);
+    }
     let check = |path: &Path, expected: &ProjectSnapshot| {
         let loaded = read(path);
         assert_eq!(loaded.sample_data, expected.sample_data);
@@ -489,7 +516,8 @@ fn resave_cubes() {
     std::fs::remove_file(&second).unwrap();
     s.saved_cubes = save_project(&second, &s).unwrap();
     check(&second, &s);
-    s.sample_data = Some(Arc::new(Array3::ones((1, 2, 3))));
+    let rebinned = Array3::from_shape_fn((257, 2, 3), |(t, y, x)| (t + 3 * y + x) as f64);
+    s.sample_data = Some(Arc::new(rebinned.permuted_axes([0, 2, 1])));
     s.open_beam_data = None;
     s.normalized = None;
     s.normalized_uncertainty = None;

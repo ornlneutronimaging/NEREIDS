@@ -45,6 +45,11 @@ pub const PROJECT_SCHEMA_VERSION: &str = "2.1";
 /// Dataset format for the detected dead-pixel mask.
 const DETECTED_DEAD_PIXELS_FORMAT_VERSION: u32 = 1;
 
+/// Report logical cube bytes written and return true to cancel before publication.
+pub trait SaveProgress: std::fmt::Debug + Send + Sync {
+    fn update(&self, done: usize, total: usize) -> bool;
+}
+
 /// Serialization-friendly snapshot of the full session state.
 ///
 /// All GUI-specific enums are stored as plain strings so this struct
@@ -142,6 +147,7 @@ pub struct ProjectSnapshot {
     pub rebin_factor: u32,
     pub rebin_applied: bool,
 
+    pub save_progress: Option<Arc<dyn SaveProgress>>,
     pub saved_cubes: Option<SavedCubes>,
     pub sample_data: Option<Arc<Array3<f64>>>,
     pub open_beam_data: Option<Arc<Array3<f64>>>,
@@ -346,6 +352,7 @@ impl Default for ProjectSnapshot {
             spectrum_kind: String::new(),
             rebin_factor: 0,
             rebin_applied: false,
+            save_progress: None,
             saved_cubes: None,
             sample_data: None,
             open_beam_data: None,
@@ -472,7 +479,7 @@ pub fn save_project_with_data(
         .map_err(|e| hdf5_err("create project", e))?;
     let file = hdf5::File::create(tmp.path()).map_err(|e| hdf5_err("create project", e))?;
 
-    let mut cubes = CubeWriter::new(snap, tmp.path());
+    let mut cubes = CubeWriter::new(snap, embedded, tmp.path())?;
     write_meta(&file, snap)?;
     write_config(&file, snap)?;
     write_data_links(&file, snap, embedded, &mut cubes)?;

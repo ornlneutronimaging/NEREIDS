@@ -268,6 +268,7 @@ fn execute_save(state: &mut AppState, path: &Path, mode: SaveDataMode) {
         use nereids_io::error::IoError;
         let save = || -> Result<_, FileError> {
             let mut snap = snapshot_from_state(state);
+            snap.save_progress = Some(Arc::new(state.progress.clone()));
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
             let stage = tempfile::tempdir_in(dir).map_err(FileError::Destination)?;
             let file = stage.path().join("project.nrd.h5");
