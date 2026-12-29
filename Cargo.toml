@@ -75,7 +75,7 @@ egui_plot = "0.35"
 # CLI fallback) and the GUI adds a pure-egui in-app fallback tier.
 # Do NOT re-enable "gtk3". Per-target features live in apps/gui/Cargo.toml.
 # EXACT-VERSION PIN: the GUI's dialog-failure classification is coupled
-# to rfd 0.17.2's log message wording and module paths — the zenity
+# to rfd 0.18.0's log message wording and module paths — the zenity
 # end-of-chain discriminator in `FileDialogs::apply_native_outcome`
 # (apps/gui/src/file_dialog.rs) and the error latch
 # (apps/gui/src/logging.rs) match strings emitted from rfd's
@@ -85,7 +85,7 @@ egui_plot = "0.35"
 # disarm the classification while the tests (which mirror the strings
 # by hand) keep passing. Any bump must re-verify those emission sites
 # and update both classifiers AND their tests.
-rfd = { version = "=0.17.2", default-features = false }
+rfd = { version = "=0.18.0", default-features = false }
 hdf5 = { package = "hdf5-metno", version = "0.15.5", features = ["static", "zlib"] }
 tracing = "0.1"
 # log-crate facade: bridged into tracing by apps/gui/src/logging.rs so
