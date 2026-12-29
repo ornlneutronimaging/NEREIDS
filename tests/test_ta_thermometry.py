@@ -5,7 +5,7 @@ import pytest
 
 @pytest.mark.server(tier="slow", reason="calibrate and fit paired counts with a moderator pulse")
 def test_tantalum_thermometry():
-    from examples.thermometry.thermo_recipe import read
+    from examples.thermometry.thermo_recipe import correct, read
 
     levels = [(10.4, 3., .005, .05), (15., 4., .003, .055), (21., 3., .004, .05),
               (24., 4., .006, .06), (35., 3., .02, .05), (39., 4., .05, .05)]
@@ -21,7 +21,7 @@ def test_tantalum_thermometry():
     cfg.spectrum.normalization = [fixed(.94), fixed(0.), fixed(0.)]
     cfg.background = [fixed(.04), fixed(.08)] + [fixed(0.)]*3
     cfg.background_shapes = [beam*.1, beam*(.08 + .02*np.cos(edges[1:]/9))]
-    pulse = [fixed(v) for v in (.55, 0., .28, .15, 0., 0.)]
+    pulse = [fixed(v) for v in (.55, 0., .28, .15, .35/np.sqrt(6), 0.)]
     cfg.instrument = {"Moderator": dict(energy_bounds=[5., 300.], grid_shape=[32, 129], shape=pulse)}
     pairs = []
     for effective in (308.323993, 902.790987):
@@ -30,6 +30,13 @@ def test_tantalum_thermometry():
         pairs.append((sample.round(), open_counts.round(), edges, 1., *cfg.background_shapes))
     readings = read(ta, 300., pairs)
     np.testing.assert_allclose(readings[:, 0], [300., 900.], atol=3.)
+    draws = np.tile(readings, (17, 1, 1))
+    draws[:, :, 0] -= 8.
+    draws[1:, :, 0] += np.arange(16)[:, None]
+    draws[1:, 1, 0] += np.tile([-1., 1.], 8)
+    values, errors = correct(300., draws)
+    np.testing.assert_allclose(values, [300., 900.], atol=3.)
+    np.testing.assert_allclose(errors, [0., np.sqrt(sum(readings[:, 1]**2) + 14)])
 
 
 @pytest.mark.server(tier="slow", reason="estimate detector return from paired image stacks")

@@ -161,7 +161,9 @@ def read(ta, reference, pairs):
         if cal is None:
             cfg.reference.temperature_k = known
             cfg.time_zero_us, cfg.flight_path_m = free(1.01, -5., 5.), free(25., 24., 26.)
-            pulse = [free(.55, .01, 3.), fixed(0.), free(.28, 1e-8, None), free(.15, 0., 1.), fixed(0.), fixed(0.)]
+            # Match the variance of a triangular proton pulse with 0.35 µs FWHM.
+            pulse = [free(.55, .01, 3.), fixed(0.), free(.28, 1e-8, None), free(.15, 0., 1.),
+                     fixed(.35/np.sqrt(6)), fixed(0.)]
             cfg.instrument = {"Moderator": dict(energy_bounds=[5., 300.], grid_shape=[32, 129], shape=pulse)}
             return analysis.calibrate(ds, pixel, items, cfg).calibration
         cfg.spectrum.temperature = free(500., 1., 2500.) if reading else fixed(known)
@@ -182,15 +184,25 @@ def read(ta, reference, pairs):
     return np.array([fit(pair, .000704, instrument, True) for pair in pairs])
 
 
+def correct(reference, results):
+    readings, errors = results[0].T
+    offset = readings[0] - reference
+    print(f"The uncorrected reference reading minus its known temperature is {offset:+.2f} K.", file=sys.stderr)
+    if abs(offset) > 15:
+        print("Warning: reference discrepancy exceeds 15 K. Check the reference temperature and foil mask.", file=sys.stderr)
+    differences = results[1:, :, 0] - results[1:, :1, 0]
+    spread = np.sqrt(7 * np.var(differences.reshape(2, 8, -1), axis=1).sum(0))
+    if not np.all(spread <= 5):
+        raise ValueError("Empty-area background uncertainty exceeds 5 K. Supply more empty area.")
+    uncertainty = np.sqrt(errors**2 + errors[0]**2 + spread**2)
+    uncertainty[0] = 0.  # The reference reading cancels itself exactly.
+    return readings - offset, uncertainty
+
+
 def temperatures(ta, reference, paths):
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda pairs: read(ta, reference, pairs), backgrounds(paths)))
-    spread = np.sqrt(7 * np.var(np.array(results[1:])[:, :, 0].reshape(2, 8, -1), axis=1).sum(0))
-    if not np.all(spread <= 5):
-        raise ValueError("Empty-area background uncertainty exceeds 5 K. Supply more empty area.")
-    if abs(results[0][0, 0] - reference) > 15:
-        print("Warning: first reading differs by over 15 K. Check the reference temperature and foil mask.", file=sys.stderr)
-    return zip(paths, results[0][:, 0], np.hypot(results[0][:, 1], spread))
+    return zip(paths, *correct(reference, np.array(results)))
 
 
 if __name__ == "__main__":
