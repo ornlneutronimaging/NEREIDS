@@ -736,8 +736,9 @@ symlink-0.1.0, syn-2.0.116, syn-3.0.11, sync_wrapper-1.0.2, tempfile-3.27.0, thi
 thiserror-2.0.27, thread_local-1.1.9, time-0.3.55, time-core-0.1.9, tokio-rustls-0.26.4,
 typed-path-0.13.0, typeid-1.0.3, unicase-2.9.0, unicode-ident-1.0.24, unicode-segmentation-1.12.0,
 url-2.5.9, usvg-0.45.1, utf8_iter-1.0.4, uuid-1.21.0, vello_common-0.0.6, vello_cpu-0.0.6,
-web-time-1.1.0, webbrowser-1.2.2, weezl-0.1.12, windows-link-0.2.1, windows-sys-0.61.2,
-winit-0.30.13, x11rb-0.13.2, x11rb-protocol-0.13.2, xkeysym-0.2.1, zerocopy-0.8.39, zeroize-1.8.2,
+web-time-1.1.0, webbrowser-1.2.2, weezl-0.1.12, windows-link-0.2.1, windows-sys-0.60.2,
+windows-sys-0.61.2, windows-targets-0.53.5, windows_x86_64_msvc-0.53.1, winit-0.30.13,
+x11rb-0.13.2, x11rb-protocol-0.13.2, xkeysym-0.2.1, zerocopy-0.8.39, zeroize-1.8.2,
 zune-core-0.5.1, zune-inflate-0.2.54, zune-jpeg-0.5.12
 Apache License Version 2.0, January 2004 http://www.apache.org/licenses/
 TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
