@@ -5,28 +5,20 @@ use sysinfo::{Pid, ProcessesToUpdate, System, get_current_pid};
 
 /// Periodically sampled process memory.
 pub(crate) struct MemoryTelemetry {
-    system: System,
-    pid: Option<Pid>,
+    monitor: Option<(System, Pid)>,
     last_refresh: f64,
     pub(crate) rss_bytes: u64,
 }
 
 impl MemoryTelemetry {
     pub(crate) fn new() -> Self {
-        let mut system = System::new();
-        let pid = get_current_pid().ok();
-        if let Some(pid) = pid {
-            system.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-        }
-        let rss = pid
-            .and_then(|p| system.process(p))
-            .map_or(0, |p| p.memory());
-        Self {
-            system,
-            pid,
+        let mut telemetry = Self {
+            monitor: System::new().ok().zip(get_current_pid().ok()),
             last_refresh: -1.0,
-            rss_bytes: rss,
-        }
+            rss_bytes: 0,
+        };
+        telemetry.sample();
+        telemetry
     }
 
     /// Refresh process memory stats if the interval has elapsed.
@@ -36,10 +28,13 @@ impl MemoryTelemetry {
             return;
         }
         self.last_refresh = now;
-        if let Some(pid) = self.pid {
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
-            if let Some(process) = self.system.process(pid) {
+        self.sample();
+    }
+
+    fn sample(&mut self) {
+        if let Some((system, pid)) = &mut self.monitor {
+            system.refresh_processes(ProcessesToUpdate::Some(&[*pid]), true);
+            if let Some(process) = system.process(*pid) {
                 self.rss_bytes = process.memory();
             }
         }
