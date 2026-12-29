@@ -44,10 +44,8 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         from _mcp_values import check_values
         check_values(tmp_path, IRON)
         _check_calibrated_export(tmp_path)
-        _check_temperatures(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
-        _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
@@ -59,6 +57,11 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
+
+
+def test_temperatures_and_nexus_flight_path(tmp_path, monkeypatch):
+    _check_temperatures(tmp_path)
+    _check_nexus_flight_path(tmp_path, monkeypatch)
 
 
 def _check_refusal(path, reason):
