@@ -7,21 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-29
 
 ### Fixed
 
 - MCP rejects conflicting values in a manifest, such as two flight paths
   or time zeros. Flight paths that differ only by rounding are accepted.
-  Repeat affected fits from candidate 1, which could give a wrong density
-  without a warning.
-- MCP opens the exact manifest you name. Candidate 1 could silently use
-  another file in the same folder. Relative inputs and outputs use the
-  named file’s folder. The search order for directories stays the same.
+  In 0.3.1, MCP could silently use different flight paths for energy
+  conversion and Gaussian broadening. Correct conflicts and repeat
+  affected fits.
+- MCP opens the exact manifest you name. If it did not recognize the
+  filename, 0.3.1 could silently use another file in the same folder.
+  Check which manifest your earlier fits used. Relative inputs and outputs
+  use the named file’s folder. The search order for directories stays the same.
 - MCP validation, dry runs and processing report unknown or misspelled
   settings and most settings that have no effect. These produce a warning
-  or an error. Candidate 1 ignored many of them.
-- MCP switches require `true` or `false`. Candidate 1 read `"false"` as `true`.
+  or an error. Version 0.3.1 silently ignored some misspellings.
+  Validate your manifests again.
+- MCP switches require `true` or `false`.
 - MCP rejects duplicate JSON or YAML keys, conflicting names for an
   isotope, different values for the same region or resonance under two
   names, and requests to both fix and fit normalization.
@@ -40,7 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A fixed flight path may differ from the recorded length by less than one part per million.
 - For transmission against energy, Python rejects fixed settings that would
   shift the input energies when the dataset lacks a flight path or time origin.
-  Repeat these fits from candidate 1, which could give a wrong density silently.
 - Python rejects proton charges supplied as a single string. Pass two numbers.
 - NeXus readers accept a single number in `flight_path_m` as text and
   report the attribute location if the text is invalid or has several values.
@@ -135,6 +137,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Choose an instrument response or none. Fits, maps and calibrations
   need a free-gas effective temperature. Python’s `forward_model` and
   `trace_detectability` still default to 293.6 K.
+  Fits can estimate a free-gas effective temperature, but this release
+  does not establish its accuracy for resonance thermometry.
 - Flight-time conversion is relativistic. Supply flight path and time origin.
   Fits omit bins starting at or before light arrival.
   `tof_to_energy_centers` requires `delay_us` and converts time midpoints.
