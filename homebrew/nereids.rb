@@ -1,8 +1,8 @@
 # Template only — the canonical cask lives at ornlneutronimaging/homebrew-nereids.
 # CI (publish.yml update-homebrew job) substitutes version + sha256 in the tap repo.
 cask "nereids" do
-  version "0.3.0"
-  sha256 "91dff4b6a49777d5205b6dfb5567edfba4aa7844fd1cf93c884b065fd4af33f6"
+  version "0.4.0"
+  sha256 "1f4239b0a1bc77dae56d69503d232689dd223f56d0cb482219d9e0dcfd0c1cba"
 
   url "https://github.com/ornlneutronimaging/NEREIDS/releases/download/v#{version}/nereids-#{version}-macos-arm64.dmg"
   name "NEREIDS"
