@@ -65,8 +65,8 @@ hdf5.workspace = true
 nereids-counts.workspace = true
 nereids-transmission.workspace = true
 tiff.workspace = true
-rand = "0.9"
-rand_distr = "0.5"
+rand = "0.10"
+rand_distr = "0.6"
 egui_kittest = { version = "=0.34.3", features = ["eframe"] }
 
 # macOS app bundle configuration for cargo-bundle
