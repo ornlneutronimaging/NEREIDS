@@ -523,9 +523,7 @@ pub(crate) fn fit_reference(
     };
     let counts_model = model.prepare(&start)?;
     start.extend(counts_model.fit_start());
-    for p in &counts_model.parameters {
-        bounds.push((p.lower, p.upper));
-    }
+    bounds.extend(counts_model.parameters.iter().map(|p| (p.lower, p.upper)));
     use CalibrationRole::*;
     let widths: &[CalibrationRole] = match reference.kernel {
         CalibrationKernel::Gaussian(_) => &[TimingWidth, PathWidth, DecayTime],
@@ -533,10 +531,11 @@ pub(crate) fn fit_reference(
         CalibrationKernel::Moderator(_) => &Moderator::<Parameter>::ROLES,
         CalibrationKernel::Fixed(_) => &[],
     };
-    let roles: Vec<_> = [TimeZero, FlightPath]
-        .into_iter()
-        .chain(widths.iter().copied())
-        .collect();
+    let mut roles = vec![TimeZero, FlightPath];
+    roles.extend_from_slice(widths);
+    let mut storage = roles
+        .windows(2)
+        .position(|pair| pair == [Beta, StorageFraction] && output.is_none());
     let mut parameter_names: Vec<_> = roles.iter().map(ToString::to_string).collect();
     parameter_names.extend(crate::fit::counts_parameter_names(config, data));
     let observed = data.observed();
@@ -553,7 +552,9 @@ pub(crate) fn fit_reference(
     }
     let mut repeats = 0;
     let (mut fit, max_grid_shift, fraction) = loop {
-        let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
+        let solve = |p: &[f64], n| fit_poisson(&model, &observed, p, &bounds, control, n);
+        let result = solve(&start, offset)
+            .and_then(|fit| crate::fit::retry_storage(fit, &model.geometry, &mut storage, solve));
         let last = match &result {
             Ok(fit) | Err(PoissonError::IterationLimit(fit) | PoissonError::NoProgress(fit)) => {
                 Some(fit)

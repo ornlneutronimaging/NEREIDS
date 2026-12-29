@@ -170,6 +170,33 @@ pub fn fit_counts_with_control(
     )
 }
 
+pub(crate) fn retry_storage(
+    mut fit: PoissonFit,
+    geometry: &[crate::Parameter],
+    storage: &mut Option<usize>,
+    solve: impl FnOnce(&[f64], usize) -> Result<PoissonFit, PoissonError>,
+) -> Result<PoissonFit, PoissonError> {
+    let Some(rate) = *storage else {
+        return Ok(fit);
+    };
+    let i = rate + 1;
+    let fraction = geometry[i];
+    if !fraction.free() || fit.active_bounds[i].is_none() || fit.half_deviance == 0. {
+        return Ok(fit);
+    }
+    *storage = None;
+    // A large storage rate can hide the effect of moving the fraction off its bound.
+    let mut start = fit.parameters.clone();
+    start[rate] = geometry[rate].initial;
+    start[i] = fraction.lower.max(0.).midpoint(fraction.upper.min(1.));
+    let other = solve(&start, fit.iterations)?;
+    if other.half_deviance < fit.half_deviance {
+        return Ok(other);
+    }
+    fit.iterations = other.iterations;
+    Ok(fit)
+}
+
 pub(crate) fn grid_shift(
     model: &impl PoissonModel,
     fine: &impl PoissonModel,
