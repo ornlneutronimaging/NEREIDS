@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("fastmcp")
-from nereids.mcp import server
+from nereids.mcp import server, workflow
 from scripts.reference_flight import energy_at, time_at
 
 
@@ -44,10 +44,8 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         from _mcp_values import check_values
         check_values(tmp_path, IRON)
         _check_calibrated_export(tmp_path)
-        _check_temperatures(tmp_path)
         _check_cube_mean(tmp_path, monkeypatch)
         _check_tiff_frame_order(tmp_path, monkeypatch)
-        _check_nexus_flight_path(tmp_path, monkeypatch)
         _check_reference_density()
         iron = server._components({}, [IRON], tmp_path)[0]["isotopes"][0][0]
         monkeypatch.setitem(server._registry, "Fe-56", iron)
@@ -59,6 +57,11 @@ def test_manifest_validation_matches_execution(tmp_path, cases, mode, failure, m
         width = dict(kind="gaussian", flight_path_m=10., delta_t_us=.12, delta_l_m=.01)
         broad = server.compute_transmission("Fe-56", .00015, **grid, resolution=width)
         assert not np.allclose(direct["transmission"], broad["transmission"])
+
+
+def test_temperatures_and_nexus_flight_path(tmp_path, monkeypatch):
+    _check_temperatures(tmp_path)
+    _check_nexus_flight_path(tmp_path, monkeypatch)
 
 
 def _check_refusal(path, reason):
@@ -493,7 +496,6 @@ def _check_manifest(tmp_path, case, monkeypatch):
                 centres = energy_at((edges_us[:-1] + edges_us[1:]) / 2, flight_path_m)
                 _check_map_exclusions(tmp_path, config, centres)
                 from nereids.analysis import _policy
-                from nereids.mcp import workflow
                 fit_map = workflow.fit_map
 
                 def retained(*args, **kwargs):
@@ -538,7 +540,6 @@ def _check_map_exclusions(root, config, energies):
 
 def _check_cube_mean(tmp_path, monkeypatch):
     from nereids.analysis import spectrum
-    from nereids.mcp import workflow
 
     np.savez(tmp_path / "roi.npz", energies_ev=[52., 51., 50.],
              transmission=[[[2., 4.]], [[5., 99.]], [[99., 99.]]],
@@ -630,8 +631,6 @@ def _check_cube_mean(tmp_path, monkeypatch):
 
 
 def _check_tiff_frame_order(tmp_path, monkeypatch):
-    from nereids.mcp import workflow
-
     monkeypatch.setattr(workflow.nereids, "load_tiff_stack", lambda *a, **kw: np.ones((2, 1, 1)))
     data = dict(kind="tiff", path="data.tif", energy_grid=dict(start_ev=1., stop_ev=2.), unweighted=True)
     manifest = {"frontmatter": {"analysis": {"isotopes": [IRON], "data": data}}}
@@ -646,7 +645,6 @@ def _check_nexus_flight_path(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import warnings
     import h5py
-    from nereids.mcp import workflow
 
     data = dict(kind="nexus", sample_path="sample.h5", open_beam_path="beam.h5",
                 delay_us=0., pc_ratio=1., detect_pixels=False)
