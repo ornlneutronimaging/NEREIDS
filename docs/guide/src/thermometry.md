@@ -42,7 +42,8 @@ The script subtracts that same misreading from every sample temperature.
 The first row therefore reproduces the input exactly and cannot verify it.
 
 This removes an error shared by all temperatures. If the error changes sign,
-the correction makes it worse. It cannot compensate for incorrect line widths.
+the correction makes it worse. The cause of the low uncorrected reference
+reading is unknown. The correction cannot compensate for incorrect line widths.
 With the original JENDL-5 widths and a room-temperature reference, the corrected
 800 °C reading was still about 20 K low.
 
@@ -69,6 +70,8 @@ With the original JENDL-5 widths and a room-temperature reference, the corrected
   normalization and a smooth background under the foil, `a₀ + a₁/√E`.
   NEREIDS converts free-gas Doppler temperatures to sample temperatures with
   `analysis.sample_temperature` for a Debye solid (about 224 K for Ta).
+  This assumes weak binding, meaning that the natural and Doppler widths
+  together must greatly exceed twice the Debye energy for every line.
 
 ## Interpreting the error
 
