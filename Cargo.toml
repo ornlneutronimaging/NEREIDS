@@ -85,7 +85,7 @@ egui_plot = "0.35"
 # disarm the classification while the tests (which mirror the strings
 # by hand) keep passing. Any bump must re-verify those emission sites
 # and update both classifiers AND their tests.
-rfd = { version = "=0.17.2", default-features = false }
+rfd = { version = "=0.18.0", default-features = false }
 hdf5 = { package = "hdf5-metno", version = "0.15.5", features = ["static", "zlib"] }
 tracing = "0.1"
 # log-crate facade: bridged into tracing by apps/gui/src/logging.rs so
