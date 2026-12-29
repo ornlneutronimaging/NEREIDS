@@ -284,11 +284,12 @@ It omits source noise and model uncertainty. The counts fit treats the
 templates as known.
 
 The empty areas cannot determine depth or exponent. Their misfit gives
-no warning of the resulting temperature shifts. In room-temperature
-reference comparisons with strength refitted, changing depth from 3 to
-8 mm shifted readings by up to 5 K. Exponents from 0 to 0.4 shifted them
-by up to 15 K. Fitted strengths ranged from 0.20 to 0.37. A 15% strength
-change moved readings by 3–4 K at room temperature and more when hot.
+no warning of the resulting temperature shifts. One return law described
+all setups tested on a microchannel plate detector, with a depth of
+4.8 ± 2.8 mm and an exponent of 0.24 ± 0.11, leaving about ±4 K of model
+uncertainty at room temperature. For this type of detector, try a depth
+of 6 mm and an exponent of 0.2, fitting the strength for each run.
+Other detectors need their own depth and exponent.
 
 ### Estimate a sample temperature
 
