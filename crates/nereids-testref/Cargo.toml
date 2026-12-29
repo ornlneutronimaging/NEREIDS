@@ -14,7 +14,7 @@ endf-mat = { workspace = true }
 nereids-physics = { workspace = true }
 nereids-counts.workspace = true
 nereids-transmission.workspace = true
-rand = "0.9"
+rand = "0.10"
 rand_distr = "0.5"
 serde_json = { workspace = true }
 
