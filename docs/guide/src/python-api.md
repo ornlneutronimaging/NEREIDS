@@ -185,33 +185,59 @@ retain both beam and foil dips. This model omits
 scattering in the foil and capture gamma rays from it. The latter matter
 when the foil is within a few centimetres of the detector.
 
-Use either pixels or square blocks of summed counts. For example, to fit a
-rectangle on an 8 × 8 block grid, supply its exclusive bounds in blocks,
-a boolean `empty_blocks` mask on that grid and the extra illuminated rows
-and columns **per side** in blocks. All physical inputs are required.
+This synthetic example sums 8 × 8 pixel blocks, calibrates the time origin
+on an iron reference and refits its density. It assumes no broadening and
+mixes a little of the foil spectrum into a clear strip to illustrate the
+workflow. The geometry, depth and exponent are example inputs only.
 
 ```python
 import numpy as np
+import nereids as nr
 from nereids import analysis as a
+
+edges_us = np.linspace(98., 106., 33)
+geometry = dict(flight_path_m=10., t0_us=0.)
+iron = nr.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
+isotopes = [(iron, .00015)]
+beam_1d = np.full(32, 10000)
+pair = a.Dataset.counts(beam_1d, beam_1d, edges_us, exposure_ratio=1., **geometry)
+model = a.defaults.fit(pair, isotopes)
+model.instrument = "None"
+model.spectrum.temperature = a.Param.fixed(300.)
+foil = a.predict_bins(pair, isotopes, model, beam_1d)[1]
+open_pixels = np.broadcast_to(beam_1d[:, None, None], (32, 16, 24))
+sample_pixels = open_pixels.copy()
+sample_pixels[:, :, :8] = np.rint(foil[:, None, None])
+sample_pixels[:, :, 8:] = np.rint((.995 * beam_1d + .005 * foil)[:, None, None])
 
 def blocks(image):
     n, rows, cols = image.shape
     return image.reshape(n, rows // 8, 8, cols // 8, 8).sum(axis=(2, 4))
 
 sample, beam = blocks(sample_pixels), blocks(open_pixels)
-region = np.zeros(sample.shape[1:], dtype=bool)
-region[y0:y1, x0:x1] = True
-geometry = dict(flight_path_m=path_m, t0_us=origin_us)
+region = np.array([[True, False, False], [True, False, False]])
+empty_blocks = ~region
+selection = a.Selection.region([(0, 2, 0, 1)])
 bg = a.detector_background(
-    sample, beam, edges_us, exposure_ratio, empty_blocks, region,
-    pixel_pitch_mm=8 * pitch_mm, depth_mm=h, energy_exponent=q,
-    margin=(extra_rows, extra_columns), **geometry)
-print(bg.strength, bg.standard_error, bg.level, bg.chi_square, bg.degrees_of_freedom)
-data = a.Dataset.counts(sample, beam, edges_us, exposure_ratio=exposure_ratio,
+    sample, beam, edges_us, 1., empty_blocks, region,
+    pixel_pitch_mm=8 * .125, depth_mm=4., energy_exponent=.25,
+    margin=(0, 0), **geometry)
+print(bg.empty_pixels, bg.strength, bg.standard_error, bg.level, bg.chi_square, bg.degrees_of_freedom)
+data = a.Dataset.counts(sample, beam, edges_us, exposure_ratio=1.,
                         detect_pixels=False, **geometry)
+cal_settings = a.defaults.calibration(data, isotopes)
+cal_settings.instrument = "None"
+cal_settings.reference.temperature_k = 300.
+cal_settings.flight_path_m = a.Param.fixed(10.)
+cal_settings.time_zero_us = a.Param.free(0., -.25, .25)
+cal_settings.background_shapes = bg.background_shapes
+cal = a.calibrate(data, selection, isotopes, cal_settings).calibration
+
 settings = a.defaults.fit(data, isotopes)
+settings.spectrum.temperature = a.Param.fixed(300.)
 settings.background_shapes = bg.background_shapes
-fit = a.fit(data, a.Selection.region([(y0, y1, x0, x1)]), isotopes, settings)
+fit = a.fit(data, selection, isotopes, settings, calibration=cal)
+print(fit.estimates[0].value)
 ```
 
 Each image dimension must divide evenly by eight in this example. A pair
@@ -221,14 +247,20 @@ copy. At full size the projection uses 128 MiB of weights and 32 MiB
 for a batch of 16 planes. Both shrink by a factor of 64 with these blocks.
 The result holds open then sample counts per bin per selected pixel
 (per block here), at each arm's exposure. Use the same region and grid for
-the fit. Keep both template scales at one. Do not multiply by the area.
+calibration and fit. For a different image pair, recompute its templates.
+Keep both template scales at one. Do not multiply by the area.
 
-Both masks select with `True`. Keep empty areas clear of blurred metal
-edges. At 20 cm separation, allow about 20 original pixels (three blocks
-in this example). In one comparison the inferred strength rose from 0.33
-away from edges to 0.37 beside them. The function applies no distance cut.
+Both masks select with `True`. Keep empty areas as far from blurred metal
+edges as you can while retaining enough blocks. Check `empty_pixels`, the
+number of empty pixels or blocks used, alongside `standard_error`. With
+only 11 blocks left, one strength estimate fell from 0.30 to 0.20 ± 0.03.
+The function applies no distance cut. It cannot detect swapped sample and
+open arms or foil inside the empty mask. If any pixel or block has zero open
+counts across all bins, it stops and reports how many.
+
 Outside the image the nearest edge repeats through the specified margins,
-then illumination stops. Use `(0, 0)` for no extension.
+then illumination stops. Give the extra rows and columns per side in the
+same units as the images (blocks here). Use `(0, 0)` for no extension.
 
 For pitch `p`, depth `h`, transverse separation `r` and
 `R = √(h² + r²)`, each source contributes its count rate at
@@ -251,13 +283,12 @@ Poisson ratio variances inflated by excess reduced χ² and is one-sided at zero
 It omits source noise and model uncertainty. The counts fit treats the
 templates as known.
 
-Depth and strength trade off. In reference comparisons, varying depth
-from 3 to 8 mm with strength refitted on empty areas moved room-temperature
-readings by about 2 K or less. Exponents from 0 to 0.4 moved readings by
-up to 9 K. Strength estimates around 0.26–0.39 depended on how the source
-was estimated. A 15% change moved room-temperature readings by 3–4 K,
-with larger changes when hot. These sensitivities apply to the comparisons
-above. Choose the model inputs for your data.
+The empty areas cannot determine depth or exponent. Their misfit gives
+no warning of the resulting temperature shifts. In room-temperature
+reference comparisons with strength refitted, changing depth from 3 to
+8 mm shifted readings by up to 5 K. Exponents from 0 to 0.4 shifted them
+by up to 15 K. Fitted strengths ranged from 0.20 to 0.37. A 15% strength
+change moved readings by 3–4 K at room temperature and more when hot.
 
 ### Estimate a sample temperature
 

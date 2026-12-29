@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -27,6 +29,12 @@ def _return(image, edges):
 
 def check_templates():
     _empty_area_support()
+    page = Path(__file__).resolve().parents[1] / "docs/guide/src/python-api.md"
+    section = page.read_text().split("### Estimate detector background from images")[1]
+    example = {}
+    exec(section.split("```python\n")[1].split("```")[0], example)
+    for name in ("cal_settings", "settings"):
+        assert example[name].background_shapes == example["bg"].background_shapes
     edges = np.linspace(99., 109., 41)
     edges[1::2] += .03
     empty = np.ones((3, 4), bool)
@@ -57,6 +65,7 @@ def check_templates():
     sample[:, empty] = (RATIO * direct + bs)[:, empty]
     data = np.rint(sample)
     result = a.detector_background(data, beam, edges, RATIO, empty, foil, **MODEL, **GEOMETRY)
+    assert result.empty_pixels == empty.sum()
     assert result.strength == pytest.approx(STRENGTH, abs=.001)
     assert result.level == pytest.approx(1., abs=1e-5)
     assert 0 < result.standard_error < .01
@@ -75,7 +84,12 @@ def check_templates():
     pixels = a.detector_background(expand(data / 64), expand(beam / 64), edges, RATIO,
                                    expand(empty), expand(foil), **GEOMETRY,
                                    **dict(MODEL, pixel_pitch_mm=.125, margin=(8, 16)))
+    assert pixels.empty_pixels == 64 * result.empty_pixels
     assert np.max(abs(64 * np.array(pixels.background_shapes) - measured) / beam[:, 1, 1]) < .001
+    beam[:, 0, 0] = beam[:, 1, 1] = 0
+    beam[0, 1, 2] = 0
+    with pytest.raises(a.AnalysisError, match="No open counts at 2 locations"):
+        a.detector_background(data, beam, edges, RATIO, empty, foil, **MODEL, **GEOMETRY)
 
 
 def _empty_area_support():

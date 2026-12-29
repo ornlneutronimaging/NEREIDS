@@ -21,6 +21,7 @@ pub(super) fn _detector_background<'py>(
         .map_err(error)?;
     let out = PyDict::new(py);
     out.set_item("background_shapes", result.background_shapes)?;
+    out.set_item("empty_pixels", result.empty_pixels)?;
     out.set_item("strength", result.strength)?;
     out.set_item("standard_error", result.standard_error)?;
     out.set_item("level", result.level)?;

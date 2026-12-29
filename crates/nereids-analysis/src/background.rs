@@ -4,6 +4,7 @@ use std::f64::consts::PI;
 
 pub struct DetectorBackground {
     pub background_shapes: [Vec<f64>; 2],
+    pub empty_pixels: usize,
     pub strength: f64,
     pub standard_error: f64,
     pub level: f64,
@@ -143,6 +144,11 @@ pub fn detector_background(
     {
         return Err(input("Supply finite nonnegative count images."));
     }
+    let mask = nereids_io::reduce::detect_dead_pixels(open_beam);
+    let dead = mask.iter().filter(|&&v| v).count();
+    if dead > 0 {
+        return Err(input(&format!("No open counts at {dead} locations.")));
+    }
     let templates = |target| {
         let (matrix, step) = weights(target, pixel_pitch_mm, depth_mm, margin);
         let arm = |counts, ratio| {
@@ -238,6 +244,7 @@ pub fn detector_background(
     }
     Ok(DetectorBackground {
         background_shapes,
+        empty_pixels: pixels.len(),
         strength,
         standard_error,
         level,
