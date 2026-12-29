@@ -60,7 +60,7 @@ def backgrounds(paths):
     order = sum((((x >> i) & 1) + 2*((y >> i) & 1))*4**i for i in range(6))
     groups, spectra = [], []
     total = np.zeros_like(x)
-    delays = np.arange(4) * .2
+    delays = np.arange(7) * .2
     for path in paths:
         with np.load(path) as data:
             edges, c = data["edges_us"], float(data["exposure_ratio"])
@@ -96,6 +96,8 @@ def backgrounds(paths):
             source = direct - .1*source*(~empty).mean()
         shapes = np.stack([np.interp(t[k] - d*np.sqrt(20/energy[k]), t[k], source) for d in delays], 1)
         i, j = np.flatnonzero((t >= nr.energy_to_tof(50., 25.)) & (t <= nr.energy_to_tof(10., 25.)))[[0, -1]]
+        if s[i:j+1].sum() > c * o[i:j+1].sum():
+            raise ValueError("sample and open may be swapped, or the exposure ratio inverted")
         foil_blocks = blocks(foil) >= 58
         if not foil_blocks.any():
             raise ValueError("Cover at least 58 pixels of one 8 by 8 block with the foil mask.")
@@ -186,6 +188,8 @@ def temperatures(ta, reference, paths):
     spread = np.sqrt(7 * np.var(np.array(results[1:])[:, :, 0].reshape(2, 8, -1), axis=1).sum(0))
     if not np.all(spread <= 5):
         raise ValueError("Empty-area background uncertainty exceeds 5 K. Supply more empty area.")
+    if abs(results[0][0, 0] - reference) > 15:
+        print("Warning: first reading differs by over 15 K. Check the reference temperature and foil mask.", file=sys.stderr)
     return zip(paths, results[0][:, 0], np.hypot(results[0][:, 1], spread))
 
 
@@ -195,5 +199,5 @@ if __name__ == "__main__":
     endf, temperature, *runs = sys.argv[1:]
     table = temperatures(tantalum(endf), float(temperature), runs)
     writer = csv.writer(sys.stdout)
-    writer.writerow(["run", "sample_K", "error_K"])
+    writer.writerow(["run", "sample_K", "fit_error_K"])
     writer.writerows(table)

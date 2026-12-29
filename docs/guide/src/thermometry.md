@@ -29,14 +29,21 @@ file first. This example uses a 300 K reference.
 python examples/thermometry/thermo_recipe.py Ta-181.endf 300 reference.npz hot.npz
 ```
 
-The CSV gives the filename, sample temperature and estimated error in kelvin.
-The first reading is a check with the reference temperature freed.
+The CSV gives the filename, sample temperature in kelvin and `fit_error_K`.
+This is the fit error only. On the test foil, offsets from the thermocouples
+reached 4.6 times the reported error.
+
+The first row fits the reference again with temperature free. It cannot verify
+the temperature you entered. Entering a value 20 K too low gave a first reading
+within 1 K of that value and shifted every reading by about 10 K. If the first
+reading differs from the input by more than 15 K, the script warns you to
+check the reference temperature and foil mask.
 
 ## What the fit assumes
 
 - The detector background is spatially uniform. The script pools empty areas
   across the series to fit a size and one delay to the detector-wide spectrum.
-  The delay scales as 1/√E, with candidates from 0 to 0.6 µs at 20 eV in 0.2 µs
+  The delay scales as 1/√E, with candidates from 0 to 1.2 µs at 20 eV in 0.2 µs
   steps. Source reconstruction assumes a 10% return for three iterations.
   The sample template uses a nominal relative normalization of 0.985.
 - A temporary copy of JENDL-5 uses the final published capture and neutron
@@ -61,7 +68,10 @@ from the background fit. It withholds the table if too little empty area
 remains or this uncertainty exceeds 5 K. The error excludes uncertainty in
 the instrument model, resonance data and reference temperature.
 
-Tests on one heated tantalum foil with attached thermocouples gave readings
-2–10 K low. Using two free pulse shapes or omitting the 10.3 eV line can
-change readings by more than 10 K. The example has not been tested above
-820 °C, on other elements or without an empty area.
+On one heated tantalum foil with attached thermocouples, readings were 2–10 K
+low. The hot runs favored the published widths. With the original JENDL-5
+widths, the same script read 8–33 K low. Those runs therefore cannot
+independently validate the recipe. Using two free pulse shapes or omitting
+the 10.3 eV line moved readings by up to about 9 K, with some hot readings
+up to 17 K low. The example has not been tested above 820 °C, on other
+elements or without an empty area.
