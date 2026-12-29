@@ -127,6 +127,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fell from 138.8 to 34.2.
   These three totals agree with NJOY2016.80 RECONR within 0.25%.
   K-40 now gives nonzero cross sections and Sr-88 loads.
+- With no instrument response or a tabulated one, 0.3.1 calculated Doppler
+  broadening only at the energy points of the data. If those points are far
+  apart, fitted densities can change. In a synthetic example with
+  69 meV steps at 50 eV, 0.3.1 gave 4.10e-4 atoms/barn. The true value and the
+  0.4.0 result are 4.00e-4.
 - Weighted transmission fits scaled covariance by reduced chi-square in 0.3.x.
   They now treat supplied errors as absolute. Errors can shrink or grow.
   Unweighted fits give bins equal weight and scale covariance by residual variance.
