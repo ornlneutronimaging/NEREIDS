@@ -22,22 +22,30 @@ WIDTHS = [
     (39.117, 4, 47., 27.3), (49.113, 3, 46.7, .531), (63.094, 4, 50., 2.90),
 ]
 
+
 @contextmanager
 def file_errors(path, advice=""):
+    """Identify the input file and include any advice for correcting it."""
     try:
         yield
     except Exception as exc:
         raise ValueError(f"{path}: {exc}{advice}") from None
 
+
 def tantalum(path):
+    """Replace only the width fields in a temporary copy of JENDL-5 Ta-181."""
+
     def number(field):
         return float(re.sub(r"(?<=\d)([+-])", r"e\1", field))
+
     def field(value):
         mantissa, exponent = f"{value: .6e}".split("e")
         return f"{mantissa}{int(exponent):+d}"
+
     rows = Path(path).read_text().splitlines(keepends=True)
     if not any("JENDL-5" in row and "7328" in row for row in rows[:20]):
         raise ValueError("Supply the JENDL-5 Ta-181 neutron evaluation.")
+    # The resolved s-wave list follows five MF 2, MT 151 headers in this evaluation.
     levels = [i for i, row in enumerate(rows) if row[66:75] == "7328 2151"][5:505]
     for energy, spin, capture, weighted in WIDTHS:
         i, = [i for i in levels if abs(number(rows[i][:11]) - energy) < .05]
@@ -51,10 +59,13 @@ def tantalum(path):
         copy.write_text("".join(rows))
         return nr.load_endf_file(str(copy))
 
+
 def blocks(image):
     return image.reshape(*image.shape[:-2], 64, 8, 64, 8).sum((-3, -1))
 
+
 def backgrounds(paths):
+    """Estimate one uniform component, then omit eight spatial and eight time blocks in turn."""
     y, x = np.indices((64, 64))
     side = np.select([8*y+4 < 20, 8*y+4 > 488, 8*x+4 > 488], [0, 1, 2], 3)
     order = sum((((x >> i) & 1) + 2*((y >> i) & 1))*4**i for i in range(6))
@@ -125,6 +136,7 @@ def backgrounds(paths):
             u, v = np.where(valid, (u, v), 1.)
             ratio = u/v
             weights = valid / (ratio**2 * (1/u + 1/v))
+            # Remove each group's level and slope from data and templates so local trends cannot mimic the return.
             basis = np.c_[np.ones(len(u)), np.linspace(-1, 1, len(u))]
             project = np.linalg.solve((basis.T*weights) @ basis, basis.T*weights)
             trend = project @ ratio
@@ -137,12 +149,17 @@ def backgrounds(paths):
         b = max(g[i], 0)/h[i]
         yield [(s, o, e, c, o*b/w, c*o*.985*b*shape[:, i]/w) for s, o, e, c, shape, w in spectra]
 
+
 def read(ta, reference, pairs, paths=None):
+    """Calibrate at known sample temperature and hold the instrument for each reading."""
     theta = np.sqrt(5*2.24e-4/3) / 8.617333262e-5
     lines = [(e, .001*(gg + 16*gn/(2*j+1)), ta.awr) for e, j, gg, gn in WIDTHS if 10 < e < 50]
+
     def sample(effective):
         return analysis.sample_temperature(effective, theta, lines).sample_k
+
     free, fixed, pixel = analysis.Param.free, analysis.Param.fixed, analysis.Selection.pixel(0, 0)
+
     def fit(pair, density, cal=None, reading=False):
         s, o, edges, c, bo, bs = pair
         ds = analysis.Dataset.counts(s, o, edges, exposure_ratio=c, t0_us=cal.t0_us if cal else 1.01,
@@ -169,9 +186,11 @@ def read(ta, reference, pairs, paths=None):
         temp = estimates["temperature"]
         error = temp.standard_error * np.sqrt(max(1., result.statistic/result.degrees_of_freedom))
         return sample(temp.value), (sample(temp.value + error) - sample(temp.value - error))/2
+
     def gap(d):
         # Calibration takes a reference density. Require the known-temperature fit to return it.
         return fit(pairs[0], d, fit(pairs[0], d)) - d
+
     paths = paths if paths is not None else range(len(pairs))
     advice = "\nCheck that the first file is the reference, its temperature is in kelvin and the exposure ratio is sample over open."
     with file_errors(paths[0], advice):
@@ -184,7 +203,9 @@ def read(ta, reference, pairs, paths=None):
             rows[i] = fit(pair, .000704, instrument, True)
     return rows
 
+
 def correct(reference, results, paths=None):
+    """Subtract the reference offset and combine count and background errors."""
     readings, errors = results[0].T
     offset = readings[0] - reference
     print(f"The uncorrected reference reading minus its known temperature is {offset:+.2f} K.", file=sys.stderr)
@@ -195,13 +216,15 @@ def correct(reference, results, paths=None):
     if not np.all(spread <= 5):
         raise ValueError(f"{paths[np.argmax(spread)] if paths else 'Series'}: Background uncertainty exceeds 5 K. Supply more empty area.")
     uncertainty = np.sqrt(errors**2 + errors[0]**2 + spread**2)
-    uncertainty[0] = 0.
+    uncertainty[0] = 0.  # The reference reading cancels itself exactly.
     return readings - offset, uncertainty
+
 
 def temperatures(ta, reference, paths):
     with ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda pairs: read(ta, reference, pairs, paths), backgrounds(paths)))
     return zip(paths, *correct(reference, np.array(results), paths))
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 4:
