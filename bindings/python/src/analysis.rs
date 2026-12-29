@@ -245,7 +245,7 @@ fn cube(data: &Bound<'_, PyAny>, chunks: &Bound<'_, PyAny>) -> PyResult<ndarray:
 }
 
 #[pyclass(frozen)]
-struct _Dataset(Dataset);
+pub(super) struct _Dataset(pub(super) Dataset);
 
 #[pymethods]
 impl _Dataset {

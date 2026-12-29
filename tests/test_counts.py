@@ -9,6 +9,7 @@ import pytest
 import nereids
 from nereids import analysis as engine
 import _spectra as cases
+import _detector_background
 from scripts.reference_flight import energy_at
 
 
@@ -362,11 +363,11 @@ def test_fixed_transmission_normalization_and_pixel_errors(monkeypatch):
             a.Dataset.counts([1], [2], edges, proton_charges=(1., charge))
         assert exc.value.kind == "Input"
         assert f"{charge:g}" in str(exc.value).lower()
+    _detector_background.check_templates()
     sample, beam = np.array([115, 103, 106]), np.array([102, 104, 108])
     options = dict(c=1., family="none", t0_us=0., flight_path_m=10., fix_densities=True,
                    temperature_k=0., open_beam_background_shape=[1., 2., 4.],
-                   open_beam_background_scale=2., sample_background_shape=[5., 1., 2.],
-                   sample_background_scale=3.)
+                   open_beam_background_scale=2., sample_background_shape=[5., 1., 2.], sample_background_scale=3.)
     args = ([100., 101., 102., 103.], [(_isotope(), 0.)])
     single = engine.fit(*cases.counts("fit", sample, beam, *args, **options))
     assert single.provenance.temperature_model == "free-gas effective temperature"

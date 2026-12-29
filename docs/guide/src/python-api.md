@@ -175,6 +175,90 @@ Supply the sample-to-open `exposure_ratio` or both `proton_charges=(sample_charg
 Supply beam-independent backgrounds in counts per bin through `settings.background_shapes`. The two multipliers in `settings.background_scales` default to one.
 If the fit predicts zero sample counts in a bin with positive beam rate, fitting the open-beam background scale can underestimate standard errors. Hold that scale fixed or exclude the affected bins.
 
+### Estimate detector background from images
+
+`analysis.detector_background` estimates neutrons scattered behind the detector
+and counted later at another pixel. Use both measured cubes in increasing time
+order, including the empty areas and the foil. Each source already contains
+returned neutrons, so the fitted strength is effective. The templates
+retain both beam and foil dips. This model omits
+scattering in the foil and capture gamma rays from it. The latter matter
+when the foil is within a few centimetres of the detector.
+
+Use either pixels or square blocks of summed counts. For example, to fit a
+rectangle on an 8 × 8 block grid, supply its exclusive bounds in blocks,
+a boolean `empty_blocks` mask on that grid and the extra illuminated rows
+and columns **per side** in blocks. All physical inputs are required.
+
+```python
+import numpy as np
+from nereids import analysis as a
+
+def blocks(image):
+    n, rows, cols = image.shape
+    return image.reshape(n, rows // 8, 8, cols // 8, 8).sum(axis=(2, 4))
+
+sample, beam = blocks(sample_pixels), blocks(open_pixels)
+region = np.zeros(sample.shape[1:], dtype=bool)
+region[y0:y1, x0:x1] = True
+geometry = dict(flight_path_m=path_m, t0_us=origin_us)
+bg = a.detector_background(
+    sample, beam, edges_us, exposure_ratio, empty_blocks, region,
+    pixel_pitch_mm=8 * pitch_mm, depth_mm=h, energy_exponent=q,
+    margin=(extra_rows, extra_columns), **geometry)
+print(bg.strength, bg.standard_error, bg.level, bg.chi_square, bg.degrees_of_freedom)
+data = a.Dataset.counts(sample, beam, edges_us, exposure_ratio=exposure_ratio,
+                        detect_pixels=False, **geometry)
+settings = a.defaults.fit(data, isotopes)
+settings.background_shapes = bg.background_shapes
+fit = a.fit(data, a.Selection.region([(y0, y1, x0, x1)]), isotopes, settings)
+```
+
+Each image dimension must divide evenly by eight in this example. A pair
+of 512 × 512 × 5000 images occupies 19.53 GiB as doubles. Summing first
+reduces the pair to 312.5 MiB. Python also makes a double-precision working
+copy. At full size the projection uses 128 MiB of weights and 32 MiB
+for a batch of 16 planes. Both shrink by a factor of 64 with these blocks.
+The result holds open then sample counts per bin per selected pixel
+(per block here), at each arm's exposure. Use the same region and grid for
+the fit. Keep both template scales at one. Do not multiply by the area.
+
+Both masks select with `True`. Keep empty areas clear of blurred metal
+edges. At 20 cm separation, allow about 20 original pixels (three blocks
+in this example). In one comparison the inferred strength rose from 0.33
+away from edges to 0.37 beside them. The function applies no distance cut.
+Outside the image the nearest edge repeats through the specified margins,
+then illumination stops. Use `(0, 0)` for no extension.
+
+For pitch `p`, depth `h`, transverse separation `r` and
+`R = √(h² + r²)`, each source contributes its count rate at
+`t₀ + (t − t₀)/(1 + (h + R)/L)`, using consistent lengths for flight path
+`L` and the return path. The weight is
+`p²/(4πR²) × (E(t)/20 eV)^q`. The calculation splits
+weights between 64 evenly spaced path lengths, interpolates rates between
+bin centres, holds the first rate for earlier times and multiplies by the
+receiving bin width. Empty sample sources use the exposure-scaled open
+counts so their own fluctuations cannot drive the fit.
+
+The empty-area fit pools both arms. For mean counts `S, O`, exposure ratio
+`c` and unit-strength returns `Hs, Ho`, it regresses `S/(cO)`
+on `(Hs/c − Ho)/O`, a constant and a linear time trend. Inspect `level`,
+the fitted constant at the weighted mean time. A departure from one can
+indicate an exposure mismatch. The fit requires independent contrast and
+at least four bins with positive totals in both arms, otherwise it raises
+`AnalysisError`. Strength is nonnegative. The conditional standard error uses
+Poisson ratio variances inflated by excess reduced χ² and is one-sided at zero.
+It omits source noise and model uncertainty. The counts fit treats the
+templates as known.
+
+Depth and strength trade off. In reference comparisons, varying depth
+from 3 to 8 mm with strength refitted on empty areas moved room-temperature
+readings by about 2 K or less. Exponents from 0 to 0.4 moved readings by
+up to 9 K. Strength estimates around 0.26–0.39 depended on how the source
+was estimated. A 15% change moved room-temperature readings by 3–4 K,
+with larger changes when hot. These sensitivities apply to the comparisons
+above. Choose the model inputs for your data.
+
 ### Estimate a sample temperature
 
 `analysis.sample_temperature` is an explicit [Debye conversion](physics.md#sample-temperature-of-a-debye-solid).

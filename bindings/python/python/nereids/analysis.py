@@ -198,6 +198,25 @@ class Dataset(_DatasetFields):
         return _readonly(np.asarray(self._data.energies()))
 
 
+class DetectorBackground(_Record):
+    """Regional count templates and diagnostics from the empty-area fit."""
+
+
+def detector_background(sample, open_beam, edges_us, exposure_ratio, empty_mask, region, *,
+                        pixel_pitch_mm, depth_mm, energy_exponent, margin, flight_path_m, t0_us):
+    """Fit the detector return and build per-pixel open and sample count templates.
+
+    Supply unmasked count cubes, two boolean inclusion masks and the illuminated margin
+    in extra rows and columns per side. For block sums, scale the pitch by the block width.
+    """
+    data = Dataset.counts(sample, open_beam, edges_us, exposure_ratio=exposure_ratio,
+                          flight_path_m=flight_path_m, t0_us=t0_us, detect_pixels=False)
+    result = _native._detector_background(data._data, np.asarray(empty_mask, dtype=bool),
+                                          np.asarray(region, dtype=bool), pixel_pitch_mm,
+                                          depth_mm, energy_exponent, margin)
+    return DetectorBackground(**result)
+
+
 def _isotopes(items):
     for item in items:
         data = item[0] if isinstance(item, tuple) else item
