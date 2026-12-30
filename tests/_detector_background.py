@@ -134,6 +134,26 @@ def _series(beam, edges, empty):
     assert between > max(1, chi / 113)
     error = np.sqrt(between * np.linalg.inv(a_all.T @ a_all)[0, 0])
     result = a.detector_background(samples, opens, edges, ratios, empty, ~empty, **MODEL, **GEOMETRY)
+    repeated = a.detector_background(samples, opens, edges, ratios, [empty]*3, [~empty]*3, **MODEL, **GEOMETRY)
+    assert result.as_dict() == repeated.as_dict()
+    assert result.empty_counts == [empty.sum()] * 3
+    slopes = [np.linalg.lstsq(x[:, [0, 2*i+1, 2*i+2]], y, rcond=None)[0][0]
+              for i, (x, y) in enumerate(zip(design, observed))]
+    np.testing.assert_allclose(result.strengths, slopes, atol=1e-6)
+    moved = [empty, np.roll(empty, 1, axis=1), empty.copy()]
+    moved[-1][0, 0] = False
+    foil = [~mask for mask in moved]
+    shifted = a.detector_background(samples, opens, edges, ratios, moved, foil, **MODEL, **GEOMETRY)
+    assert shifted.empty_counts == [10, 10, 9]
+    for i in range(3):
+        one = a.detector_background(samples[i], opens[i], edges, ratios[i], moved[i], foil[i], **MODEL, **GEOMETRY)
+        assert shifted.strengths[i] == pytest.approx(one.strength)
+        np.testing.assert_allclose(np.array(shifted.background_shapes[i]) * one.strength,
+                                   np.array(one.background_shapes) * shifted.strength)
+    with pytest.raises(a.AnalysisError, match="Pair 3 has 1"):
+        a.detector_background(samples, opens, edges, ratios, [*moved[:2], empty], foil, **MODEL, **GEOMETRY)
+    with pytest.raises(a.AnalysisError, match="one per"):
+        a.detector_background(samples, opens, edges, ratios, moved[:2], foil, **MODEL, **GEOMETRY)
     assert result.strength == pytest.approx(STRENGTH, abs=.005)
     assert result.strength == pytest.approx(fit[0], abs=1e-6)
     assert result.level == pytest.approx(fit[1::2])

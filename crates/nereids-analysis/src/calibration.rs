@@ -16,6 +16,32 @@ pub enum Prior<'a> {
     ScaleOnly(&'a Calibration),
 }
 
+/// Calibrate counts at known temperature with bounded reference densities.
+pub fn calibrate_foil<'a>(
+    dataset: &crate::Dataset,
+    selection: &crate::Selection,
+    reference: &crate::Isotopes,
+    settings: &crate::FitSettings,
+    progress: impl Into<crate::RunControl<'a>>,
+) -> Result<crate::CalibrationReport, AnalysisError> {
+    if settings.path != crate::FitPath::Counts {
+        return Err(AnalysisError::Input(
+            "Supply paired counts for foil calibration.".into(),
+        ));
+    }
+    progress.into().checked(|run| {
+        crate::run::calibrate_reference(
+            dataset,
+            selection,
+            reference,
+            settings,
+            Prior::Fixed(None),
+            true,
+            run,
+        )
+    })
+}
+
 impl<'a> From<Option<&'a Calibration>> for Prior<'a> {
     fn from(c: Option<&'a Calibration>) -> Self {
         Self::Fixed(c)

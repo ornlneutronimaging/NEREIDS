@@ -253,11 +253,21 @@ errors in `fit.counts.sensitivity.dip_temperatures`.
 
 Fit one strength per detector setup, including the reference in the same
 call as the samples. Pass matching sequences of sample and open cubes
-with shared time edges, geometry and masks. Supply one exposure ratio
+with shared time edges and geometry. Supply one exposure ratio
 per pair or one scalar for all pairs. For pair `i`, use
 `bg.background_shapes[i]` in its calibration or fit and inspect
 `bg.level[i]`. A single pair of cubes still gives the two templates
 directly and a scalar level.
+
+When the foil moves, pass a sequence of empty masks and a sequence of foil
+masks in the same order as the pairs. Either mask can be a single 2-D array
+for all pairs. Overlap within a pair stops the calculation and reports
+the one-based pair number and the number of overlapping locations.
+Check `bg.empty_counts[i]` and the separate nonnegative strength estimate
+`bg.strengths[i]` for each pair. Large changes can prompt a check of the
+masks and setup. They do not identify the cause. The templates still use
+`bg.strength`, fitted across the series. With varying empty masks,
+`bg.empty_pixels` gives the smallest empty count.
 
 Both masks select with `True`. Keep empty areas as far from blurred metal
 edges as you can while retaining enough blocks. Check `empty_pixels`, the
@@ -446,9 +456,22 @@ Use `settings.as_dict()` and `report.as_dict()` to list public record fields. Ac
 
 The former `n_total` is `report.fitted.sum() + report.failed.sum()`. If a callback stops the map early, `report.status_counts.unvisited` counts the pixels not reached. Integer planes retain values outside `report.fitted` where the old arrays had NaN. Use `np.where(report.fitted, report.degrees_of_freedom, np.nan)` to restore that convention. `report.unweighted` indicates residual-variance scaling.
 
-Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one known density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds these values fixed independently of the sample settings. The resulting calibration dictionary uses the project record keys.
+Use `a.Param.free(start, lower, upper)` for explicit bounds and `a.FitSettings.from_dict(settings.as_dict())` to restore settings. Reference fits use `a.defaults.calibration` and `a.calibrate`. Set `settings.reference.temperature_k` and supply one density per component in `settings.reference.densities`. Explicit `(isotope, density)` pairs populate the corresponding entries. Calibration holds the reference temperature and numeric densities fixed independently of the sample settings. Counts calibration can also fit bounded reference densities as described below. The resulting calibration dictionary uses the project record keys.
 
 Set `settings.instrument = a.measured_response(table)` to hold a measured kernel fixed. Set `settings.instrument = "None"` for no broadening. Gaussian timing (µs) and path (m) widths use W = √2 σ in exp(−x²/W²). The third parameter is the exponential decay time (µs). For [reference calibration](resolution-calibration.md), vary at least one geometry or pulse parameter.
+
+For counts calibration with an explicit instrument, a known temperature
+and an independently bounded reference density, set
+`settings.reference.densities = [a.Param.free(start, lower, upper)]`.
+Supply finite nonnegative bounds in atoms/barn. Use one entry per group.
+Numeric entries stay constant. The reference fit varies the bounded density
+jointly with the free geometry or pulse parameters. Their covariance
+includes that variation. Read `report.reference_densities` for the fitted
+groups in input order. Each entry gives the group `name`, `value` and
+`standard_error` in atoms/barn, and `bound`. A density on a bound has
+no standard error and appears in `report.bound_parameters`. The remaining
+errors are then conditional on its value.
+The calibration transfers only geometry and response to the sample.
 
 `Dataset.counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source`. Supply both proton charges or an explicit `exposure_ratio`, which takes precedence. Use `exposure_ratio=1.` for equal exposures. Invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
 

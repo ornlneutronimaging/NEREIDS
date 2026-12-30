@@ -206,23 +206,32 @@ def detector_background(sample, open_beam, edges_us, exposure_ratio, empty_mask,
                         pixel_pitch_mm, depth_mm, energy_exponent, margin, flight_path_m, t0_us):
     """Fit the detector return and build per-pixel open and sample count templates.
 
-    Pass one pair of cubes or sequences of pairs sharing edges and masks.
-    For a series, supply one exposure ratio per pair or a common scalar.
-    Scale pixel pitch by block width for block sums.
+    Pairs share edges. Supply empty masks, regions and exposure ratios
+    individually or once for all pairs. Scale pixel pitch by block width
+    for block sums.
     """
-    empty_mask, region = np.asanyarray(empty_mask), np.asanyarray(region)
-    if any(m.dtype != bool or np.ma.isMaskedArray(m) for m in (empty_mask, region)):
-        raise _input("Supply unmasked boolean arrays for the empty area and region.")
     series = len(sample) == 0 or np.ndim(sample[0]) == 3
     if not series:
         sample, open_beam = [sample], [open_beam]
+
+    def masks(values):
+        mask = np.asarray(values)
+        if mask.dtype != bool or np.ma.isMaskedArray(values) or any(np.ma.isMaskedArray(m) for m in values):
+            raise _input("Supply unmasked boolean arrays for the empty area and region.")
+        if mask.ndim == 2:
+            return [mask] * len(sample)
+        if mask.ndim != 3 or len(mask) != len(sample):
+            raise _input("Supply one mask or one per sample and open pair.")
+        return mask
+
+    regions = list(zip(masks(empty_mask), masks(region)))
     ratios = [exposure_ratio] * len(sample) if np.ndim(exposure_ratio) == 0 else exposure_ratio
     if len(sample) != len(open_beam) or len(sample) != len(ratios):
         raise _input("Supply matching samples, open beams and exposure ratios.")
     data = [Dataset.counts(s, o, edges_us, exposure_ratio=c, flight_path_m=flight_path_m,
                            t0_us=t0_us, detect_pixels=False)._data
             for s, o, c in zip(sample, open_beam, ratios)]
-    result = _native._detector_background(data, empty_mask, region, pixel_pitch_mm,
+    result = _native._detector_background(data, regions, pixel_pitch_mm,
                                           depth_mm, energy_exponent, margin)
     if not series:
         for name in ("background_shapes", "level"):
@@ -419,6 +428,7 @@ class MapReport(_Result):
 
 class CalibrationReport(_Record):
     def __init__(self, **fields):
+        fields.setdefault("reference_densities", [])
         self.calibration = Calibration.from_dict(fields.pop("calibration"))
         self.statistic_kind, self.statistic = next(iter(fields.pop("statistic").items()))
         super().__init__(**fields)
@@ -658,7 +668,21 @@ def calibrate(dataset, selection, reference, settings=None, progress=None, *, ca
     """Start from the dataset's time origin and flight path, holding any supplied calibration's
     pulse kernel constant and using its energy scale for bin selection.
     """
-    return CalibrationReport(**_run("calibrate", dataset, selection, reference, settings, calibration, progress),
+    mode = "calibrate"
+    densities = getattr(getattr(settings, "reference", None), "densities", ())
+    if any(isinstance(d, Param) for d in densities):
+        if calibration is not None or settings.path != "Counts":
+            raise _input("Use density parameters with paired counts and an explicit instrument.")
+        if len(settings.spectrum.groups) != len(densities) or None in densities:
+            raise _input("Supply one reference density per isotope or group.")
+        settings = deepcopy(settings)
+        settings.reference.densities = []
+        for group, d in zip(settings.spectrum.groups, densities, strict=True):
+            group.density = d if isinstance(d, Param) else Param.fixed(d)
+            settings.reference.densities.append(group.density.start)
+            if group.density.vary:
+                mode = "foil"
+    return CalibrationReport(**_run(mode, dataset, selection, reference, settings, calibration, progress),
                              detected_count=dataset.detected_count, exposure_source=dataset.exposure_source)
 
 

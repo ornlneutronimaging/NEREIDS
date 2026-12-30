@@ -294,6 +294,9 @@ pub use map::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CalibrationReport {
+    /// Fitted reference densities in atoms/barn, in group order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_densities: Vec<Estimate>,
     /// Reference selection and unmasked pixel count at calibration time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference_selection: Option<(Selection, usize)>,

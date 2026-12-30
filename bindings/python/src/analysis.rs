@@ -1,4 +1,4 @@
-use super::{PyResolution, PyResonanceData, physics::PyCalibration};
+use super::{PyResonanceData, physics::PyCalibration};
 use analysis::{
     Axis, Dataset, FitSettings, Geometry, Isotopes, Measurement, Selection, SpectrumUnit,
     SpectrumValueKind, defaults,
@@ -207,14 +207,6 @@ fn _calibration_defaults<'py>(
 ) -> PyResult<Bound<'py, PyDict>> {
     let settings = defaults::reference(parse(settings)?, parse(geometry)?).map_err(error)?;
     record(py, &settings)
-}
-
-#[pyfunction]
-fn _resolution(py: Python<'_>, resolution: PyResolution) -> PyResult<Bound<'_, PyDict>> {
-    record(
-        py,
-        &analysis::calibration::save_resolution(&resolution.into()),
-    )
 }
 
 #[pyfunction]
@@ -504,11 +496,19 @@ impl _Dataset {
                 warn_fit(py, &result.provenance)?;
                 fit_record(py, &result)?.into_py_any(py)
             }
-            "calibrate" => {
+            "calibrate" | "foil" => {
                 let result = py
                     .detach(|| {
                         super::core::with_progress(progress.as_ref(), |cb| {
-                            analysis::calibrate(dataset, &selection, &isotopes, &settings, cal, cb)
+                            if mode == "foil" {
+                                analysis::calibration::calibrate_foil(
+                                    dataset, &selection, &isotopes, &settings, cb,
+                                )
+                            } else {
+                                analysis::calibrate(
+                                    dataset, &selection, &isotopes, &settings, cal, cb,
+                                )
+                            }
                         })
                     })?
                     .map_err(error)?;
@@ -794,6 +794,5 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_project_inputs, m)?)?;
     m.add_function(wrap_pyfunction!(_defaults, m)?)?;
     m.add_function(wrap_pyfunction!(_calibration_defaults, m)?)?;
-    m.add_function(wrap_pyfunction!(_resolution, m)?)?;
     m.add_function(wrap_pyfunction!(_energy_grid, m)?)
 }

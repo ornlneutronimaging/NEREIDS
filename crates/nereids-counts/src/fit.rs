@@ -469,6 +469,32 @@ fn solve_once<'a>(
     Ok(result)
 }
 
+pub(crate) fn reference_densities(
+    fit: &PoissonFit,
+    names: &[String],
+    offset: usize,
+    config: &CountsConfig,
+) -> Vec<nereids_core::records::Estimate> {
+    use crate::ActiveBound;
+    use nereids_core::records::{Bound, Estimate};
+    (offset..offset + config.groups.len())
+        .filter_map(|i| {
+            let bound = match fit.active_bounds[i] {
+                Some(ActiveBound::Both) => return None,
+                Some(ActiveBound::Lower) => Bound::Lower,
+                Some(ActiveBound::Upper) => Bound::Upper,
+                None => Bound::Free,
+            };
+            Some(Estimate {
+                name: names[i].clone(),
+                value: fit.parameters[i],
+                standard_error: fit.covariance[i][i].map(f64::sqrt),
+                bound,
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn summarize(
     model: &CountsModel<'_>,
     data: &CountsData,

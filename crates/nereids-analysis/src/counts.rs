@@ -503,12 +503,8 @@ pub(super) fn calibrate(
         }
         _ => CalibrationKernel::Fixed(c.resolution.clone()),
     };
-    let mut composition = config.groups.clone();
-    for g in &mut composition {
-        g.density = Parameter::fixed(g.density.initial);
-    }
     let reference = Reference {
-        composition,
+        composition: config.groups.clone(),
         temperature_k: config.temperature.initial,
         t0_us: parameter(input.settings.time_zero_us.unwrap()),
         flight_path_m: parameter(input.settings.flight_path_m.unwrap()),

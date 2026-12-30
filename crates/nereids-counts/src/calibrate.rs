@@ -678,8 +678,10 @@ pub(crate) fn fit_reference(
         .iter()
         .map(|&i| indices.iter().map(|&j| fit.covariance[i][j]).collect())
         .collect();
+    let n = model.geometry.len();
     let stats = CalibrationStatistics {
-        opaque_floor: fitted.opaque_floor(&fit.parameters[model.geometry.len()..]),
+        reference_densities: crate::fit::reference_densities(&fit, &parameter_names, n, config),
+        opaque_floor: fitted.opaque_floor(&fit.parameters[n..]),
         remaining_se: fit.remaining_se,
         bound_parameters: crate::types::bound_parameters(&parameter_names, &fit.active_bounds)
             .map(str::to_owned)
@@ -701,7 +703,6 @@ pub(crate) fn fit_reference(
     };
     let counts = if let Some(keep) = output {
         let mut fit = fit;
-        let n = model.geometry.len();
         let order: Vec<_> = (n..fit.parameters.len())
             .chain(indices.iter().copied())
             .collect();
