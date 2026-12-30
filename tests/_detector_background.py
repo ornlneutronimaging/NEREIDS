@@ -43,6 +43,7 @@ def check_templates():
     beam = np.full((40, 3, 4), 100_000_000, dtype=np.int64)
     beam[9:12] //= 2
     beam[:, 0] //= 2
+    _series(beam, edges, empty)
     isotope = nereids.create_resonance_data(26, 56, 55., 1e-5, [(50., .5, .15, .8)], formalism="slbw")
     groups = [(isotope, .00012)]
 
@@ -70,6 +71,10 @@ def check_templates():
     assert result.level == pytest.approx(1., abs=1e-5)
     assert 0 < result.standard_error < .01
     assert result.degrees_of_freedom == 37 and 0 <= result.chi_square < 1
+    repeated = a.detector_background(np.stack([data, data]), [beam, beam], edges, RATIO,
+                                     empty, foil, **MODEL, **GEOMETRY)
+    assert repeated.strength == pytest.approx(result.strength)
+    assert repeated.standard_error == pytest.approx(result.standard_error / np.sqrt(2))
     reference = np.array([b[:, foil].mean(axis=1) for b in (bo, bs)])
     measured = np.array(result.background_shapes)
     assert np.max(abs(measured - reference) / beam[:, 1, 1]) < .001
@@ -90,6 +95,57 @@ def check_templates():
     beam[0, 1, 2] = 0
     with pytest.raises(a.AnalysisError, match="No open counts at 2 locations"):
         a.detector_background(data, beam, edges, RATIO, empty, foil, **MODEL, **GEOMETRY)
+
+
+def _series(beam, edges, empty):
+    rng = np.random.default_rng(42)
+    ratios = [.9, 1.5, 2.]
+    samples, opens, shapes = [], [], []
+    design = np.zeros((3, 40, 7))
+    observed = np.empty((3, 40))
+    separate = 0.
+    time = (edges[1:] + edges[:-1]) / 2
+    for i, c in enumerate(ratios):
+        o = beam * (i + 1)
+        s = c * o
+        start = 5 + 10 * i
+        s[start:start + 6, ~empty] *= .2 + .15 * i
+        ho, hs = _return(o, edges), _return(s, edges)
+        shapes.append([h[:, ~empty].mean(axis=1) for h in (ho, hs)])
+        x = (hs / c - ho)[:, empty].sum(axis=1) / o[:, empty].sum(axis=1) / STRENGTH
+        noise = rng.normal(0., (i + 1) * .00002, len(x))
+        noise[start:start + 6] += (i - 1) * .00006
+        y = 1 + (i - 1) * .001 * (time - 103) + STRENGTH * x + noise
+        s[:, empty] *= y[:, None]
+        samples.append(s)
+        opens.append(o)
+        w = 1 / (y**2 * (1 / s[:, empty].sum(axis=1) + 1 / o[:, empty].sum(axis=1)))
+        columns = np.column_stack((x, np.ones_like(x), time - np.average(time, weights=w)))
+        a_i = columns * np.sqrt(w[:, None])
+        design[i, :, 0] = a_i[:, 0]
+        design[i, :, 1 + 2 * i:3 + 2 * i] = a_i[:, 1:]
+        observed[i] = y * np.sqrt(w)
+        separate += np.linalg.lstsq(a_i, observed[i], rcond=None)[1].item()
+
+    a_all = design.reshape(-1, 7)
+    fit, residuals, *_ = np.linalg.lstsq(a_all, observed.ravel(), rcond=None)
+    chi = residuals.item()
+    between = (chi - separate) / 2
+    assert between > max(1, chi / 113)
+    error = np.sqrt(between * np.linalg.inv(a_all.T @ a_all)[0, 0])
+    result = a.detector_background(samples, opens, edges, ratios, empty, ~empty, **MODEL, **GEOMETRY)
+    assert result.strength == pytest.approx(STRENGTH, abs=.005)
+    assert result.strength == pytest.approx(fit[0], abs=1e-6)
+    assert result.level == pytest.approx(fit[1::2])
+    assert result.degrees_of_freedom == 113
+    assert result.chi_square == pytest.approx(chi, rel=1e-4)
+    assert result.standard_error == pytest.approx(error, rel=1e-4)
+    reference = np.array(shapes) * fit[0] / STRENGTH
+    assert np.max(abs(np.array(result.background_shapes) - reference) / beam[:, 1, 1]) < .001
+    with pytest.raises(a.AnalysisError, match="matching"):
+        a.detector_background(samples, opens[:-1], edges, ratios, empty, ~empty, **MODEL, **GEOMETRY)
+    with pytest.raises(a.AnalysisError, match="at least one"):
+        a.detector_background([], [], edges, [], empty, ~empty, **MODEL, **GEOMETRY)
 
 
 def _empty_area_support():

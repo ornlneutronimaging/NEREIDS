@@ -243,12 +243,19 @@ print(fit.estimates[0].value)
 Each image dimension must divide evenly by eight in this example. A pair
 of 512 × 512 × 5000 images occupies 19.53 GiB as doubles. Summing first
 reduces the pair to 312.5 MiB. Python also makes a double-precision working
-copy. At full size the projection uses 128 MiB of weights and 32 MiB
+copy of each pair. At full size the projection uses 128 MiB of weights and 32 MiB
 for a batch of 16 planes. Both shrink by a factor of 64 with these blocks.
 The result holds open then sample counts per bin per selected pixel
 (per block here), at each arm's exposure. Use the same region and grid for
-calibration and fit. For a different image pair, recompute its templates.
-Keep both template scales at one. Do not multiply by the area.
+calibration and fit. Keep both template scales at one. Do not multiply by the area.
+
+Fit one strength per detector setup, including the reference in the same
+call as the samples. Pass matching sequences of sample and open cubes
+with shared time edges, geometry and masks. Supply one exposure ratio
+per pair or one scalar for all pairs. For pair `i`, use
+`bg.background_shapes[i]` in its calibration or fit and inspect
+`bg.level[i]`. A single pair of cubes still gives the two templates
+directly and a scalar level.
 
 Both masks select with `True`. Keep empty areas as far from blurred metal
 edges as you can while retaining enough blocks. Check `empty_pixels`, the
@@ -276,19 +283,28 @@ The empty-area fit pools both arms. For mean counts `S, O`, exposure ratio
 `c` and unit-strength returns `Hs, Ho`, it regresses `S/(cO)`
 on `(Hs/c − Ho)/O`, a constant and a linear time trend. Inspect `level`,
 the fitted constant at the weighted mean time. A departure from one can
-indicate an exposure mismatch. The fit requires independent contrast and
+indicate an exposure mismatch. Each pair needs independent contrast and
 at least four bins with positive totals in both arms, otherwise it raises
-`AnalysisError`. Strength is nonnegative. The conditional standard error uses
-Poisson ratio variances inflated by excess reduced χ² and is one-sided at zero.
-It omits source noise and model uncertainty. The counts fit treats the
-templates as known.
+`AnalysisError`. Each pair has its own level and drift. The fit weights
+all bins by inverse Poisson ratio variance and constrains strength to be
+nonnegative.
+
+If separate strength estimates scatter more than counting noise predicts,
+the series is less reproducible than a single fit suggests. For `m > 1`
+pairs, the fit measures scatter by the increase in χ² when the slopes
+are forced to agree, divided by `m − 1`. It does this before applying
+the zero bound. The count variance of the common strength is multiplied
+by the largest of one, the overall reduced χ² and the scatter when available.
+The reported `standard_error` is one-sided at zero. It assumes independent
+pairs and omits source noise and bias shared across pairs. The counts fit
+treats the templates as known.
 
 The empty areas cannot determine depth or exponent. Their misfit gives
 no warning of the resulting temperature shifts. One return law described
 all setups tested on a microchannel plate detector, with a depth of
 4.8 ± 2.8 mm and an exponent of 0.24 ± 0.11, leaving about ±4 K of model
 uncertainty at room temperature. For this type of detector, try a depth
-of 6 mm and an exponent of 0.2, fitting the strength for each run.
+of 6 mm and an exponent of 0.2.
 Other detectors need their own depth and exponent.
 
 ### Estimate a sample temperature

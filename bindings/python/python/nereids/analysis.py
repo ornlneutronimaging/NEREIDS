@@ -206,14 +206,25 @@ def detector_background(sample, open_beam, edges_us, exposure_ratio, empty_mask,
                         pixel_pitch_mm, depth_mm, energy_exponent, margin, flight_path_m, t0_us):
     """Fit the detector return and build per-pixel open and sample count templates.
 
-    Supply unmasked count cubes, two boolean inclusion masks and the illuminated margin
-    in extra rows and columns per side. For block sums, scale the pitch by the block width.
+    Pass one pair of cubes or sequences of pairs sharing edges and masks.
+    For a series, supply one exposure ratio per pair or a common scalar.
+    Scale pixel pitch by block width for block sums.
     """
-    data = Dataset.counts(sample, open_beam, edges_us, exposure_ratio=exposure_ratio,
-                          flight_path_m=flight_path_m, t0_us=t0_us, detect_pixels=False)
-    result = _native._detector_background(data._data, np.asarray(empty_mask, dtype=bool),
+    series = len(sample) == 0 or np.ndim(sample[0]) == 3
+    if not series:
+        sample, open_beam = [sample], [open_beam]
+    ratios = [exposure_ratio] * len(sample) if np.ndim(exposure_ratio) == 0 else exposure_ratio
+    if len(sample) != len(open_beam) or len(sample) != len(ratios):
+        raise _input("Supply matching samples, open beams and exposure ratios.")
+    data = [Dataset.counts(s, o, edges_us, exposure_ratio=c, flight_path_m=flight_path_m,
+                           t0_us=t0_us, detect_pixels=False)._data
+            for s, o, c in zip(sample, open_beam, ratios)]
+    result = _native._detector_background(data, np.asarray(empty_mask, dtype=bool),
                                           np.asarray(region, dtype=bool), pixel_pitch_mm,
                                           depth_mm, energy_exponent, margin)
+    if not series:
+        for name in ("background_shapes", "level"):
+            result[name] = result[name][0]
     return DetectorBackground(**result)
 
 

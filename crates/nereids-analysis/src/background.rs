@@ -3,11 +3,11 @@ use ndarray::{Array1, Array2, Array3, Axis};
 use std::f64::consts::PI;
 
 pub struct DetectorBackground {
-    pub background_shapes: [Vec<f64>; 2],
+    pub background_shapes: Vec<[Vec<f64>; 2]>,
     pub empty_pixels: usize,
     pub strength: f64,
     pub standard_error: f64,
-    pub level: f64,
+    pub level: Vec<f64>,
     pub chi_square: f64,
     pub degrees_of_freedom: usize,
 }
@@ -81,8 +81,17 @@ fn project(
     output
 }
 
-/// Estimate the detector return in open and sample counts per bin per region pixel.
-pub fn detector_background(
+struct Profile {
+    shapes: [Vec<f64>; 2],
+    mean_x: f64,
+    mean_y: f64,
+    info: f64,
+    slope: f64,
+    chi_square: f64,
+    bins: usize,
+}
+
+fn profile(
     data: &Dataset,
     empty: &Array2<bool>,
     region: &Array2<bool>,
@@ -90,7 +99,7 @@ pub fn detector_background(
     depth_mm: f64,
     energy_exponent: f64,
     margin: (usize, usize),
-) -> Result<DetectorBackground, AnalysisError> {
+) -> Result<Profile, AnalysisError> {
     let Measurement::Counts {
         sample,
         open_beam,
@@ -218,23 +227,69 @@ pub fn detector_background(
         ));
     }
     let slope = wx.dot(&signal) / info;
+    let residual = signal - contrast * slope;
+    Ok(Profile {
+        shapes: templates(region),
+        mean_x: mean(&x),
+        mean_y: mean(&y),
+        info,
+        slope,
+        chi_square: w.dot(&residual.mapv(|v| v * v)),
+        bins: rows.len(),
+    })
+}
+
+/// Fit one detector strength with a separate level and drift for each pair.
+pub fn detector_background(
+    pairs: &[&Dataset],
+    empty: &Array2<bool>,
+    region: &Array2<bool>,
+    pitch_mm: f64,
+    depth_mm: f64,
+    exponent: f64,
+    margin: (usize, usize),
+) -> Result<DetectorBackground, AnalysisError> {
+    if pairs.is_empty() {
+        return Err(input("Supply at least one sample and open pair."));
+    }
+    let fits = pairs
+        .iter()
+        .map(|d| profile(d, empty, region, pitch_mm, depth_mm, exponent, margin))
+        .collect::<Result<Vec<_>, _>>()?;
+    let info = fits.iter().map(|p| p.info).sum::<f64>();
+    let slope = fits.iter().map(|p| p.info * p.slope).sum::<f64>() / info;
     let strength = slope.max(0.);
-    let residual = signal - contrast * strength;
-    let chi_square = w.dot(&residual.mapv(|v| v * v));
-    let degrees_of_freedom = rows.len() - 3;
-    let variance = (chi_square / degrees_of_freedom as f64).max(1.) / info;
+    let mut between = 0.;
+    let mut chi_square = 0.;
+    let mut degrees_of_freedom = 0;
+    let mut level = Vec::new();
+    let mut background_shapes = Vec::new();
+    for mut p in fits {
+        between += p.info * (p.slope - slope).powi(2);
+        chi_square += p.chi_square + p.info * (p.slope - strength).powi(2);
+        degrees_of_freedom += p.bins - 2;
+        level.push(p.mean_y - strength * p.mean_x);
+        for v in p.shapes.iter_mut().flatten() {
+            *v *= strength;
+        }
+        background_shapes.push(p.shapes);
+    }
+    degrees_of_freedom -= 1;
+    // Between-pair scatter can be hidden by many well-fitted bins.
+    let scatter = between / (pairs.len() - 1).max(1) as f64;
+    let variance = (chi_square / degrees_of_freedom as f64)
+        .max(scatter)
+        .max(1.)
+        / info;
     let offset = slope.min(0.);
     let standard_error = variance / (offset.hypot(variance.sqrt()) - offset);
-    let level = mean(&y) - strength * mean(&x);
-    let mut background_shapes = templates(region);
-    for v in background_shapes.iter_mut().flatten() {
-        *v *= strength;
-    }
-    if ![slope, standard_error, level, chi_square]
+    if ![slope, standard_error, chi_square, info]
         .iter()
+        .chain(&level)
         .all(|x| x.is_finite())
         || background_shapes
             .iter()
+            .flatten()
             .flatten()
             .any(|x| !x.is_finite() || *x < 0.)
     {
@@ -244,7 +299,7 @@ pub fn detector_background(
     }
     Ok(DetectorBackground {
         background_shapes,
-        empty_pixels: pixels.len(),
+        empty_pixels: empty.iter().filter(|&&v| v).count(),
         strength,
         standard_error,
         level,
