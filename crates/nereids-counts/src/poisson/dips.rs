@@ -1,9 +1,5 @@
-use super::{Cholesky, PoissonFit};
+use super::{Cholesky, PoissonFit, trust::dot};
 use nereids_core::records::{CountSensitivity, DipTemperature};
-
-fn dot(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(a, b)| a * b).sum()
-}
 
 pub(crate) fn estimate(
     report: &mut CountSensitivity,
@@ -16,22 +12,19 @@ pub(crate) fn estimate(
 ) -> Option<f64> {
     let temperature = fit.parameters[t];
     let variance = fit.covariance[t][t]?;
-    let scale = report.targets[t]
-        .robust_se
-        .unwrap_or(0.)
-        .powi(2)
-        .max(variance)
-        / variance;
+    let robust = report.targets[t].robust_se.unwrap_or(0.);
+    let scale = robust.powi(2).max(variance) / variance;
     let n = transmission.len();
     let mut falling = false;
     let minima: Vec<_> = transmission
         .windows(2)
         .enumerate()
         .filter_map(|(i, v)| {
-            let bottom = falling && v[0] < v[1];
-            if v[0] != v[1] {
-                falling = v[0] > v[1];
+            if (v[0] - v[1]).abs() <= 16. * f64::EPSILON * v[0].abs().max(1.) {
+                return None;
             }
+            let bottom = falling && v[0] < v[1];
+            falling = v[0] > v[1];
             bottom.then_some(i)
         })
         .collect();
@@ -44,6 +37,7 @@ pub(crate) fn estimate(
         .collect();
     let p = nuisance.len();
     let mut matrix = vec![vec![0.; p]; p];
+    let mut diagonal = vec![0.; p];
     let mut rhs = vec![0.; p];
     let mut lines = Vec::new();
     let mut response = 0.;
@@ -69,6 +63,7 @@ pub(crate) fn estimate(
             let mut influence = variance * d;
             for (j, &k) in nuisance.iter().enumerate() {
                 let x = jac[i][k] / root;
+                diagonal[j] += x * x;
                 influence += fit.covariance[t][k]? * x;
                 cross[j] += x * d;
                 rhs[j] += x * residual;
@@ -98,6 +93,11 @@ pub(crate) fn estimate(
         response += b * b;
     }
     let factor = Cholesky::factor(&matrix, 0.).ok()?;
+    // Scaling after elimination can hide cancellation of an entire column.
+    let inverse = factor.inverse().ok()?;
+    if (0..p).any(|j| diagonal[j] * inverse[j][j] > f64::EPSILON.sqrt().recip()) {
+        return None;
+    }
     let shift = factor.solve(&rhs).ok()?;
     let total: f64 = lines.iter().map(|l| l.3).sum();
     let mut mean_cross = vec![0.; p];
@@ -136,7 +136,7 @@ pub(crate) fn estimate(
         return None;
     }
     report.dip_temperatures = dips;
-    if excess > 0. {
+    if excess > 0. && se > 2.1 * variance.sqrt() {
         report
             .note
             .push_str(" The dips disagree more than their estimated errors predict.");
