@@ -9,7 +9,7 @@ pub(super) struct Region {
     hessian: Option<Vec<Vec<f64>>>,
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(super) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 

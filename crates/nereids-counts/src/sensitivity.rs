@@ -29,14 +29,22 @@ pub(crate) fn estimate(
     data: &CountsData,
     model: &impl PoissonModel,
     fit: &PoissonFit,
+    fitted: &crate::model::CountsModel<'_>,
 ) -> CountSensitivity {
     let n = data.open.len();
-    let means = model.expected(&fit.parameters).ok();
+    let offset = fit.parameters.len() - fitted.parameters.len();
+    let spectra = fitted.spectra(&fit.parameters[offset..]).ok();
+    let means = spectra.map(|mut s| {
+        s.open.extend(s.sample);
+        (s.open, s.transmission)
+    });
     let included = |i: usize| {
         data.included(i)
             && (data.open[i] > 0
                 || data.sample[i] > 0
-                || means.as_ref().is_some_and(|m| m[i] > 0. || m[n + i] > 0.))
+                || means
+                    .as_ref()
+                    .is_some_and(|(m, _)| m[i] > 0. || m[n + i] > 0.))
     };
     let bins = (0..n).filter(|&i| included(i)).count();
     let pairs = [1, 2].map(|lag| {
@@ -45,6 +53,8 @@ pub(crate) fn estimate(
             .count()
     });
     let mut report = CountSensitivity {
+        dip_temperatures: vec![],
+        temperature_error_with_scatter: None,
         note: "Robust SE measures sensitivity to dependence up to two bins apart. A smaller second error does not mean a more precise value. Neither error gives calibrated intervals under dependence or weak identification.".into(),
         bins,
         pairs,
@@ -57,7 +67,7 @@ pub(crate) fn estimate(
     let mut lev = vec![0.; n];
     // Pair scores before windowing, keeping holes at their original indices.
     let mut project = || {
-        let mu = means.as_ref()?;
+        let (mu, _) = means.as_ref()?;
         let jac = model.jacobian(&fit.parameters).ok()?;
         // At zero beam each free background needs its own leverage.
         let only = |a: usize, b: usize| free.iter().any(|&j| jac[a][j] != 0. && jac[b][j] == 0.);
@@ -86,7 +96,7 @@ pub(crate) fn estimate(
             }
             rows[k] = row;
         }
-        Some(rows)
+        Some((rows, jac))
     };
     let rows = project();
     let target = |k: usize, effective: &mut Option<f64>| -> Result<f64, String> {
@@ -95,7 +105,7 @@ pub(crate) fn estimate(
             Some(_) => return Err("Parameter at a limit.".into()),
             None => {}
         }
-        let row = &rows.as_ref().ok_or("Projected scores unavailable.")?[k];
+        let row = &rows.as_ref().ok_or("Projected scores unavailable.")?.0[k];
         let var = row.iter().map(|&(_, v)| v).sum::<f64>();
         let concentration = row.iter().map(|&(_, v)| (v / var).powi(2)).sum::<f64>();
         if !(concentration > 0. && concentration.is_finite()) || bins == 0 {
@@ -133,6 +143,21 @@ pub(crate) fn estimate(
             }
         })
         .collect();
+    let t = offset + fitted.norm_start - 1;
+    if let (Some((mu, transmission)), Some((_, jac))) = (means, rows)
+        && free.contains(&t)
+        && !separate_arms
+    {
+        report.temperature_error_with_scatter = crate::poisson::dips::estimate(
+            &mut report,
+            fit,
+            t,
+            &data.observed(),
+            &mu,
+            &transmission,
+            &jac,
+        );
+    }
     report
 }
 

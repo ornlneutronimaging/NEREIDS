@@ -248,6 +248,8 @@ masks and no margins.
 The result holds open then sample counts per bin per selected pixel
 (per block here), at each arm's exposure. Use the same region and grid for
 calibration and fit. Keep both template scales at one. Do not multiply by the area.
+When fitting a free temperature, compare the dip temperatures and their
+errors in `fit.counts.sensitivity.dip_temperatures`.
 
 Fit one strength per detector setup, including the reference in the same
 call as the samples. Pass matching sequences of sample and open cubes
@@ -525,6 +527,31 @@ scales. Even above the cutoff the estimate can run small. In a synthetic
 example with a 15-bin line and independent counts, roughly 92% of estimates
 fell within two robust errors of the truth, compared with 95% for two
 Poisson errors.
+
+For a counts spectrum with free temperature, read
+`s = report.counts.sensitivity` and `s.temperature_error_with_scatter` (K).
+The estimate and its Poisson error stay unchanged. This extra error is
+conditional on the supplied calibration, background templates and cross sections.
+Maps and transmission fits are unchanged.
+
+Each entry in `s.dip_temperatures` gives the zero-based detector `bin` of a
+fitted minimum, `temperature_k` and `standard_error` (K). Maxima separate dips.
+Each temperature is a linear estimate at the common solution with shared
+nuisance parameters and can lie outside the fit bounds. Large shifts can
+be unreliable. Count errors use the larger of the common Poisson and
+available robust errors as their scale. Disagreement between dips can
+itself raise the robust error.
+A dip needs enough information to distinguish the common temperature from
+zero by one such error with other parameters held. Saturated cores can
+still have informative wings. With fewer than two usable dips or a singular
+system the extra error is `None` and the list is empty.
+
+The check weights dips by squared influence on the common reading and
+subtracts expected scatter including shared covariance. It propagates
+excess scatter as independent dip offsets of equal variance. `s.note` flags
+disagreement only when there is excess scatter and the extra error exceeds
+2.1 times the Poisson error. Two dips give only one contrast, so the error is
+very uncertain. Even perfect agreement cannot reveal a bias shared by all dips.
 
 `report.counts.sensitivity` counts supported bins and pairs one and two
 bins apart. A selected bin needs an observed count or a positive fitted
