@@ -470,7 +470,7 @@ Supply finite nonnegative bounds in atoms/barn. Use one entry per group.
 Numeric entries stay constant. The reference fit varies the bounded density
 jointly with the free geometry or pulse parameters. Their covariance
 includes that variation. Read `report.reference_densities` for the fitted
-groups in input order. Each entry gives the group `name`, `value` and
+groups in input order. Each entry gives a generated label (`name`), `value` and
 `standard_error` in atoms/barn, and `bound`. A density on a bound has
 no standard error and appears in `report.bound_parameters`. The remaining
 errors are then conditional on its value.

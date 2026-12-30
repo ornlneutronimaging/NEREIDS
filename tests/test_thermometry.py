@@ -1,5 +1,7 @@
 from functools import lru_cache
 from math import hypot
+from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -71,6 +73,13 @@ def _calibrate(ref, error=2., density=FREE(DENSITY, .0001, .0002), instrument="N
 
 def _read(run, cal):
     return th.read(run, cal, temperature=FREE(400., 150., 1000.))
+
+
+def test_one_dip():
+    ref, run = _spectra(_pairs(), (48., 52.))
+    result = _read(run, _calibrate(ref, error=0., density=a.Param.fixed(DENSITY)))
+    assert result.sample_k == pytest.approx(550., abs=.02)
+    assert result.interval_k is None and "dips" in result.note
 
 
 def _detector_pairs():
@@ -188,7 +197,7 @@ def test_thermometry(tmp_path):
     assert _read(run, cal).effective_errors_k["calibration"] == pytest.approx(hypot(*shifts), abs=1e-5)
 
 
-@pytest.mark.server(tier="slow", reason="Fit a single dip and cases without usable calibration errors")
+@pytest.mark.server(tier="slow", reason="Fits without usable calibration errors")
 def test_missing_interval(monkeypatch):
     ref, run = _spectra(_pairs())
     limited = _calibrate(ref, density=FREE(.0001, .00008, .00012))
@@ -205,48 +214,40 @@ def test_missing_interval(monkeypatch):
     for cal, reason in [(limited, "bound"), (_calibrate(ref, error=310.), "positive")]:
         result = _read(run, cal)
         assert result.error_k is result.interval_k is None and reason in result.note
-    narrow, sample = _spectra(_pairs(), (48., 52.))
-    result = _read(sample, _calibrate(narrow))
-    assert result.interval_k is None and "dips" in result.note
-    calibrate = a.calibrate
+    cal = _calibrate(ref)
+    report = cal.report
+    guide = Path(__file__).resolve().parents[1] / "docs/guide/src/thermometry.md"
+    example = {}
+    exec(guide.read_text().split("```python\n")[2].split("```")[0], example)
+    for error in (nereids.CountsDidNotConverge, nereids.CountsPreOriginLimitError):
+        monkeypatch.setattr(a, "calibrate", Mock(side_effect=[error(), error(), report, error()]))
+        with pytest.raises(error, match=r"Check the masks\.$"):
+            _calibrate(ref)
+        with pytest.raises(error, match="masks first, then the starting pulse"):
+            _calibrate(ref, instrument=example["pulse"])
+        note = _calibrate(ref).note
+        assert "Error estimate failed" in note and "reference refit" in note
+        assert "Calibration did not converge" not in note
 
-    def incomplete(*args):
-        report = calibrate(*args)
-        record = report.calibration.as_dict()
-        record["covariance"] = [[None]]
-        report.calibration = a.Calibration.from_dict(record)
-        return report
-
-    monkeypatch.setattr(a, "calibrate", incomplete)
+    monkeypatch.setattr(a, "calibrate", Mock(return_value=report))
+    saved = report.calibration
+    record = saved.as_dict()
+    record["covariance"] = [[None]]
+    report.calibration = a.Calibration.from_dict(record)
     result = _read(run, _calibrate(ref))
     assert result.interval_k is None and "covariance" in result.note
-
-    for error in (nereids.CountsDidNotConverge, nereids.CountsPreOriginLimitError):
-        def stop(*args):
-            raise error("Change the iteration limit.")
-        monkeypatch.setattr(a, "calibrate", stop)
-        with pytest.raises(error, match="masks first, then the starting pulse"):
-            _calibrate(ref)
-
-    def rounded(*args):
-        report = calibrate(*args)
-        report.termination = "roundoff"
-        return report
-
-    monkeypatch.setattr(a, "calibrate", rounded)
+    report.calibration = saved
+    report.termination = "roundoff"
     result = _read(run, _calibrate(ref))
+    assert "Calibration was not stationary" in result.note
     assert result.interval_k is None and "calibration probe was not stationary" in result.note
     assert list(result.effective_errors_k) == ["scatter"]
-    monkeypatch.setattr(a, "calibrate", calibrate)
-    fit = a.fit
 
-    def roundoff(*args, **kwargs):
-        report = fit(*args, **kwargs)
-        report.termination = "Deviance reached round-off before convergence"
-        return report
-
-    monkeypatch.setattr(a, "fit", roundoff)
-    result = _read(run, _calibrate(ref))
+    report.termination = "stationary"
+    result.fit.termination = "Deviance reached round-off before convergence"
+    monkeypatch.setattr(a, "fit", Mock(return_value=result.fit))
+    result = _read(run, cal)
+    assert "Sample fit was not stationary" in result.note
     assert result.interval_k is None and "reading probe was not stationary" in result.note
     assert list(result.effective_errors_k) == ["scatter"]
 

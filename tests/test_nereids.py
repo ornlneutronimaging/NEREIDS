@@ -786,9 +786,6 @@ def pixels():
 
 def test_detect_dead_pixels(pixels):
     assert np.argwhere(nr.detect_dead_pixels(pixels)).tolist() == [[1, 2]]
-
-
-def test_detect_dead_pixels_chunked(pixels):
     assert np.argwhere(nr.detect_dead_pixels_chunked([pixels, np.ones_like(pixels)])).tolist() == [[1, 2]]
 
 

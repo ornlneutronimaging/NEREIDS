@@ -162,12 +162,21 @@ def _probes(report, background, solve, reference_k, error):
         pair = []
         for sign in (-1, 1):
             scale = 1. + sign * ds
-            shifted = solve(reference_k + sign * dt, scale)
+            shifted = solve(reference_k + sign * dt, scale, name)
             _check_bounds(shifted, f"{name} probe")
             if shifted.termination != "stationary":
                 raise ValueError(f"The {name} calibration probe was not stationary ({shifted.termination}).")
             pair.append((shifted.calibration, scale))
         yield name, pair
+
+
+def _free_pulse(instrument):
+    pulse = a._plain(instrument)
+    if not isinstance(pulse, dict):
+        return False
+    params = (pulse.get("Gaussian") or pulse.get("Moderator", {}).get("shape")
+              or pulse.get("Tabulated", {}).get("width", ()))
+    return any("Free" in param for param in params)
 
 
 def calibrate(reference, material, density, *, instrument, debye_k,
@@ -192,7 +201,7 @@ def calibrate(reference, material, density, *, instrument, debye_k,
     settings.reference.densities = [density]
     pixel = a.Selection.pixel(0, 0)
 
-    def solve(t, scale):
+    def solve(t, scale, probe=None):
         settings.reference.temperature_k = _native._effective_temperature(t, debye_k)
         settings.background_shapes = reference.shapes * scale
         try:
@@ -200,10 +209,12 @@ def calibrate(reference, material, density, *, instrument, debye_k,
         except (CountsDidNotConverge, CountsPreOriginLimitError) as exc:
             if getattr(exc, "cancelled", False):
                 raise
-            reason = "Calibration did not converge."
-            if isinstance(exc, CountsPreOriginLimitError) or getattr(exc, "omission_limit_reached", False):
-                reason = "Calibration reached the pre-origin limit."
-            exc.message = exc.summary = exc.detail = f"{reason} Check the masks first, then the starting pulse."
+            limit = isinstance(exc, CountsPreOriginLimitError) or getattr(exc, "omission_limit_reached", False)
+            reason = "reached the pre-origin limit" if limit else "did not converge"
+            if probe:
+                raise ValueError(f"The {probe} refit {reason}.") from None
+            advice = "Check the masks first, then the starting pulse." if _free_pulse(instrument) else "Check the masks."
+            exc.message = exc.summary = exc.detail = f"Calibration {reason}. {advice}"
             exc.args = (exc.message,)
             raise exc from None
 
@@ -213,7 +224,7 @@ def calibrate(reference, material, density, *, instrument, debye_k,
         probes = tuple(_probes(report, reference.background, solve, reference_k, reference_error_k))
         note = ""
     except (ValueError, a.AnalysisError, np.linalg.LinAlgError) as exc:
-        probes, note = (), f"No combined interval. {exc}"
+        probes, note = (), f"Error estimate failed. No combined interval. {exc}"
     return Calibration(reference, report, group, debye_k, lines, probes, note)
 
 
@@ -276,10 +287,14 @@ def read(run, calibration, *, temperature):
             if not note:
                 error = (interval[1] - interval[0]) / 2
         except (ValueError, a.AnalysisError) as exc:
-            note = f"No combined interval. {exc}"
+            note = f"Error estimate failed. No combined interval. {exc}"
     if interval is None:
         errors = dict(scatter=scatter)
     ref = calibration.report
+    if ref.termination != "stationary":
+        note += f" Calibration was not stationary ({ref.termination})."
+    if fit.termination_code != "stationary":
+        note += f" Sample fit was not stationary ({fit.termination_code})."
     if (fit.degrees_of_freedom and ref.degrees_of_freedom and
             fit.statistic / fit.degrees_of_freedom > 2 * ref.statistic / ref.degrees_of_freedom):
         note += " Run deviance per degree of freedom exceeds twice the reference's. Check the masks and setup."
