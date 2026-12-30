@@ -240,7 +240,7 @@ fit = a.fit(data, selection, isotopes, settings, calibration=cal)
 print(fit.estimates[0].value)
 ```
 
-Each image dimension must divide evenly by eight in this example.
+Only the row and column counts must be multiples of eight in this example.
 Sum 8 × 8 blocks first and release the originals to use about 0.6 GB per
 pair, since full 512 × 512 × 5000 images need about 40 GB including the
 working copy and roughly 70 billion pixel pairs per run with complementary
@@ -262,8 +262,9 @@ edges as you can while retaining enough blocks. Check `empty_pixels`, the
 number of empty pixels or blocks used, alongside `standard_error`. With
 only 11 blocks left, one strength estimate fell from 0.30 to 0.20 ± 0.03.
 The function applies no distance cut. It cannot detect swapped sample and
-open arms or foil inside the empty mask. If any pixel or block has zero open
-counts across all bins, it stops and reports how many.
+open arms or foil inside the empty mask. To handle dead pixels, sum 8 × 8
+blocks first because the call stops if any full-resolution pixel (or any
+block after summing) has no open counts across all bins.
 
 Outside the image the nearest edge repeats through the specified margins,
 then illumination stops. Give the extra rows and columns per side in the
@@ -277,9 +278,9 @@ For pitch `p`, depth `h`, transverse separation `r` and
 weights between 64 evenly spaced path lengths, interpolates rates between
 bin centres, holds the first rate for earlier times and multiplies by the
 receiving bin width. Empty sample sources use the exposure-scaled open
-counts. On the same synthetic images this definition gave 0.337 and using
-measured empty sample counts as sources gave 0.320, a difference of about
-5%, so do not copy strengths between definitions.
+counts. Do not copy strengths between definitions. For example, in a
+separate synthetic case this definition gave 0.337, while using measured
+empty sample counts as sources gave 0.320.
 
 The empty-area fit pools both arms. For mean counts `S, O`, exposure ratio
 `c` and unit-strength returns `Hs, Ho`, it regresses `S/(cO)`
