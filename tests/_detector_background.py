@@ -93,7 +93,7 @@ def check_templates():
     assert np.max(abs(64 * np.array(pixels.background_shapes) - measured) / beam[:, 1, 1]) < .001
     beam[:, 0, 0] = beam[:, 1, 1] = 0
     beam[0, 1, 2] = 0
-    with pytest.raises(a.AnalysisError, match="No open counts at 2 locations"):
+    with pytest.raises(a.AnalysisError, match="2 masked or without open counts"):
         a.detector_background(data, beam, edges, RATIO, empty, foil, **MODEL, **GEOMETRY)
 
 
@@ -160,6 +160,9 @@ def _empty_area_support():
 
     with pytest.raises(a.AnalysisError, match="nonempty"):
         estimate(sample, empty & False)
+    for invalid in (np.array([[np.nan, 0.]]), np.ma.array(empty, mask=empty)):
+        with pytest.raises(a.AnalysisError, match="unmasked boolean"):
+            estimate(sample, invalid)
     with pytest.raises(a.AnalysisError, match="contrast"):
         estimate(beam * RATIO, empty)
     with pytest.raises(a.AnalysisError, match="four"):

@@ -210,6 +210,9 @@ def detector_background(sample, open_beam, edges_us, exposure_ratio, empty_mask,
     For a series, supply one exposure ratio per pair or a common scalar.
     Scale pixel pitch by block width for block sums.
     """
+    empty_mask, region = np.asanyarray(empty_mask), np.asanyarray(region)
+    if any(m.dtype != bool or np.ma.isMaskedArray(m) for m in (empty_mask, region)):
+        raise _input("Supply unmasked boolean arrays for the empty area and region.")
     series = len(sample) == 0 or np.ndim(sample[0]) == 3
     if not series:
         sample, open_beam = [sample], [open_beam]
@@ -219,8 +222,7 @@ def detector_background(sample, open_beam, edges_us, exposure_ratio, empty_mask,
     data = [Dataset.counts(s, o, edges_us, exposure_ratio=c, flight_path_m=flight_path_m,
                            t0_us=t0_us, detect_pixels=False)._data
             for s, o, c in zip(sample, open_beam, ratios)]
-    result = _native._detector_background(data, np.asarray(empty_mask, dtype=bool),
-                                          np.asarray(region, dtype=bool), pixel_pitch_mm,
+    result = _native._detector_background(data, empty_mask, region, pixel_pitch_mm,
                                           depth_mm, energy_exponent, margin)
     if not series:
         for name in ("background_shapes", "level"):

@@ -1,5 +1,6 @@
 use crate::{AnalysisError, Dataset, Measurement, SpectrumUnit, energy_scale};
 use ndarray::{Array1, Array2, Array3, Axis};
+use nereids_io::reduce::{combine_masks, detect_dead_pixels};
 use std::f64::consts::PI;
 
 pub struct DetectorBackground {
@@ -153,10 +154,15 @@ fn profile(
     {
         return Err(input("Supply finite nonnegative count images."));
     }
-    let mask = nereids_io::reduce::detect_dead_pixels(open_beam);
-    let dead = mask.iter().filter(|&&v| v).count();
-    if dead > 0 {
-        return Err(input(&format!("No open counts at {dead} locations.")));
+    let mask = combine_masks(
+        data.pixel_mask.as_ref(),
+        Some(&detect_dead_pixels(open_beam)),
+    )?;
+    let missing = mask.iter().flatten().filter(|&&v| v).count();
+    if missing > 0 {
+        return Err(input(&format!(
+            "Missing detector sources ({missing} masked or without open counts)."
+        )));
     }
     let templates = |target| {
         let (matrix, step) = weights(target, pixel_pitch_mm, depth_mm, margin);
@@ -207,15 +213,11 @@ fn profile(
             "Supply at least four empty-area bins with counts in both arms.",
         ));
     }
-    let column = |i: usize| Array1::from_iter(rows.iter().map(|r| r[i]));
-    let w = column(0);
+    let [w, time, x, y] = [0, 1, 2, 3].map(|i| Array1::from_iter(rows.iter().map(|r| r[i])));
     let mean = |a: &Array1<f64>| w.dot(a) / w.sum();
-    let time = column(1);
     let t = &time - mean(&time);
     let wt = &w * &t;
     let detrend = |a: &Array1<f64>| a - mean(a) - &t * (wt.dot(a) / wt.dot(&t));
-    let x = column(2);
-    let y = column(3);
     let contrast = detrend(&x);
     let signal = detrend(&y);
     let wx = &w * &contrast;

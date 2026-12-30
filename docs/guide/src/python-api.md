@@ -240,11 +240,11 @@ fit = a.fit(data, selection, isotopes, settings, calibration=cal)
 print(fit.estimates[0].value)
 ```
 
-Each image dimension must divide evenly by eight in this example. A pair
-of 512 × 512 × 5000 images occupies 19.53 GiB as doubles. Summing first
-reduces the pair to 312.5 MiB. Python also makes a double-precision working
-copy of each pair. At full size the projection uses 128 MiB of weights and 32 MiB
-for a batch of 16 planes. Both shrink by a factor of 64 with these blocks.
+Each image dimension must divide evenly by eight in this example.
+Sum 8 × 8 blocks first and release the originals to use about 0.6 GB per
+pair, since full 512 × 512 × 5000 images need about 40 GB including the
+working copy and roughly 70 billion pixel pairs per run with complementary
+masks and no margins.
 The result holds open then sample counts per bin per selected pixel
 (per block here), at each arm's exposure. Use the same region and grid for
 calibration and fit. Keep both template scales at one. Do not multiply by the area.
@@ -277,7 +277,9 @@ For pitch `p`, depth `h`, transverse separation `r` and
 weights between 64 evenly spaced path lengths, interpolates rates between
 bin centres, holds the first rate for earlier times and multiplies by the
 receiving bin width. Empty sample sources use the exposure-scaled open
-counts so their own fluctuations cannot drive the fit.
+counts. On the same synthetic images this definition gave 0.337 and using
+measured empty sample counts as sources gave 0.320, a difference of about
+5%, so do not copy strengths between definitions.
 
 The empty-area fit pools both arms. For mean counts `S, O`, exposure ratio
 `c` and unit-strength returns `Hs, Ho`, it regresses `S/(cO)`
