@@ -34,6 +34,7 @@ pub mod comparison;
 mod counts;
 mod report;
 mod run;
+pub mod thermometry;
 mod transmission;
 pub use report::*;
 pub use run::{
@@ -147,6 +148,7 @@ impl InstrumentResponse {
 mod tests;
 
 /// A normal progress callback plus an optional silent poll for long inner loops.
+#[derive(Clone, Copy)]
 pub struct RunControl<'a> {
     pub progress: &'a Progress<'a>,
     /// A silent worker poll that must keep returning true after the first true result.

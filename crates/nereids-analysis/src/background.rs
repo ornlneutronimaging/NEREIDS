@@ -1,8 +1,9 @@
-use crate::{AnalysisError, Dataset, Measurement, SpectrumUnit, energy_scale};
+use crate::{AnalysisError, Dataset, Exposure, Measurement, SpectrumUnit, energy_scale};
 use ndarray::{Array1, Array2, Array3, Axis};
 use nereids_io::reduce::{combine_masks, detect_dead_pixels};
 use std::f64::consts::PI;
 
+#[derive(Clone)]
 pub struct DetectorBackground {
     pub background_shapes: Vec<[Vec<f64>; 2]>,
     /// Minimum number of empty locations over the series.
@@ -16,13 +17,13 @@ pub struct DetectorBackground {
     pub degrees_of_freedom: usize,
 }
 
-fn input(message: &str) -> AnalysisError {
+pub(super) fn input(message: &str) -> AnalysisError {
     AnalysisError::Input(message.into())
 }
 
 const PATHS: usize = 64;
 
-fn selected(mask: &Array2<bool>) -> Vec<(usize, usize)> {
+pub(super) fn selected(mask: &Array2<bool>) -> Vec<(usize, usize)> {
     mask.indexed_iter()
         .filter_map(|(p, &v)| v.then_some(p))
         .collect()
@@ -95,15 +96,7 @@ struct Profile {
     bins: usize,
 }
 
-fn profile(
-    data: &Dataset,
-    empty: &Array2<bool>,
-    region: &Array2<bool>,
-    pixel_pitch_mm: f64,
-    depth_mm: f64,
-    energy_exponent: f64,
-    margin: (usize, usize),
-) -> Result<Profile, AnalysisError> {
+pub(super) fn paired(data: &Dataset) -> Result<([&Array3<f64>; 2], Exposure), AnalysisError> {
     let Measurement::Counts {
         sample,
         open_beam,
@@ -112,6 +105,19 @@ fn profile(
     else {
         return Err(input("Supply paired count images."));
     };
+    Ok(([sample, open_beam], *exposure))
+}
+
+pub(super) fn projection<'a>(
+    data: &'a Dataset,
+    empty: &'a Array2<bool>,
+    region: &Array2<bool>,
+    pixel_pitch_mm: f64,
+    depth_mm: f64,
+    energy_exponent: f64,
+    margin: (usize, usize),
+) -> Result<impl Fn(&Array2<bool>) -> [Vec<f64>; 2] + 'a, AnalysisError> {
+    let ([sample, open_beam], exposure) = paired(data)?;
     let c = exposure.ratio();
     let (n, rows, cols) = sample.dim();
     crate::dataset::check_pair(sample, open_beam)?;
@@ -167,7 +173,7 @@ fn profile(
             "Missing detector sources ({missing} masked or without open counts)."
         )));
     }
-    let templates = |target| {
+    Ok(move |target: &Array2<bool>| {
         let (matrix, step) = weights(target, pixel_pitch_mm, depth_mm, margin);
         let arm = |counts, ratio| {
             let rates = project(counts, open_beam, empty, ratio, &matrix);
@@ -195,7 +201,21 @@ fn profile(
             shape
         };
         [arm(open_beam, 1.), arm(sample, c)]
-    };
+    })
+}
+
+fn profile(
+    data: &Dataset,
+    empty: &Array2<bool>,
+    region: &Array2<bool>,
+    templates: impl Fn(&Array2<bool>) -> [Vec<f64>; 2],
+) -> Result<Profile, AnalysisError> {
+    let ([sample, open_beam], exposure) = paired(data)?;
+    let c = exposure.ratio();
+    let times = data
+        .axis
+        .detector_times(energy_scale(data.geometry, true)?)?;
+    let n = times.len();
     let [ho, hs] = templates(empty);
     let pixels = selected(empty);
     let pooled =
@@ -292,7 +312,8 @@ pub fn detector_background_regions(
                     )));
                 }
             }
-            profile(d, empty, region, pitch_mm, depth_mm, exponent, margin)
+            let templates = projection(d, empty, region, pitch_mm, depth_mm, exponent, margin)?;
+            profile(d, empty, region, templates)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let info = fits.iter().map(|p| p.info).sum::<f64>();

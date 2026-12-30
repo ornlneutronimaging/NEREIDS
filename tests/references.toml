@@ -2129,7 +2129,7 @@ version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squa
 
 ["nereids-analysis::tests::detector_clock_and_selection"]
 kind = "closed-form"
-source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)). Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. For a 10 m flight path and zero delay the first three bins starting at −1, 0 and 10⁷/299792458 µs are omitted. The retained ratio of one half gives density ln(2). At 25 m a 0.005 µs delay moves the light front past the first edge at 0.086 µs. The geometric mean at 405 and 555 microseconds fixes the common normalization energy. Masking an endpoint in counts replay leaves the sloped prediction on retained bins unchanged. Dataset exclusions apply to every selection. The middle pixel in an eight-bin three-pixel image is one missing detector source whatever its sample counts."
+source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)). Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. For a 10 m flight path and zero delay the first three bins starting at −1, 0 and 10⁷/299792458 µs are omitted. The retained ratio of one half gives density ln(2). At 25 m a 0.005 µs delay moves the light front past the first edge at 0.086 µs. The geometric mean at 405 and 555 microseconds fixes the common normalization energy. Masking an endpoint in counts replay leaves the sloped prediction on retained bins unchanged. Dataset exclusions apply to every selection. The middle pixel in an eight-bin three-pixel image is one missing detector source whatever its sample counts. A 2 by 2 block in the first two rows of a four-column ramp sums to 0+1+4+5. Moving the foil one column adds two to the two-column sum. The detector return is linear in the target weights, so two individual block templates add to the foil template."
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"
@@ -2137,12 +2137,12 @@ source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square a
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"
-source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound. Both moderator widths must be finite and nonnegative."
+source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound. Both moderator widths must be finite and nonnegative. The Python thermometry contract distinguishes initial calibration failures from uncertainty refits and preserves cancellation."
 
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"
 fixture = "apps/gui/tests/data/single-pixel.h5"
-generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration."
+generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. Four times [[1, 1/2], [1/2, 5/2]] factors as L Lᵀ with columns (2, 1) and (0, 3). The thermometry guide requires stationary probes and complete covariance for a combined interval."
 version = "h5py 3.16.0 and NumPy 2.5.5"
 
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]

@@ -27,3 +27,164 @@ let provenance = InstrumentResponse::NoBroadening.provenance();
 let result = PredictionReport { predicted: vec![1.0, 0.9], provenance };
 assert_eq!(result.predicted.len(), 2);
 ```
+
+## thermometry
+
+```rust
+use nereids_analysis::thermometry;
+fn temperatures(runs: &[thermometry::Reading]) -> Vec<f64> {
+    runs.iter().map(|r| r.conversion.sample_k).collect()
+}
+assert!(temperatures(&[]).is_empty());
+```
+
+## block_sums
+
+```rust
+use nereids_analysis::thermometry::block_sums;
+fn sum(input: &nereids_analysis::Measurement, output: &mut nereids_analysis::Measurement) {
+    use nereids_analysis::Measurement::Counts;
+    if let (Counts { sample, .. }, Counts { sample: dst, .. }) = (input, output) {
+        block_sums(sample.view(), 2, std::sync::Arc::make_mut(dst).view_mut()).unwrap();
+    }
+}
+```
+
+## templates
+
+```rust
+use nereids_analysis::thermometry::{Pair, Spectrum};
+fn check(pair: &Pair, run: &Spectrum) {
+    assert_eq!(run.templates(pair, &pair.foil).unwrap(), run.shapes);
+}
+```
+
+## Pair
+
+```rust
+use nereids_analysis::thermometry::Pair;
+fn selected(pair: &Pair) -> usize {
+    pair.foil.iter().filter(|&&v| v).count()
+}
+```
+
+## GeometrySettings
+
+```rust
+use nereids_analysis::{Param, thermometry::GeometrySettings};
+let geometry = GeometrySettings {
+    pixel_pitch_mm: 1., depth_mm: 4., energy_exponent: 0.25, margin: (1, 2),
+    flight_path_m: Param::Fixed(10.), t0_us: Param::Fixed(2.), window_ev: (38., 62.)
+};
+assert_eq!(geometry.margin, (1, 2));
+```
+
+## spectra
+
+```rust
+use nereids_analysis::thermometry::{spectra, GeometrySettings};
+fn check(g: &GeometrySettings) {
+    assert!(spectra(&[], g).is_err());
+}
+```
+
+## calibrate
+
+```rust
+use nereids_analysis::{Isotopes, FitGroup, TransmissionInstrument, thermometry as th};
+fn reference(s: &th::Spectrum, material: Isotopes, group: FitGroup)
+    -> Result<th::Calibration, th::Error> {
+    th::calibrate(s, material, group, TransmissionInstrument::NoBroadening,
+                  300., 300., 2., &|_, _, _| false)
+}
+```
+
+## read
+
+```rust
+use nereids_analysis::{Param, thermometry as th};
+fn measure(run: &th::Spectrum, cal: &th::Calibration) -> Result<th::Reading, th::Error> {
+    let t = Param::Free { start: 400., lower: Some(150.), upper: Some(1000.) };
+    th::read(run, cal, t, &|_, _, _| false)
+}
+```
+
+## probes
+
+```rust
+fn ready(cal: &nereids_analysis::thermometry::Calibration) -> bool {
+    !cal.probes.is_empty()
+}
+```
+
+## Reading
+
+```rust
+fn report(r: &nereids_analysis::thermometry::Reading) {
+    println!("{} K {}", r.conversion.sample_k, r.note);
+}
+```
+
+## pixel_pitch_mm
+
+```rust
+fn set_pitch(g: &mut nereids_analysis::thermometry::GeometrySettings, pitch: f64, block: usize) {
+    g.pixel_pitch_mm = pitch * block as f64;
+}
+```
+
+## depth_mm
+
+```rust
+fn inspect(g: & nereids_analysis::thermometry::GeometrySettings) {
+    assert!(g.depth_mm > 0.);
+}
+```
+
+## energy_exponent
+
+```rust
+fn inspect(g: & nereids_analysis::thermometry::GeometrySettings) {
+    println!("{}", g.energy_exponent);
+}
+```
+
+## window_ev
+
+```rust
+fn inspect(g: & nereids_analysis::thermometry::GeometrySettings) {
+    assert!(g.window_ev.0 <= g.window_ev.1);
+}
+```
+
+## conversion
+
+```rust
+fn inspect(r: &nereids_analysis::thermometry::Reading) {
+    println!("{}", r.conversion.caution);
+}
+```
+
+## interval_k
+
+```rust
+fn inspect(r: &nereids_analysis::thermometry::Reading) {
+    if let Some((Some(lo), hi)) = r.interval_k { assert!(lo <= hi); }
+}
+```
+
+## error_k
+
+```rust
+fn inspect(r: &nereids_analysis::thermometry::Reading) {
+    if let Some(se) = r.error_k { assert!(se >= 0.); }
+}
+```
+
+## effective_errors_k
+
+```rust
+fn inspect(r: &nereids_analysis::thermometry::Reading) {
+    for (name, se) in &r.effective_errors_k { println!("{name} {se:?}"); }
+}
+```

@@ -303,6 +303,17 @@ impl AnalysisError {
         }
     }
 
+    pub fn explanation(&self) -> String {
+        let summary = self.summary();
+        let detail = self.detail();
+        if summary == detail {
+            return summary;
+        }
+        let first = summary.split_inclusive(". ").next().unwrap_or_default();
+        let reason = detail.strip_prefix(first).unwrap_or(&detail);
+        format!("{summary} {reason}")
+    }
+
     pub fn detail(&self) -> String {
         match self {
             Self::Convergence { message, .. } => message.clone(),

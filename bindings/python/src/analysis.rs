@@ -40,13 +40,7 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
         let summary = e.summary();
         let detail = e.detail();
-        let text = if summary == detail {
-            summary.clone()
-        } else {
-            let first = summary.split_inclusive(". ").next().unwrap_or_default();
-            let reason = detail.strip_prefix(first).unwrap_or(&detail);
-            format!("{summary} {reason}")
-        };
+        let text = e.explanation();
         let special = match &e {
             analysis::AnalysisError::Model { context, .. } => {
                 context.pre_origin_stop.map(|p| match p {
@@ -175,18 +169,21 @@ fn _defaults(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     d.set_item("moderator_grid", defaults::MODERATOR_GRID)?;
     d.set_item("table", defaults::TABLE_WIDTHS)?;
     d.set_item("gaussian", defaults::GAUSSIAN_WIDTHS)?;
+    d.set_item("image_input", defaults::IMAGE_INPUT)?;
+    d.set_item("counts_input", defaults::COUNTS_INPUT)?;
+    d.set_item("shape_input", defaults::SHAPE_INPUT)?;
+    d.set_item("block_input", defaults::BLOCK_INPUT)?;
     d.set_item("gaussian_input", defaults::GAUSSIAN_INPUT)?;
     d.set_item("moderator_input", defaults::MODERATOR_INPUT)?;
     d.set_item("detect_pixels", defaults::DETECT_PIXELS)?;
     d.set_item("calibration_note", analysis::CALIBRATION_NOTE)?;
     d.set_item("fitted", analysis::FITTED)?;
     d.set_item("unvisited", analysis::UNVISITED)?;
+    use analysis::{ROUNDOFF, SEARCH_STOP, STATIONARY, STATISTICAL, STEP_SIZE};
     let termination = PyDict::new(py);
-    termination.set_item(analysis::STATISTICAL, "statistical")?;
-    termination.set_item(analysis::STEP_SIZE, "step_size")?;
-    termination.set_item(analysis::STATIONARY, "stationary")?;
-    termination.set_item(analysis::ROUNDOFF, "roundoff")?;
-    termination.set_item(analysis::SEARCH_STOP, "roundoff")?;
+    for reason in [STATISTICAL, STEP_SIZE, STATIONARY, ROUNDOFF, SEARCH_STOP] {
+        termination.set_item(reason, analysis::termination_code(reason))?;
+    }
     d.set_item("roundoff_code", analysis::ROUNDOFF_CODE)?;
     d.set_item("termination", termination)?;
     d.set_item("regional", defaults::REGION_PARAMETERS)?;
