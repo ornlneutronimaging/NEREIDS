@@ -609,6 +609,14 @@ fn py_apply_resolution<'py>(
 }
 
 #[pyfunction]
+fn _resolution(py: Python<'_>, resolution: PyResolution) -> PyResult<Bound<'_, PyDict>> {
+    super::analysis::record(
+        py,
+        &nereids_analysis::calibration::save_resolution(&resolution.into()),
+    )
+}
+
+#[pyfunction]
 fn _sample_temperature<'py>(
     py: Python<'py>,
     effective_k: f64,
@@ -636,6 +644,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cross_sections, m)?)?;
     m.add_function(wrap_pyfunction!(beer_lambert, m)?)?;
     m.add_function(wrap_pyfunction!(_sample_temperature, m)?)?;
+    m.add_function(wrap_pyfunction!(_resolution, m)?)?;
     m.add_function(wrap_pyfunction!(doppler_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(resolution_broaden, m)?)?;
     m.add_function(wrap_pyfunction!(load_resolution, m)?)?;

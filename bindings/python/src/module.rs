@@ -6,7 +6,6 @@ mod physics;
 mod transmission;
 
 use core::{PyIsotopeGroup, PyResonanceData};
-use physics::PyResolution;
 use pyo3::prelude::*;
 
 #[pymodule]

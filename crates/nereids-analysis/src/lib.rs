@@ -1,6 +1,6 @@
 mod axis;
 mod background;
-pub use background::{DetectorBackground, detector_background};
+pub use background::{DetectorBackground, detector_background, detector_background_regions};
 pub mod calibration;
 mod correlations;
 pub use correlations::count_correlations;

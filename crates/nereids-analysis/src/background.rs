@@ -5,7 +5,10 @@ use std::f64::consts::PI;
 
 pub struct DetectorBackground {
     pub background_shapes: Vec<[Vec<f64>; 2]>,
+    /// Minimum number of empty locations over the series.
     pub empty_pixels: usize,
+    pub empty_counts: Vec<usize>,
+    pub strengths: Vec<f64>,
     pub strength: f64,
     pub standard_error: f64,
     pub level: Vec<f64>,
@@ -251,12 +254,46 @@ pub fn detector_background(
     exponent: f64,
     margin: (usize, usize),
 ) -> Result<DetectorBackground, AnalysisError> {
-    if pairs.is_empty() {
-        return Err(input("Supply at least one sample and open pair."));
+    detector_background_regions(
+        pairs,
+        &vec![(empty, region); pairs.len()],
+        pitch_mm,
+        depth_mm,
+        exponent,
+        margin,
+    )
+}
+
+/// Fit one detector strength with separate empty and foil regions per pair.
+pub fn detector_background_regions(
+    pairs: &[&Dataset],
+    regions: &[(&Array2<bool>, &Array2<bool>)],
+    pitch_mm: f64,
+    depth_mm: f64,
+    exponent: f64,
+    margin: (usize, usize),
+) -> Result<DetectorBackground, AnalysisError> {
+    if pairs.is_empty() || pairs.len() != regions.len() {
+        return Err(input(
+            "Supply at least one sample and open pair and one region per pair.",
+        ));
     }
     let fits = pairs
         .iter()
-        .map(|d| profile(d, empty, region, pitch_mm, depth_mm, exponent, margin))
+        .zip(regions)
+        .enumerate()
+        .map(|(i, (d, &(empty, region)))| {
+            if empty.dim() == region.dim() {
+                let overlap = empty.iter().zip(region).filter(|&(&a, &b)| a && b).count();
+                if overlap > 0 {
+                    return Err(input(&format!(
+                        "Pair {} has {overlap} locations in both masks.",
+                        i + 1
+                    )));
+                }
+            }
+            profile(d, empty, region, pitch_mm, depth_mm, exponent, margin)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let info = fits.iter().map(|p| p.info).sum::<f64>();
     let slope = fits.iter().map(|p| p.info * p.slope).sum::<f64>() / info;
@@ -266,6 +303,11 @@ pub fn detector_background(
     let mut degrees_of_freedom = 0;
     let mut level = Vec::new();
     let mut background_shapes = Vec::new();
+    let strengths = fits.iter().map(|p| p.slope.max(0.)).collect();
+    let empty_counts: Vec<_> = regions
+        .iter()
+        .map(|(m, _)| m.iter().filter(|&&v| v).count())
+        .collect();
     for mut p in fits {
         between += p.info * (p.slope - slope).powi(2);
         chi_square += p.chi_square + p.info * (p.slope - strength).powi(2);
@@ -301,7 +343,9 @@ pub fn detector_background(
     }
     Ok(DetectorBackground {
         background_shapes,
-        empty_pixels: empty.iter().filter(|&&v| v).count(),
+        empty_pixels: empty_counts.iter().copied().min().unwrap_or_default(),
+        empty_counts,
+        strengths,
         strength,
         standard_error,
         level,

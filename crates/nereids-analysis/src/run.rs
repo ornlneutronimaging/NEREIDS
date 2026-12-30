@@ -429,16 +429,25 @@ pub fn calibrate<'a, 'b>(
     progress: impl Into<RunControl<'a>>,
 ) -> Result<CalibrationReport, AnalysisError> {
     progress.into().checked(|run| {
-        calibrate_reference(dataset, selection, reference, settings, prior.into(), run)
+        calibrate_reference(
+            dataset,
+            selection,
+            reference,
+            settings,
+            prior.into(),
+            false,
+            run,
+        )
     })
 }
 
-fn calibrate_reference(
+pub(super) fn calibrate_reference(
     dataset: &Dataset,
     selection: &Selection,
     reference: &Isotopes,
     settings: &FitSettings,
     prior: calibration::Prior<'_>,
+    bounded: bool,
     RunControl { progress, stop }: RunControl<'_>,
 ) -> Result<CalibrationReport, AnalysisError> {
     check_estimator(dataset, settings, false)?;
@@ -472,7 +481,15 @@ fn calibrate_reference(
             );
             return Err(AnalysisError::Input(message.into()));
         };
-        group.density = Param::Fixed(value);
+        if !bounded || matches!(group.density, Param::Fixed(_)) {
+            group.density = Param::Fixed(value);
+        } else if group.density.start() != value
+            || !matches!(group.density, Param::Free { lower: Some(lo), upper: Some(hi), .. } if lo >= 0. && hi > lo)
+        {
+            return Err(AnalysisError::Input(
+                "Supply matching density starts and finite nonnegative bounds.".into(),
+            ));
+        }
     }
     if groups.iter().all(|group| group.density.start() == 0.) {
         return Err(AnalysisError::Input(
