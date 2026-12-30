@@ -1084,6 +1084,11 @@ source = "Ikeda and Carpenter, NIM A 239 (1985) 536: 3/alpha(E) + R/beta = 2.5 m
 kind = "closed-form"
 source = "A linear source spectrum with slope 0.005 per microsecond and mean moderator delay 3/1 + 0.25/0.25 = 4 microseconds gives 0.6 - 0.005 * 4 = 0.58."
 
+["tests/test_resolution.py::test_storage_fraction_restart"]
+tier = "slow"
+kind = "other-implementation"
+source = "Independent 5 ns midpoint integration of SLBW lines with an Erlang-3 pulse and exponential storage. For the 47 and 53 eV pair the generating fraction is 0.22. Each bin ratio is a ratio of affine functions of the fraction, monotone toward the generating ratio. For the 195 eV line generated at 0.049, all eleven conditional binomial scores are negative at 0.05. The first bin's mean exponential tail is 1.53213e-6 at 0.525 and 3.79384e-7 at 0.13."
+
 ["nereids-physics::resolution::tests::narrow_line_between_detector_samples"]
 kind = "closed-form"
 source = "Convolution of two exp(-x^2/W^2) Gaussians gives the quadrature width and amplitude W_line/W_combined."
@@ -1425,8 +1430,13 @@ kind = "closed-form"
 source = "A histogram with K bins has K+1 measured edges. Geometry is fixed in the counts likelihood. Zero Gaussian widths yield the identity and a zero prompt rate cannot normalize the Erlang density. Reference geometry and manual instrument parameters are mutually exclusive. Held Gaussian widths and tabulated reference energies survive reference calibration."
 
 ["tests/test_counts.py::test_fixed_transmission_normalization_and_pixel_errors"]
-kind = "closed-form"
-source = "With two billion open counts and sixteen excess sample counts, the relative normalization step is 8e-9 and the scaled score is about 2.53e-4. For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller."
+kind = "other-implementation"
+source = """
+With two billion open counts and sixteen excess sample counts, the relative normalization step is 8e-9 and the scaled score is about 2.53e-4. For T=1, fitted Anorm=S/(c O)=0.4, and both fitted means equal observations. A zero-count region has no transmission information. Means equal 100 plus each arm template times its known scale. Stopping at (1, 3) retains one pixel. Completion reports (3, 3) and callback exceptions propagate to the caller.
+Direct pixel-pair sum of delayed rates with an inverse-square kernel and replicated borders. Iterate the measured sample source around a 350 K SLBW counts prediction, then compare both arms, the fitted coefficient, the regional temperature and equivalent 8 by 8 block sums.
+Three noisy pairs share a strength of 0.32 with different foil dips and exposures. A seven-column NumPy least-squares fit gives the common slope and three levels and drifts. The excess residual sum over three separate fits has two degrees of freedom and scales the slope variance. Equal independent exposures with identical counts double the information.
+Each selected block contains 64 pixels. Two locations have zero open counts throughout the spectrum, while a third has only one zero bin. Calibration and fitting of the same reference use the same regional templates in the guide.
+Empty and region selections require unmasked boolean arrays. A constant empty ratio of 1.2 has no component along the detrended foil dip. Equal exposure-normalized arms have zero contrast. Fitting three coefficients requires at least four bins for a residual degree of freedom."""
 
 ["tests/test_counts.py::test_temperature_second_minimum"]
 kind = "consistency"
@@ -2119,7 +2129,7 @@ version = "SciPy 1.18.1, cubic BSpline design matrix and trust-region least_squa
 
 ["nereids-analysis::tests::detector_clock_and_selection"]
 kind = "closed-form"
-source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)). Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. For a 10 m flight path and zero delay the first three bins starting at −1, 0 and 10⁷/299792458 µs are omitted. The retained ratio of one half gives density ln(2). At 25 m a 0.005 µs delay moves the light front past the first edge at 0.086 µs. The geometric mean at 405 and 555 microseconds fixes the common normalization energy. Masking an endpoint in counts replay leaves the sloped prediction on retained bins unchanged."
+source = "E=(gamma-1)mc² at each measured time midpoint, with beta=L/(c(t-t0)). Two independent pixel means have standard error hypot(3,4)/2. Paired counts pool to 10 sample and 12 open with exposure ratio 2. The masked regional constant uses inverse-variance weights for summed (sample, open) pairs (12,10), (8,8), (0,9) at exposure ratio 2. For a 10 m flight path and zero delay the first three bins starting at −1, 0 and 10⁷/299792458 µs are omitted. The retained ratio of one half gives density ln(2). At 25 m a 0.005 µs delay moves the light front past the first edge at 0.086 µs. The geometric mean at 405 and 555 microseconds fixes the common normalization energy. Masking an endpoint in counts replay leaves the sloped prediction on retained bins unchanged. Dataset exclusions apply to every selection. The middle pixel in an eight-bin three-pixel image is one missing detector source whatever its sample counts."
 
 ["nereids-analysis::tests::defaults_and_quality"]
 kind = "consistency"
