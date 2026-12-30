@@ -21,6 +21,24 @@ fn thermal_part(t: f64, theta: f64, rule: &[(f64, f64)]) -> f64 {
     t * (1.5 * upper * sum)
 }
 
+/// Convert a Debye solid temperature to a free-gas effective temperature in kelvin.
+///
+/// Supply positive finite sample and Debye temperatures in kelvin.
+///
+/// # Errors
+/// Returns an error for invalid temperatures or if the quadrature cannot be built.
+pub fn effective_temperature(sample_k: f64, debye_k: f64) -> Result<f64, CrossSectionError> {
+    use CrossSectionError::InvalidData;
+    if !sample_k.is_finite() || sample_k <= 0. || !debye_k.is_finite() || debye_k <= 0. {
+        return Err(InvalidData(
+            "Supply positive finite sample and Debye temperatures.",
+        ));
+    }
+    let rule = crate::resolution::gauss_legendre(48)
+        .map_err(|_| InvalidData("cannot construct the Debye quadrature"))?;
+    Ok(0.375 * debye_k + thermal_part(sample_k, debye_k, &rule))
+}
+
 /// Infer the sample temperature of one Debye solid from a free-gas effective temperature.
 ///
 /// Supply both temperatures in kelvin and one (energy in eV, natural width

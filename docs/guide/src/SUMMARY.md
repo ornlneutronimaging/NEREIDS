@@ -3,6 +3,7 @@
 - [Introduction](./introduction.md)
 - [Installation](./installation.md)
 - [Quickstart: Python](./quickstart-python.md)
+- [Temperatures from a series of counts](./thermometry.md)
 - [Mapping isotopic areal densities](./isotopic-density-mapping.md)
 - [Analysis defaults](./defaults.md)
 - [Python API Reference](./python-api.md)
