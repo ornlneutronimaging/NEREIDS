@@ -4,7 +4,7 @@ Editing returned diagnostics does not change the spectra or calibration
 used for later readings.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -21,6 +21,7 @@ class Spectrum:
     flight_path_m: a.Param
     t0_us: a.Param
     window_ev: tuple
+    _run: object = field(default=None, repr=False, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class Calibration:
     lines: tuple
     probes: tuple
     note: str
+    _thermometer: object = field(default=None, repr=False, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -95,9 +97,8 @@ def spectra(pairs, *, block, pixel_pitch_mm, margin, depth_mm, energy_exponent,
     result = []
     for i, ((s, o), edges, shapes, handle) in enumerate(runs):
         dataset = a.Dataset.counts(s, o, edges, exposure_ratio=ratios[i], **geometry)
-        run = Spectrum(dataset, background, i, np.asarray(shapes), flight_path_m, t0_us, window_ev)
-        object.__setattr__(run, "_run", handle)
-        result.append(run)
+        result.append(Spectrum(dataset, background, i, np.asarray(shapes), flight_path_m,
+                               t0_us, window_ev, _run=handle))
     return result
 
 
@@ -118,9 +119,8 @@ def calibrate(reference, material, density, *, instrument, debye_k,
         list(a._isotopes(group)), a._json(fields), (debye_k, reference_k, reference_error_k))
     report = a.CalibrationReport(**report, detected_count=reference.data.detected_count,
                                  exposure_source=reference.data.exposure_source)
-    cal = Calibration(reference, report, group, debye_k, tuple(lines), tuple(probes), note)
-    object.__setattr__(cal, "_thermometer", handle)
-    return cal
+    return Calibration(reference, report, group, debye_k, tuple(lines), tuple(probes), note,
+                       _thermometer=handle)
 
 
 def read(run, calibration, *, temperature):

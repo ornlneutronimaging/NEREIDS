@@ -31,6 +31,9 @@ for run in runs:
     print(r.fit.statistic / r.fit.degrees_of_freedom)
 ```
 
+Each reading uses the geometry supplied to `spectra` and the material supplied
+to `calibrate`, even if you later edit the returned records.
+
 - Set `path` (m) and `origin` (µs) with `a.Param.free(start, lower, upper)`
   or `a.Param.fixed(value)`. Match the resolution file to the flight distance.
   Vary at least one geometry or pulse parameter.

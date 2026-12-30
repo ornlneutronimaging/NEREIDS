@@ -1,3 +1,4 @@
+from dataclasses import replace
 from functools import lru_cache
 from math import hypot
 
@@ -124,7 +125,7 @@ def test_thermometry(tmp_path):
     assert result.error_k == pytest.approx(np.diff(result.interval_k)[0] / 2)
     assert result.note == ""
     cal.report.statistic /= 2
-    repeated = _read(run, cal)
+    repeated = _read(replace(run), replace(cal))
     assert repeated.note == result.note and repeated.interval_k == result.interval_k
     assert repeated.sample_k == result.sample_k
     np.testing.assert_allclose(result.conversion.lines, [(e, .95, 55.) for e in LINES])
