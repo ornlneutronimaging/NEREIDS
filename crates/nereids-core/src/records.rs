@@ -198,7 +198,7 @@ pub struct FitReport {
     pub counts: Option<Arc<CountSpectra>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SensitivityError {
     pub effective_bins: Option<f64>,
     pub robust_se: Option<f64>,
@@ -206,7 +206,18 @@ pub struct SensitivityError {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DipTemperature {
+    pub bin: usize,
+    pub temperature_k: f64,
+    pub standard_error: f64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CountSensitivity {
+    #[serde(default)]
+    pub dip_temperatures: Vec<DipTemperature>,
+    #[serde(default)]
+    pub temperature_error_with_scatter: Option<f64>,
     pub note: String,
     pub bins: usize,
     pub pairs: [usize; 2],

@@ -1,6 +1,7 @@
 use crate::CountsError;
 use nereids_core::solver::FitControl;
 use nereids_physics::resolution::ResolutionError;
+pub(crate) mod dips;
 mod fallback;
 mod linear;
 mod trust;

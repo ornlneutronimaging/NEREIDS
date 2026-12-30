@@ -1437,6 +1437,11 @@ tier = "slow"
 kind = "consistency"
 source = "Six bins at 300 K check cancellation and the shared iteration limit during a retry. At level zero with fixed response, the first repeated iteration marks a retry. Both paths must improve at least one fit. With density and normalization fixed, 2000 K gives deviance below 0.001 on level one. With a free storage fraction the 300 K spectrum improves by over 6800, while the two starts at 8 K differ by less than one deviance unit."
 
+["tests/test_dip_temperatures.py::test_dip_temperatures"]
+tier = "slow"
+kind = "other-implementation"
+source = "Three synthetic SLBW lines at 285, 300 and 315 K. Independent dense SVD of the conditional binomial design with finite difference slopes, plus a 300 K control with an omitted additive Gaussian background."
+
 ["tests/test_counts.py::test_joint_density_temperature_coverage"]
 tier = "slow"
 kind = "other-implementation"

@@ -639,13 +639,13 @@ pub(crate) fn fit_reference(
         start = fit.parameters;
         model = fine;
     };
-    let mut sensitivity =
-        matches!(output, Some(Output::Spectrum)).then(|| sensitivity::estimate(data, &model, &fit));
+    let fitted = model.prepare(&fit.parameters)?;
+    let mut sensitivity = matches!(output, Some(Output::Spectrum))
+        .then(|| sensitivity::estimate(data, &model, &fit, &fitted));
     let mut result = reference.calibration(&fit.parameters)?;
     let indices: Vec<_> = (0..model.geometry.len())
         .filter(|&i| model.geometry[i].free())
         .collect();
-    let fitted = model.prepare(&fit.parameters)?;
     for i in 0..model.geometry.len() {
         if reference.variance(i) {
             fit.parameters[i] = fit.parameters[i].sqrt();

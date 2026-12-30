@@ -391,6 +391,28 @@ example with a 15-bin line and independent counts, roughly 92% of estimates
 fell within two robust errors of the truth, compared with 95% for two
 Poisson errors.
 
+For a counts spectrum with free temperature, read
+`s = report.counts.sensitivity` and `s.temperature_error_with_scatter` (K).
+The estimate and its Poisson error stay unchanged. This extra error is
+conditional on the supplied calibration, background templates and cross sections.
+Maps and transmission fits are unchanged.
+
+Each entry in `s.dip_temperatures` gives the zero-based detector `bin` of a
+fitted minimum, `temperature_k` and `standard_error` (K). Maxima separate
+dips. One linear step at the common solution lets temperatures differ while
+sharing nuisance parameters. Large shifts can be unreliable. Count errors
+use the common robust-to-Poisson SE ratio when available and above one.
+A dip needs enough information to distinguish the common temperature from
+zero by one such error with other parameters held. Saturated cores can
+still have informative wings. With fewer than two usable dips or a singular
+system the extra error is `None` and the list is empty.
+
+The check weights dips by squared influence on the common reading and
+subtracts expected scatter including shared covariance. It propagates
+excess scatter as independent dip offsets of equal variance. Read `s.note`
+for disagreement. Two dips give only one contrast, so the error is very
+uncertain. Even perfect agreement cannot reveal a bias shared by all dips.
+
 `report.counts.sensitivity` counts supported bins and pairs one and two
 bins apart. A selected bin needs an observed count or a positive fitted
 mean in at least one arm. Gaps keep their original positions. The two

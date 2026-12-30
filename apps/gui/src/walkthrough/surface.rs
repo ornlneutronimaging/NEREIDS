@@ -643,17 +643,13 @@ pub(crate) fn fit_text(mut s: crate::state::AppState) {
         let e = &mut report.estimates[0];
         e.value = 0.000321;
         e.standard_error = Some(0.0000012);
-        let mut targets = vec![
-            nereids_analysis::SensitivityError {
-                effective_bins: None,
-                robust_se: None,
-                reason: None,
-            };
-            report.estimates.len()
-        ];
+        let mut targets =
+            vec![nereids_analysis::SensitivityError::default(); report.estimates.len()];
         targets[0].effective_bins = Some(bins);
         targets[0].robust_se = robust;
         counts.sensitivity = Some(nereids_analysis::CountSensitivity {
+            dip_temperatures: vec![],
+            temperature_error_with_scatter: None,
             bins: 16,
             pairs: [1, 1],
             note: "Uncertainties".into(),
