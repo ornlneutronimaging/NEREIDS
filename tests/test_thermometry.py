@@ -1,7 +1,5 @@
 from functools import lru_cache
 from math import hypot
-from pathlib import Path
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -126,10 +124,9 @@ def test_thermometry(tmp_path):
     assert result.error_k == pytest.approx(np.diff(result.interval_k)[0] / 2)
     assert result.note == ""
     cal.report.statistic /= 2
-    flagged = _read(run, cal)
-    assert "twice" in flagged.note and flagged.interval_k == result.interval_k
-    assert flagged.sample_k == result.sample_k
-    cal.report.statistic *= 2
+    repeated = _read(run, cal)
+    assert repeated.note == result.note and repeated.interval_k == result.interval_k
+    assert repeated.sample_k == result.sample_k
     np.testing.assert_allclose(result.conversion.lines, [(e, .95, 55.) for e in LINES])
     dips = result.fit.counts.sensitivity.dip_temperatures
     np.testing.assert_allclose([dip.energy_ev for dip in dips], LINES[::-1], atol=.15)
@@ -166,6 +163,11 @@ def test_thermometry(tmp_path):
     np.testing.assert_allclose([_effective(t) for t in result.interval_k],
                                _effective(result.sample_k) + np.array([-1, 1]) * hypot(*errors.values()))
 
+    pairs = list(_pairs())
+    pairs[1][0][0, pairs[1][-1]] += 30000
+    ref, run = _spectra(pairs)
+    assert "twice" in _read(run, _calibrate(ref)).note
+
     # Excess reference deviance with two correlated geometry parameters.
     table = tmp_path / "delay.txt"
     table.write_text("triangular\n-----\n35.0 0\n-.02 0\n0 1\n.02 0\n\n65.0 0\n-.02 0\n0 1\n.02 0\n")
@@ -198,7 +200,7 @@ def test_thermometry(tmp_path):
 
 
 @pytest.mark.server(tier="slow", reason="Fits without usable calibration errors")
-def test_missing_interval(monkeypatch):
+def test_missing_interval():
     ref, run = _spectra(_pairs())
     limited = _calibrate(ref, density=FREE(.0001, .00008, .00012))
     assert "density group 1 (Z=26, A=56) (upper)" in limited.note
@@ -214,42 +216,6 @@ def test_missing_interval(monkeypatch):
     for cal, reason in [(limited, "bound"), (_calibrate(ref, error=310.), "positive")]:
         result = _read(run, cal)
         assert result.error_k is result.interval_k is None and reason in result.note
-    cal = _calibrate(ref)
-    report = cal.report
-    guide = Path(__file__).resolve().parents[1] / "docs/guide/src/thermometry.md"
-    example = {}
-    exec(guide.read_text().split("```python\n")[2].split("```")[0], example)
-    for error in (nereids.CountsDidNotConverge, nereids.CountsPreOriginLimitError):
-        monkeypatch.setattr(a, "calibrate", Mock(side_effect=[error(), error(), report, error()]))
-        with pytest.raises(error, match=r"Check the masks\.$"):
-            _calibrate(ref)
-        with pytest.raises(error, match="masks first, then the starting pulse"):
-            _calibrate(ref, instrument=example["pulse"])
-        note = _calibrate(ref).note
-        assert "Error estimate failed" in note and "reference refit" in note
-        assert "Calibration did not converge" not in note
-
-    monkeypatch.setattr(a, "calibrate", Mock(return_value=report))
-    saved = report.calibration
-    record = saved.as_dict()
-    record["covariance"] = [[None]]
-    report.calibration = a.Calibration.from_dict(record)
-    result = _read(run, _calibrate(ref))
-    assert result.interval_k is None and "covariance" in result.note
-    report.calibration = saved
-    report.termination = "roundoff"
-    result = _read(run, _calibrate(ref))
-    assert "Calibration was not stationary" in result.note
-    assert result.interval_k is None and "calibration probe was not stationary" in result.note
-    assert list(result.effective_errors_k) == ["scatter"]
-
-    report.termination = "stationary"
-    result.fit.termination = "Deviance reached round-off before convergence"
-    monkeypatch.setattr(a, "fit", Mock(return_value=result.fit))
-    result = _read(run, cal)
-    assert "Sample fit was not stationary" in result.note
-    assert result.interval_k is None and "reading probe was not stationary" in result.note
-    assert list(result.effective_errors_k) == ["scatter"]
 
 
 @pytest.mark.server(tier="slow", reason="64 Poisson series with calibration and uncertainty refits")

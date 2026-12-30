@@ -617,23 +617,6 @@ fn _resolution(py: Python<'_>, resolution: PyResolution) -> PyResult<Bound<'_, P
 }
 
 #[pyfunction]
-fn _effective_temperature(sample_k: f64, debye_k: f64) -> PyResult<f64> {
-    doppler::effective_temperature(sample_k, debye_k)
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
-}
-
-#[pyfunction]
-fn _resolved_poles(data: &PyResonanceData) -> PyResult<Vec<(f64, f64, f64)>> {
-    let lines = nereids_physics::xs::CrossSectionPlan::new(&data.inner)
-        .and_then(|plan| plan.resolved_poles())
-        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
-    Ok(lines
-        .into_iter()
-        .map(|(energy, width)| (energy, width, data.inner.awr))
-        .collect())
-}
-
-#[pyfunction]
 fn _sample_temperature<'py>(
     py: Python<'py>,
     effective_k: f64,
@@ -643,6 +626,16 @@ fn _sample_temperature<'py>(
     let value: doppler::SampleTemperature =
         doppler::sample_temperature(effective_k, debye_k, &lines)
             .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    temperature_record(py, effective_k, debye_k, lines, value)
+}
+
+pub(super) fn temperature_record<'py>(
+    py: Python<'py>,
+    effective_k: f64,
+    debye_k: f64,
+    lines: Vec<(f64, f64, f64)>,
+    value: doppler::SampleTemperature,
+) -> PyResult<Bound<'py, PyDict>> {
     let out = PyDict::new(py);
     out.set_item("effective_k", effective_k)?;
     out.set_item("debye_k", debye_k)?;
@@ -660,8 +653,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyIkedaCarpenter>()?;
     m.add_function(wrap_pyfunction!(cross_sections, m)?)?;
     m.add_function(wrap_pyfunction!(beer_lambert, m)?)?;
-    m.add_function(wrap_pyfunction!(_effective_temperature, m)?)?;
-    m.add_function(wrap_pyfunction!(_resolved_poles, m)?)?;
     m.add_function(wrap_pyfunction!(_sample_temperature, m)?)?;
     m.add_function(wrap_pyfunction!(_resolution, m)?)?;
     m.add_function(wrap_pyfunction!(doppler_broaden, m)?)?;
