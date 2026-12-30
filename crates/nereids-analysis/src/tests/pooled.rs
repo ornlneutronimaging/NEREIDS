@@ -161,6 +161,33 @@ pub(super) fn check(isotopes: &Isotopes, mut settings: FitSettings) {
         assert_eq!(regional.fit.unwrap().region_warning.is_some(), two);
         assert_eq!(map.region_warning.is_some(), two);
     }
+    background_mask(data);
+}
+
+fn background_mask(mut data: Dataset) {
+    data.axis.values = (100..=108).map(f64::from).collect();
+    data.geometry.time_zero_us = Some(2.);
+    let empty = ndarray::arr2(&[[true, true, false]]);
+    let region = !&empty;
+    for middle in [996., 1004.] {
+        let open = Array3::from_elem((8, 1, 3), 1000.);
+        let mut sample = open.clone();
+        sample[[4, 0, 0]] = 998.;
+        sample[[4, 0, 1]] = middle;
+        sample[[4, 0, 2]] = 500.;
+        data.measurement = Measurement::Counts {
+            sample: sample.into(),
+            open_beam: open.into(),
+            exposure: Exposure::Override(1.),
+        };
+        let fit = |d: &Dataset| detector_background(&[d], &empty, &region, 1., 4., 0.25, (0, 0));
+        data.pixel_mask = None;
+        assert_eq!(fit(&data).unwrap().empty_pixels, 2);
+        data.pixel_mask = Some(ndarray::arr2(&[[false, true, false]]));
+        assert!(
+            matches!(fit(&data), Err(AnalysisError::Input(e)) if e.to_string().contains("1 masked"))
+        );
+    }
 }
 
 pub(super) fn light_time(d: &Dataset, isotopes: &Isotopes, t: &FitSettings, c: &FitSettings) {

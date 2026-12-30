@@ -1,4 +1,5 @@
 mod analysis;
+mod background;
 mod core;
 mod io;
 mod physics;
@@ -10,6 +11,7 @@ use pyo3::prelude::*;
 
 #[pymodule]
 fn nereids(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(background::_detector_background, m)?)?;
     core::register(m)?;
     physics::register(m)?;
     io::register(m)?;
