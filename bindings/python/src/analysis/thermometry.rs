@@ -205,7 +205,7 @@ impl Thermometer {
             status,
             m.complete,
             m.spread_between_squares_k,
-            m.median_counting_error_k,
+            m.rms_counting_error_k,
             m.ratio,
         )
             .into_py_any(py)

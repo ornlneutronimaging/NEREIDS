@@ -238,10 +238,10 @@ def test_series_coverage():
 def test_temperature_map():
     pairs = []
     for col, k in enumerate((300., 550.)):
-        beam = np.full((len(EDGES) - 1, 5, 7), 1e6)
-        beam[:, :, 4:] *= np.linspace(.4, .9, len(beam))[:, None, None]
-        foil = np.zeros((5, 7), bool)
-        foil[2:4, 2 * col:2 * col + 4] = True
+        beam = np.full((len(EDGES) - 1, 5, 9), 1e6)
+        beam[:, :, 6:] *= np.linspace(.4, .9, len(beam))[:, None, None]
+        foil = np.zeros((5, 9), bool)
+        foil[2:4, 2 * col:2 * col + 6] = True
         foil[4, 4] = True
         sample, _, _ = _illuminate(k, beam, foil)
         pairs.append((np.rint(sample), np.rint(beam), EDGES, EDGES, RATIO, ~foil, foil))
@@ -270,8 +270,8 @@ def test_temperature_map():
 
     result = measure()
     assert result.complete
-    valid = np.zeros((3, 4), bool)
-    valid[1, 1:3] = True
+    valid = np.zeros((3, 5), bool)
+    valid[1, 1:4] = True
     np.testing.assert_equal(result.status, np.where(valid, "stationary", "masked"))
     assert np.isnan(result.sample_k[~valid]).all()
     np.testing.assert_allclose(result.sample_k[valid], 550., atol=.05)
@@ -294,15 +294,19 @@ def test_temperature_map():
         scatter = fit.counts.sensitivity.temperature_error_with_scatter
         assert result.scatter_error_k[key] == pytest.approx(scatter * slope)
     spread = result.sample_k[valid].std(ddof=1)
-    median = np.median(result.counting_error_k[valid])
+    errors = result.counting_error_k[valid]
+    rms = np.sqrt(np.mean(errors**2))
+    assert np.median(errors) != pytest.approx(errors.mean())
+    assert rms != pytest.approx(errors.mean())
+    assert rms != pytest.approx(np.median(errors))
     assert result.spread_between_squares_k == pytest.approx(spread)
-    assert result.median_counting_error_k == pytest.approx(median)
-    assert result.ratio == pytest.approx(spread / median)
+    assert result.rms_counting_error_k == pytest.approx(rms)
+    assert result.ratio == pytest.approx(spread / rms)
 
     partial = measure(progress=lambda done, total, statistic: done == 1)
     assert not partial.complete and partial.status[1, 2] == "unvisited"
     assert partial.spread_between_squares_k is None and partial.ratio is None
-    assert partial.median_counting_error_k == result.counting_error_k[1, 1]
+    assert partial.rms_counting_error_k == result.counting_error_k[1, 1]
     masked = measure(side=4)
     assert masked.complete and (masked.status == "masked").all()
-    assert masked.status.shape == (2, 2) and masked.median_counting_error_k is None
+    assert masked.status.shape == (2, 3) and masked.rms_counting_error_k is None

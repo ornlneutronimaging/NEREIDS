@@ -2253,4 +2253,4 @@ source = "Independent Poisson draws from the directly integrated series. For nom
 ["tests/test_thermometry.py::test_temperature_map"]
 tier = "slow"
 kind = "other-implementation"
-source = "Direct delayed return for a 550 K foil over two distinct open spectra, independent single-mask projections and fits with the pooled strength, the slope of the forward Debye integral, and NumPy sample standard deviation and median. Only full squares within the original foil are eligible. A cancelled fit retains its visited prefix."
+source = "Direct delayed return for a 550 K foil over two distinct open spectra, independent single-mask projections and fits with the pooled strength, the slope of the forward Debye integral, and NumPy sample standard deviation and RMS counting error. Three squares with unequal counting errors distinguish the RMS from the mean and median. Only full squares within the original foil are eligible. A cancelled fit retains its visited prefix."

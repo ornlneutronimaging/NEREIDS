@@ -156,7 +156,7 @@ class TemperatureMap:
     status: np.ndarray
     complete: bool
     spread_between_squares_k: float | None
-    median_counting_error_k: float | None
+    rms_counting_error_k: float | None
     ratio: float | None
 
 

@@ -68,7 +68,7 @@ the detector origin. Only complete squares entirely inside the foil are fitted.
 ```python
 m = th.map(runs[0], pairs[1], cal, block=b, side=4,
            temperature=a.Param.free(start_k, lower_k, upper_k))
-print(m.spread_between_squares_k, m.median_counting_error_k, m.ratio)
+print(m.spread_between_squares_k, m.rms_counting_error_k, m.ratio)
 print(m.whole.effective_errors_k, m.whole.note)
 ```
 
@@ -78,12 +78,19 @@ The two local errors use the slope of the Debye conversion. The second
 includes excess dip disagreement when available. The whole-foil reading
 `whole` supplies the shared calibration, reference and strength errors once.
 
-Spread between squares is the sample standard deviation of stationary
-temperatures. The ratio divides this spread by the median counting error
-of the same squares. An undefined summary is `None`.
-A spread larger than the counting error can reflect a real temperature
-gradient or model error that varies with position. On one tantalum foil
-the spread was two to four times the counting error with no resolved gradient.
+Spread between squares is the sample standard deviation of their temperatures.
+The ratio divides this spread by the root mean square (RMS) of their counting
+errors. For independent, equally hot squares, the mean squared counting error
+is the expected sample variance, even when errors differ. The summaries omit
+masked, failed and unvisited squares. An undefined summary is `None`.
+
+For `n` such squares with similar errors, the ratio fluctuates around 1 by
+about `1/sqrt(2(n-1))` from chance alone. The ratio cannot locate a gradient,
+so compare separate readings for the two halves of the foil.
+
+Excess spread can reflect a real temperature gradient or model error that
+varies with position. On one tantalum foil the spread was two to four times
+the median of the individual counting errors with no resolved gradient.
 
 Check `status` for `stationary`, `masked`, `unvisited` or a failure message.
 Unavailable array values are NaN. Return true from `progress(done, total, statistic)`

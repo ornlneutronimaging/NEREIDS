@@ -22,29 +22,31 @@ pub struct TemperatureMap {
     pub complete: bool,
     /// Sample standard deviation over stationary squares with counting errors.
     pub spread_between_squares_k: Option<f64>,
-    pub median_counting_error_k: Option<f64>,
+    /// Root mean square counting error over the same squares.
+    pub rms_counting_error_k: Option<f64>,
     pub ratio: Option<f64>,
 }
 
 impl TemperatureMap {
     fn summarize(&mut self) {
-        let finite = |x: &Array2<f64>| {
-            x.iter()
-                .copied()
-                .filter(|v| v.is_finite())
-                .collect::<Vec<_>>()
-        };
-        let mut errors = finite(&self.counting_error_k);
-        errors.sort_by(f64::total_cmp);
-        let n = errors.len();
-        if n > 0 {
-            let median = errors[n / 2].midpoint(errors[(n - 1) / 2]);
-            self.median_counting_error_k = Some(median);
-            if n > 1 {
-                let spread = Array1::from(finite(&self.sample_k)).std(1.);
-                self.spread_between_squares_k = Some(spread);
-                self.ratio = (median > 0.).then(|| spread / median);
+        let mut temperatures = Vec::new();
+        let mut norm = 0_f64;
+        for (&sample, &error) in self.sample_k.iter().zip(&self.counting_error_k) {
+            if sample.is_finite() && error.is_finite() {
+                temperatures.push(sample);
+                norm = norm.hypot(error);
             }
+        }
+        let n = temperatures.len();
+        if n == 0 {
+            return;
+        }
+        let rms = norm / (n as f64).sqrt();
+        self.rms_counting_error_k = Some(rms);
+        if n > 1 {
+            let spread = Array1::from(temperatures).std(1.);
+            self.spread_between_squares_k = Some(spread);
+            self.ratio = (rms > 0.).then(|| spread / rms);
         }
     }
 }
@@ -133,7 +135,7 @@ pub fn map<'a>(
         status,
         complete: false,
         spread_between_squares_k: None,
-        median_counting_error_k: None,
+        rms_counting_error_k: None,
         ratio: None,
     };
     let instrument = calibration::load(cal.report.calibration.clone())?;
