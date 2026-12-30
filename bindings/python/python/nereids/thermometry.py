@@ -7,6 +7,7 @@ import numpy as np
 
 from . import analysis as a
 from . import nereids as _native
+from .solver_errors import CountsDidNotConverge, CountsPreOriginLimitError
 
 
 @dataclass(frozen=True)
@@ -132,9 +133,17 @@ def _shift(calibration, step):
     return a.Calibration.from_dict(record)
 
 
-def _probes(report, background, solve, reference_k, error):
+def _check_bounds(report, label):
     if report.bound_parameters:
-        raise ValueError("Calibration at a bound on " + ", ".join(report.bound_parameters))
+        cal = report.calibration
+        bounds = dict(zip(cal.covariance_roles, cal.active_bounds, strict=True))
+        bounds.update((d.name, d.bound.lower()) for d in report.reference_densities)
+        names = [f"{name} ({bounds[name]})" if name in bounds else name for name in report.bound_parameters]
+        raise ValueError(f"{label} at a bound on " + ", ".join(names))
+
+
+def _probes(report, background, solve, reference_k, error):
+    _check_bounds(report, "Calibration")
     cal = report.calibration
     cov = np.asarray(cal.covariance, dtype=float)
     if not cov.size or not np.isfinite(cov).all():
@@ -154,8 +163,9 @@ def _probes(report, background, solve, reference_k, error):
         for sign in (-1, 1):
             scale = 1. + sign * ds
             shifted = solve(reference_k + sign * dt, scale)
-            if shifted.bound_parameters:
-                raise ValueError(f"{name} probe at a bound on " + ", ".join(shifted.bound_parameters))
+            _check_bounds(shifted, f"{name} probe")
+            if shifted.termination != "stationary":
+                raise ValueError(f"The {name} calibration probe was not stationary ({shifted.termination}).")
             pair.append((shifted.calibration, scale))
         yield name, pair
 
@@ -185,7 +195,17 @@ def calibrate(reference, material, density, *, instrument, debye_k,
     def solve(t, scale):
         settings.reference.temperature_k = _native._effective_temperature(t, debye_k)
         settings.background_shapes = reference.shapes * scale
-        return a.calibrate(data, pixel, group, settings)
+        try:
+            return a.calibrate(data, pixel, group, settings)
+        except (CountsDidNotConverge, CountsPreOriginLimitError) as exc:
+            if getattr(exc, "cancelled", False):
+                raise
+            reason = "Calibration did not converge."
+            if isinstance(exc, CountsPreOriginLimitError) or getattr(exc, "omission_limit_reached", False):
+                reason = "Calibration reached the pre-origin limit."
+            exc.message = exc.summary = exc.detail = f"{reason} Check the masks first, then the starting pulse."
+            exc.args = (exc.message,)
+            raise exc from None
 
     a.sample_temperature(_native._effective_temperature(reference_k, debye_k), debye_k, lines)
     report = solve(reference_k, 1.)
@@ -197,7 +217,9 @@ def calibrate(reference, material, density, *, instrument, debye_k,
     return Calibration(reference, report, group, debye_k, lines, probes, note)
 
 
-def _temperature(fit):
+def _temperature(fit, probe=None):
+    if probe and fit.termination_code != "stationary":
+        raise ValueError(f"The {probe} reading probe was not stationary ({fit.termination_code}).")
     estimate = next(e for e in fit.estimates if e.name == "temperature")
     limits = [e.name for e in fit.estimates if e.bound in ("Lower", "Upper")]
     if limits or estimate.standard_error is None:
@@ -244,7 +266,7 @@ def read(run, calibration, *, temperature):
     if not note:
         try:
             for name, pair in calibration.probes:
-                low, high = (_temperature(solve(*probe)) for probe in pair)
+                low, high = (_temperature(solve(*probe), name) for probe in pair)
                 errors[name] = hypot(errors[name], (high - low) / 2)
             width = hypot(*errors.values())
             lower = t - width
@@ -257,4 +279,8 @@ def read(run, calibration, *, temperature):
             note = f"No combined interval. {exc}"
     if interval is None:
         errors = dict(scatter=scatter)
+    ref = calibration.report
+    if (fit.degrees_of_freedom and ref.degrees_of_freedom and
+            fit.statistic / fit.degrees_of_freedom > 2 * ref.statistic / ref.degrees_of_freedom):
+        note += " Run deviance per degree of freedom exceeds twice the reference's. Check the masks and setup."
     return Reading(sample.sample_k, error, interval, note.strip(), fit, sample, errors)

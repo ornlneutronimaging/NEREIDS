@@ -73,7 +73,7 @@ def _read(run, cal):
     return th.read(run, cal, temperature=FREE(400., 150., 1000.))
 
 
-def test_detector_pairs():
+def _detector_pairs():
     pairs = list(_pairs())
     ref, run = _spectra(pairs)
     assert ref.background.strength == pytest.approx(STRENGTH, abs=1e-4)
@@ -104,17 +104,23 @@ def test_detector_pairs():
     ]:
         with pytest.raises(a.AnalysisError, match=reason):
             _spectra([(sample, beam, EDGES, EDGES, RATIO, empty, foil)])
+    return ref, run
 
 
 @pytest.mark.server(tier="slow", reason="Paired recalibrations and fits for each uncertainty source")
 def test_thermometry(tmp_path):
-    ref, run = _spectra(_pairs())
+    ref, run = _detector_pairs()
     cal = _calibrate(ref)
     result = _read(run, cal)
     assert result.sample_k == pytest.approx(550., abs=.02)
     assert result.interval_k[0] < 550. < result.interval_k[1]
     assert result.error_k == pytest.approx(np.diff(result.interval_k)[0] / 2)
     assert result.note == ""
+    cal.report.statistic /= 2
+    flagged = _read(run, cal)
+    assert "twice" in flagged.note and flagged.interval_k == result.interval_k
+    assert flagged.sample_k == result.sample_k
+    cal.report.statistic *= 2
     np.testing.assert_allclose(result.conversion.lines, [(e, .95, 55.) for e in LINES])
     dips = result.fit.counts.sensitivity.dip_temperatures
     np.testing.assert_allclose([dip.energy_ev for dip in dips], LINES[::-1], atol=.15)
@@ -186,6 +192,10 @@ def test_thermometry(tmp_path):
 def test_missing_interval(monkeypatch):
     ref, run = _spectra(_pairs())
     limited = _calibrate(ref, density=FREE(.0001, .00008, .00012))
+    assert "density group 1 (Z=26, A=56) (upper)" in limited.note
+    early, _ = th.spectra(_pairs(), block=1, window_ev=WINDOW,
+                          **dict(GEO, t0_us=FREE(1.975, 1.95, 1.99)), **MODEL)
+    assert "time origin (upper)" in _calibrate(early).note
     with pytest.raises(a.AnalysisError, match="same spectra"):
         _read(_spectra(_pairs())[1], limited)
     with pytest.raises(a.AnalysisError, match="another pair"):
@@ -210,6 +220,35 @@ def test_missing_interval(monkeypatch):
     monkeypatch.setattr(a, "calibrate", incomplete)
     result = _read(run, _calibrate(ref))
     assert result.interval_k is None and "covariance" in result.note
+
+    for error in (nereids.CountsDidNotConverge, nereids.CountsPreOriginLimitError):
+        def stop(*args):
+            raise error("Change the iteration limit.")
+        monkeypatch.setattr(a, "calibrate", stop)
+        with pytest.raises(error, match="masks first, then the starting pulse"):
+            _calibrate(ref)
+
+    def rounded(*args):
+        report = calibrate(*args)
+        report.termination = "roundoff"
+        return report
+
+    monkeypatch.setattr(a, "calibrate", rounded)
+    result = _read(run, _calibrate(ref))
+    assert result.interval_k is None and "calibration probe was not stationary" in result.note
+    assert list(result.effective_errors_k) == ["scatter"]
+    monkeypatch.setattr(a, "calibrate", calibrate)
+    fit = a.fit
+
+    def roundoff(*args, **kwargs):
+        report = fit(*args, **kwargs)
+        report.termination = "Deviance reached round-off before convergence"
+        return report
+
+    monkeypatch.setattr(a, "fit", roundoff)
+    result = _read(run, _calibrate(ref))
+    assert result.interval_k is None and "reading probe was not stationary" in result.note
+    assert list(result.effective_errors_k) == ["scatter"]
 
 
 @pytest.mark.server(tier="slow", reason="64 Poisson series with calibration and uncertainty refits")

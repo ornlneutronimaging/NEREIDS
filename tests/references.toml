@@ -2232,19 +2232,15 @@ tier = "slow"
 kind = "other-implementation"
 source = "The independent SciPy integration in crates/nereids-counts/src/model_tests/generate.py gives detector_counts.csv at density 0.00015 and zero time origin. Fitting density removes one residual degree of freedom and constraining it below the generated density activates the upper bound. Quadrupling both Poisson arms quadruples Fisher information and halves the density standard error."
 
-["tests/test_thermometry.py::test_detector_pairs"]
-kind = "other-implementation"
-source = "Direct delayed inverse-square sum over sources and edge extensions in _detector_background._return. Summing the same counts in square blocks preserves the foil spectrum. Both arms need the same edges and detector source support."
-
 ["tests/test_thermometry.py::test_thermometry"]
 tier = "slow"
 kind = "other-implementation"
-source = "Gauss-Legendre integration of the Debye coth integral and the detector bins, Gauss-Hermite integration of free-gas SLBW profiles, direct delayed return and explicit paired fits with each input shifted separately."
+source = "Gauss-Legendre integration of the Debye coth integral and the detector bins, Gauss-Hermite integration of free-gas SLBW profiles, direct delayed inverse-square return with replicated edges, and explicit paired fits with each input shifted separately. Summing the same counts in square blocks preserves the foil spectrum. The twice-reference diagnostic leaves readings and intervals unchanged."
 
 ["tests/test_thermometry.py::test_missing_interval"]
 tier = "slow"
 kind = "closed-form"
-source = "One dip supplies no independent temperature contrast. A binding constraint, absent covariance or invalid probe leaves no two-sided calibration error."
+source = "One dip supplies no independent temperature contrast. The generated density and time origin exceed the imposed upper limits. A binding constraint, missing covariance or a probe without stationary convergence leaves no two-sided calibration error."
 
 ["tests/test_thermometry.py::test_series_coverage"]
 tier = "slow"
