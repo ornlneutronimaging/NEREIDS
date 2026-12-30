@@ -226,6 +226,10 @@ def check_reference(tool, args, config, iron, expected):
 
 
 def check_library(root, iron):
+    with pytest.raises(ValueError, match=r"Ag-108 .*JENDL-5.*ENDF/B-VIII.1"):
+        server.load_endf("Ag-108")
+    with pytest.raises(ValueError, match=r"Ag-108 .*JENDL-5.*ENDF/B-VIII.1"):
+        workflow._components({}, ["Ag-108"], root)
     fe = workflow._components({}, [iron], root)[0]["isotopes"][0][0]
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(server._registry, "Fe-56", fe)

@@ -774,7 +774,7 @@ def test_counts_bindings_receive_numpy(monkeypatch, tmp_path):
     fixture = tmp_path / "single-pixel.h5"
     fixture.write_bytes((root / "apps/gui/tests/data/single-pixel.h5").read_bytes())
     project = analysis._native._project_inputs(str(fixture))
-    assert project["endf_library"] == "ENDF/B-VIII.1"
+    assert project["endf_library"] == "JENDL-5"
     with h5py.File(fixture, "r+") as f:
         f["config"].attrs["endf_library"] = "misspelled"
     with pytest.raises(ValueError, match="Unknown library.*misspelled"):

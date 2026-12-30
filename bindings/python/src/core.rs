@@ -243,7 +243,7 @@ impl PyIsotopeGroup {
     /// Raises ConnectionError for an unavailable service, OSError for cache access, and ValueError for an invalid isotope or evaluation.
     ///
     /// # Arguments
-    /// - `library` — ENDF library name (default "endf8.1").
+    /// - `library` — ENDF library name (default "jendl5").
     #[pyo3(signature = (library=None))]
     fn load_endf(&mut self, py: Python<'_>, library: Option<&str>) -> PyResult<()> {
         let lib = parse_library_name(library)?;
@@ -398,8 +398,8 @@ fn energy_to_tof(energy_ev: f64, flight_path_m: f64) -> PyResult<f64> {
 /// # Arguments
 ///     z: Atomic number (e.g. 92 for uranium).
 ///     a: Mass number (e.g. 238).
-/// - `library` — ENDF library name. One of "endf8.0", "endf8.1" (default),
-///              "jeff3.3", "jendl5", "tendl2023", "cendl3.2".
+/// - `library` — ENDF library name. One of "endf8.0", "endf8.1",
+///              "jeff3.3", "jendl5" (default), "tendl2023", "cendl3.2".
 /// - `mat` — ENDF material number. The library table supplies the default.
 ///
 /// # Returns

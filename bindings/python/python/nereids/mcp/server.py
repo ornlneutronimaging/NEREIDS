@@ -198,7 +198,7 @@ def load_endf(
     Parameters
     ----------
     isotope: Isotope string like "Fe-56", "U-238", "Pu-239".
-    library: ENDF library name (default: "endf8.1").
+    library: ENDF library name (default: "jendl5").
 
     Returns
     -------

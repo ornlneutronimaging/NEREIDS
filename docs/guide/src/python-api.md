@@ -66,18 +66,19 @@ Returned by `load_nexus_histogram(...)` and `load_nexus_events(...)`.
 ```python
 import nereids
 
-u238 = nereids.load_endf(92, 238, library="endf8.1")
+u238 = nereids.load_endf(92, 238)
 u238_local = nereids.load_endf_file("examples/data/u238_ex027.endf")
 ```
 
 `load_endf(z, a, library=...)` returns `ResonanceData` for atomic number
 `z` and mass number `a`. Each library has its own table of ground-state
-isotopes and material numbers. For example, Fe-60 is listed in `jeff3.3`,
-`jendl5` and `tendl2023`, but absent from `endf8.1` (the default),
-`endf8.0` and `cendl3.2`.
+isotopes and material numbers. `load_endf` and `IsotopeGroup.load_endf`
+use JENDL-5 (`jendl5`) by default. To use ENDF/B-VIII.1, pass
+`library="endf8.1"`. JENDL-5 lists Fe-60 but omits Ag-108. ENDF/B-VIII.1
+lists Ag-108 but omits Fe-60.
 
-`load_endf` and `IsotopeGroup.load_endf` check the selected table before
-reading the cache or downloading an evaluation. A missing isotope raises
+Both loaders check the selected table before reading the cache or
+downloading an evaluation. A missing isotope raises
 `ValueError` with alternative libraries when available. `load_endf_file(...)`
 parses a local ENDF file or ZIP archive offline.
 

@@ -502,8 +502,8 @@ mod tests {
         assert_eq!(second.done(), 0);
         let state = AppState::default();
         assert_eq!(
-            [EndfLibrary::default(), state.endf_library,],
-            [EndfLibrary::EndfB8_1; 2]
+            [EndfLibrary::default(), state.endf_library],
+            [EndfLibrary::Jendl5; 2]
         );
     }
 
