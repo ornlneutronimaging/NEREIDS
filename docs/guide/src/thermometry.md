@@ -89,8 +89,9 @@ about `1/sqrt(2(n-1))` from chance alone. The ratio cannot locate a gradient,
 so compare separate readings for the two halves of the foil.
 
 Excess spread can reflect a real temperature gradient or model error that
-varies with position. On one tantalum foil the spread was two to four times
-the median of the individual counting errors with no resolved gradient.
+varies with position. On one tantalum foil, the spread between 32 × 32 pixel
+squares was about twice the RMS counting error at both room temperature and
+800 °C, with no resolved gradient.
 
 Check `status` for `stationary`, `masked`, `unvisited` or a failure message.
 Unavailable array values are NaN. Return true from `progress(done, total, statistic)`
