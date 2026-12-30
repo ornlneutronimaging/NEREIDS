@@ -3,7 +3,7 @@ use nereids_core::units::BOLTZMANN_EV_PER_K;
 use std::f64::consts::PI;
 
 mod debye;
-pub use debye::{SampleTemperature, sample_temperature};
+pub use debye::{SampleTemperature, effective_temperature, sample_temperature};
 mod quadrature;
 mod source;
 mod table;

@@ -324,6 +324,9 @@ Other detectors need their own depth and exponent.
 
 ### Estimate a sample temperature
 
+To calibrate on a known reference and read other runs with shared uncertainties,
+use [thermometry](thermometry.md).
+
 `analysis.sample_temperature` is an explicit [Debye conversion](physics.md#sample-temperature-of-a-debye-solid).
 Supply the effective and Debye temperatures in kelvin and the energy (eV),
 natural width (eV) and target-to-neutron mass ratio for every line. The

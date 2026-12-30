@@ -1,0 +1,92 @@
+# Read temperatures from a series of counts
+
+Use one run of known temperature to calibrate the flight path and time origin.
+Keep the material, detector, beam and pulse response the same throughout.
+A series needs a measured open beam for each sample, including the reference.
+
+For each pair supply `(sample, open_beam, sample_edges, open_edges, exposure_ratio,
+empty_mask, foil_mask)`. Put the reference first. Use whole counts in
+(time bin, row, column) order, matching increasing time edges in µs across
+the series and the sample exposure divided by the open exposure. Keep the
+full images for the detector return. The energy window selects bins by
+their midpoint at the starting geometry. Every dip in those bins contributes.
+
+```python
+import nereids as nr
+from nereids import analysis as a, thermometry as th
+
+foil = nr.load_endf(Z, A, library="jendl5")
+pulse = a.measured_response(nr.load_resolution(file, flight_path_m=distance_m))
+ref, *runs = th.spectra(pairs, block=b, pixel_pitch_mm=pitch, margin=margins,
+    depth_mm=depth, energy_exponent=exponent, flight_path_m=path, t0_us=origin, window_ev=window)
+print(ref.background.empty_counts, ref.background.strengths, ref.background.strength)
+cal = th.calibrate(ref, foil, density, instrument=pulse, debye_k=theta,
+    reference_k=known_k, reference_error_k=sensor_error_k)
+for run in runs:
+    r = th.read(run, cal, temperature=a.Param.free(start_k, lower_k, upper_k))
+    print(r.sample_k, r.error_k, r.interval_k, r.note, r.effective_errors_k)
+```
+
+- Set `path` (m) and `origin` (µs) with `a.Param.free(start, lower, upper)`
+  or `a.Param.fixed(value)`. Match the resolution file to the flight distance.
+  You can also supply [moderator settings](resolution-calibration.md).
+  Vary at least one geometry or pulse parameter.
+- Use a known or finitely bounded reference areal density in atoms/barn
+  with the same parameter syntax. Sample density and normalization are
+  fitted afresh. Supply the solid's Debye temperature, the reference
+  temperature and its standard error in kelvin. The reading fit uses bounds
+  in free-gas effective kelvin.
+- Supply the pixel pitch in mm before summing square blocks of side `b`
+  pixels. Select blocks with two disjoint boolean masks per pair. Redraw
+  both when the foil moves. The code counts overlapping blocks and rejects
+  any block without open counts over the run. Empty areas need contrast
+  and at least four bins with counts in both arms. Check the counts of
+  clear blocks and the individual strengths for changes between runs.
+  Matching grids alone cannot establish a common setup. Use another
+  `spectra` call and a new reference for a different setup.
+- Supply the [detector return](python-api.md#estimate-detector-background-from-images)
+  depth in mm, energy exponent and extra (rows, columns) in blocks per side.
+  The delayed inverse-square model repeats the edge through the margins.
+  It fits one strength with separate levels and drifts. It omits scattering
+  in the foil and capture gamma rays, which can matter a few centimetres
+  from the detector. Check the separation yourself.
+
+## What the error covers
+
+The counts model assumes independent Poisson pairs, known exposures,
+Beer–Lambert attenuation, free-gas Doppler broadening and incident rates
+from the measured open beam that vary slowly across a response width.
+Cross sections stay at their evaluated values. Check
+`r.conversion.weak_binding_ratios` and `r.conversion.caution` for the
+[Debye conversion](physics.md#sample-temperature-of-a-debye-solid).
+The line energies, natural widths and mass ratios come from the evaluation.
+
+Inspect `cal.report` and `r.fit` for fit quality and termination.
+Each entry in `r.fit.counts.sensitivity.dip_temperatures` gives a linear
+effective temperature and error in kelvin and the energy of its minimum
+in eV (`energy_ev`). The four parts in `r.effective_errors_k` are in
+effective kelvin.
+
+- `scatter` includes counting noise, the larger robust error when available
+  and excess disagreement between dips modeled as independent offsets
+  of equal variance.
+- `calibration` uses refits in correlated directions of the calibration
+  covariance, scaled in variance by at least one and otherwise by the
+  reference deviance per degree of freedom.
+- `reference` and `strength` each use half the difference after moving the
+  input by one standard error in either direction and repeating calibration
+  and reading together.
+
+We combine these local shifts in quadrature assuming independent sources.
+The strength term is approximate because the same counts supply the templates.
+Shared calibration errors correlate readings. The estimate omits template
+noise, depth and exponent errors, cross-section uncertainties and count losses.
+`interval_k` converts both endpoints to sample kelvin. `error_k` is half its
+width. An interval reaching the Debye floor has no positive lower endpoint.
+With one usable dip, singular contrast, a calibration on a bound, missing
+covariance or a failed probe, check `note` for why the interval is unavailable.
+
+In one tantalum series calibrated at room temperature, readings from 390 to
+902 K were within 10 K, but at 1096 K the reading was 26 K low with a stated
+error of 25 K. One room-temperature pair was 12 K off with a stated error of
+7 K, and dip agreement cannot reveal an offset shared by all dips.
