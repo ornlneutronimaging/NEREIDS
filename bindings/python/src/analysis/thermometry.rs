@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{core::with_progress, physics::temperature_record};
 use nereids_analysis::{AnalysisError, thermometry as th};
-use numpy::{PyReadonlyArray2, PyReadonlyArray3, PyReadwriteArray3};
+use numpy::{IntoPyArray, PyReadonlyArray2, PyReadonlyArray3, PyReadwriteArray3};
 use pyo3::{IntoPyObjectExt, exceptions::PyValueError, prelude::*, types::IntoPyDict};
 
 fn exception(e: th::Error) -> PyErr {
@@ -30,11 +30,21 @@ struct Run(th::Spectrum);
 #[pyclass(frozen)]
 struct Thermometer(th::Calibration);
 
+type Masks<'py> = (PyReadonlyArray2<'py, bool>, PyReadonlyArray2<'py, bool>);
+
+fn pair(data: &Py<_Dataset>, (empty, foil): Masks<'_>) -> th::Pair {
+    th::Pair {
+        data: data.get().0.clone(),
+        empty: empty.as_array().to_owned(),
+        foil: foil.as_array().to_owned(),
+    }
+}
+
 #[pyfunction]
 fn _thermometry_spectra(
     py: Python<'_>,
     data: Vec<Py<_Dataset>>,
-    masks: Vec<(PyReadonlyArray2<bool>, PyReadonlyArray2<bool>)>,
+    masks: Vec<Masks<'_>>,
     model: (f64, (usize, usize), f64, f64),
     params: &str,
     window_ev: (f64, f64),
@@ -53,11 +63,7 @@ fn _thermometry_spectra(
     let pairs = data
         .iter()
         .zip(masks)
-        .map(|(d, (empty, foil))| th::Pair {
-            data: d.get().0.clone(),
-            empty: empty.as_array().to_owned(),
-            foil: foil.as_array().to_owned(),
-        })
+        .map(|(d, masks)| pair(d, masks))
         .collect::<Vec<_>>();
     let series = py.detach(|| th::spectra(&pairs, &geometry)).map_err(|e| {
         if let AnalysisError::Io(io) = &e
@@ -130,18 +136,17 @@ impl Run {
     }
 }
 
-#[pymethods]
 impl Thermometer {
-    fn read(&self, py: Python<'_>, run: &Run, temperature: &str) -> PyResult<Py<PyAny>> {
+    fn spectrum(&self, run: &Run) -> th::Spectrum {
         let mut s = run.0.clone();
-        let temperature = parse(temperature)?;
-        let cal = &self.0;
         s.data
             .endf_library
-            .clone_from(&cal.reference.data.endf_library);
-        let r = py
-            .detach(|| with_progress(None, |cb| th::read(&s, cal, temperature, cb)))?
-            .map_err(exception)?;
+            .clone_from(&self.0.reference.data.endf_library);
+        s
+    }
+
+    fn reading(&self, py: Python<'_>, r: th::Reading) -> PyResult<Py<PyAny>> {
+        let cal = &self.0;
         warn_fit(py, &r.fit.provenance)?;
         let fit = fit_record(py, &r.fit)?;
         let conversion = temperature_record(
@@ -153,6 +158,57 @@ impl Thermometer {
         )?;
         let errors = r.effective_errors_k.into_py_dict(py)?;
         (r.error_k, r.interval_k, r.note, fit, conversion, errors).into_py_any(py)
+    }
+}
+
+#[pymethods]
+impl Thermometer {
+    fn read(&self, py: Python<'_>, run: &Run, temperature: &str) -> PyResult<Py<PyAny>> {
+        let s = self.spectrum(run);
+        let temperature = parse(temperature)?;
+        let r = py
+            .detach(|| with_progress(None, |cb| th::read(&s, &self.0, temperature, cb)))?
+            .map_err(exception)?;
+        self.reading(py, r)
+    }
+
+    fn map(
+        &self,
+        py: Python<'_>,
+        run: &Run,
+        images: (Py<_Dataset>, Masks<'_>),
+        side: usize,
+        temperature: &str,
+        progress: Option<Py<PyAny>>,
+    ) -> PyResult<Py<PyAny>> {
+        let s = self.spectrum(run);
+        let temperature = parse(temperature)?;
+        let pair = pair(&images.0, images.1);
+        let m: th::TemperatureMap = py
+            .detach(|| {
+                with_progress(progress.as_ref(), |cb| {
+                    th::map(&s, &pair, &self.0, side, temperature, cb)
+                })
+            })?
+            .map_err(exception)?;
+        let status = m
+            .status
+            .rows()
+            .into_iter()
+            .map(|row| row.to_vec())
+            .collect::<Vec<_>>();
+        (
+            self.reading(py, m.whole)?,
+            m.sample_k.into_pyarray(py),
+            m.counting_error_k.into_pyarray(py),
+            m.scatter_error_k.into_pyarray(py),
+            status,
+            m.complete,
+            m.spread_between_squares_k,
+            m.median_counting_error_k,
+            m.ratio,
+        )
+            .into_py_any(py)
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::{AnalysisError, Dataset, Exposure, Measurement, SpectrumUnit, energy_scale};
-use ndarray::{Array1, Array2, Array3, Axis};
+use ndarray::{Array1, Array2, Array3};
 use nereids_io::reduce::{combine_masks, detect_dead_pixels};
 use std::f64::consts::PI;
 
@@ -22,6 +22,8 @@ pub(super) fn input(message: &str) -> AnalysisError {
 }
 
 const PATHS: usize = 64;
+pub(super) type Pixels = [(usize, usize)];
+pub(super) type Templates = [Vec<f64>; 2];
 
 pub(super) fn selected(mask: &Array2<bool>) -> Vec<(usize, usize)> {
     mask.indexed_iter()
@@ -30,60 +32,39 @@ pub(super) fn selected(mask: &Array2<bool>) -> Vec<(usize, usize)> {
 }
 
 fn weights(
-    target: &Array2<bool>,
+    (rows, cols): (usize, usize),
     pitch: f64,
     h: f64,
     (dy, dx): (usize, usize),
-) -> (Array2<f64>, f64) {
-    let (rows, cols) = target.dim();
-    let pixels = selected(target);
+) -> (impl Fn(&Pixels) -> Array2<f64>, f64) {
     let diagonal = pitch * ((rows + dy) as f64).hypot((cols + dx) as f64);
     let step = (h.hypot(diagonal) - h) / (PATHS - 1) as f64;
     // Split each source between adjacent paths to preserve the first delay moment.
     let kernel = Array2::from_shape_fn((rows + dy, cols + dx), |(y, x)| {
         let r = h.hypot(pitch * (y as f64).hypot(x as f64));
-        let weight = (pitch / r).powi(2) / (4. * PI * pixels.len() as f64);
+        let weight = (pitch / r).powi(2) / (4. * PI);
         let u = ((r - h) / step).min((PATHS - 1) as f64);
         let i = (u as usize).min(PATHS - 2);
         let b = weight * (u - i as f64);
         (i, weight - b, b)
     });
-    let mut matrix = Array2::zeros((rows * cols, PATHS));
-    for y in 0..rows + 2 * dy {
-        for x in 0..cols + 2 * dx {
-            let row = y.saturating_sub(dy).min(rows - 1);
-            let col = x.saturating_sub(dx).min(cols - 1);
-            let mut source = matrix.row_mut(row * cols + col);
-            for &(j, k) in &pixels {
-                let (i, a, b) = kernel[(y.abs_diff(j + dy), x.abs_diff(k + dx))];
-                source[i] += a;
-                source[i + 1] += b;
+    let build = move |pixels: &Pixels| {
+        let mut matrix = Array2::zeros((rows * cols, PATHS));
+        for y in 0..rows + 2 * dy {
+            for x in 0..cols + 2 * dx {
+                let row = y.saturating_sub(dy).min(rows - 1);
+                let col = x.saturating_sub(dx).min(cols - 1);
+                let mut source = matrix.row_mut(row * cols + col);
+                for &(j, k) in pixels {
+                    let (i, a, b) = kernel[(y.abs_diff(j + dy), x.abs_diff(k + dx))];
+                    source[i] += a;
+                    source[i + 1] += b;
+                }
             }
         }
-    }
-    (matrix, step)
-}
-
-fn project(
-    counts: &Array3<f64>,
-    open: &Array3<f64>,
-    empty: &Array2<bool>,
-    ratio: f64,
-    weights: &Array2<f64>,
-) -> Array2<f64> {
-    let mut output = Array2::zeros((counts.dim().0, PATHS));
-    for ((a, b), mut dst) in counts
-        .axis_chunks_iter(Axis(0), 16)
-        .zip(open.axis_chunks_iter(Axis(0), 16))
-        .zip(output.axis_chunks_iter_mut(Axis(0), 16))
-    {
-        let mut source = Array2::zeros((a.dim().0, empty.len()));
-        for (((v, &s), &o), &clear) in source.iter_mut().zip(a).zip(b).zip(empty.iter().cycle()) {
-            *v = if clear { ratio * o } else { s };
-        }
-        dst.assign(&source.dot(weights));
-    }
-    output
+        matrix / pixels.len() as f64
+    };
+    (build, step)
 }
 
 struct Profile {
@@ -110,13 +91,14 @@ pub(super) fn paired(data: &Dataset) -> Result<([&Array3<f64>; 2], Exposure), An
 
 pub(super) fn projection<'a>(
     data: &'a Dataset,
-    empty: &'a Array2<bool>,
+    geometry: crate::Geometry,
+    empty: &Array2<bool>,
     region: &Array2<bool>,
     pixel_pitch_mm: f64,
     depth_mm: f64,
     energy_exponent: f64,
     margin: (usize, usize),
-) -> Result<impl Fn(&Array2<bool>) -> [Vec<f64>; 2] + 'a, AnalysisError> {
+) -> Result<impl Fn(&Pixels) -> Templates + 'a, AnalysisError> {
     let ([sample, open_beam], exposure) = paired(data)?;
     let c = exposure.ratio();
     let (n, rows, cols) = sample.dim();
@@ -130,7 +112,7 @@ pub(super) fn projection<'a>(
             "Supply increasing detector time edges in microseconds.",
         ));
     }
-    let scale = energy_scale(data.geometry, true)?;
+    let scale = energy_scale(geometry, true)?;
     let times = data.axis.detector_times(scale)?;
     let widths: Vec<_> = edges.windows(2).map(|e| e[1] - e[0]).collect();
     if [empty, region]
@@ -173,34 +155,56 @@ pub(super) fn projection<'a>(
             "Missing detector sources ({missing} masked or without open counts)."
         )));
     }
-    Ok(move |target: &Array2<bool>| {
-        let (matrix, step) = weights(target, pixel_pitch_mm, depth_mm, margin);
-        let arm = |counts, ratio| {
-            let rates = project(counts, open_beam, empty, ratio, &matrix);
+    let (weights, step) = weights((rows, cols), pixel_pitch_mm, depth_mm, margin);
+    let open = open_beam
+        .to_shape((n, empty.len()))
+        .map_err(|_| input(crate::defaults::SHAPE_INPUT))?;
+    let mut source = Array2::zeros(open.dim());
+    for (((v, &s), &o), &clear) in source
+        .iter_mut()
+        .zip(sample)
+        .zip(&open)
+        .zip(empty.iter().cycle())
+    {
+        *v = if clear { c * o } else { s };
+    }
+    let delays = Array2::from_shape_fn((PATHS, n), |(k, i)| {
+        let stretch = 1. + (2. * depth_mm + k as f64 * step) / (1000. * scale.flight_path_m);
+        let u = scale.t0_us + (times[i] - scale.t0_us) / stretch;
+        let j = times.partition_point(|&t| t <= u).saturating_sub(1);
+        let fraction = if u > times[j] && j + 1 < n {
+            (u - times[j]) / (times[j + 1] - times[j])
+        } else {
+            0.
+        };
+        (j, fraction)
+    });
+    let factors: Vec<_> = times
+        .iter()
+        .zip(&widths)
+        .map(|(&t, w)| w * (scale.energy_ev(t) / 20.).powf(energy_exponent))
+        .collect();
+    Ok(move |pixels: &Pixels| {
+        let matrix = weights(pixels);
+        let arm = |rates: Array2<f64>| {
             let mut shape = vec![0.; n];
-            for (k, spectrum) in rates.columns().into_iter().enumerate() {
-                let stretch =
-                    1. + (2. * depth_mm + k as f64 * step) / (1000. * scale.flight_path_m);
-                let mut j = 0;
-                for (i, &t) in times.iter().enumerate() {
-                    let u = scale.t0_us + (t - scale.t0_us) / stretch;
-                    while j + 1 < n && times[j + 1] <= u {
-                        j += 1;
-                    }
-                    let rate = |a: usize| spectrum[a] / widths[a];
-                    let mut v = rate(j);
-                    if u > times[j] && j + 1 < n {
-                        v += (rate(j + 1) - v) * (u - times[j]) / (times[j + 1] - times[j]);
-                    }
-                    shape[i] += v;
+            for (spectrum, path) in rates.columns().into_iter().zip(delays.rows()) {
+                let rate = |a: usize| spectrum[a] / widths[a];
+                for (v, &(j, f)) in shape.iter_mut().zip(path) {
+                    let r = rate(j);
+                    *v += if f == 0. {
+                        r
+                    } else {
+                        r + (rate(j + 1) - r) * f
+                    };
                 }
             }
-            for (i, v) in shape.iter_mut().enumerate() {
-                *v *= widths[i] * (scale.energy_ev(times[i]) / 20.).powf(energy_exponent);
+            for (v, scale) in shape.iter_mut().zip(&factors) {
+                *v *= scale;
             }
             shape
         };
-        [arm(open_beam, 1.), arm(sample, c)]
+        [arm(open.dot(&matrix)), arm(source.dot(&matrix))]
     })
 }
 
@@ -208,7 +212,7 @@ fn profile(
     data: &Dataset,
     empty: &Array2<bool>,
     region: &Array2<bool>,
-    templates: impl Fn(&Array2<bool>) -> [Vec<f64>; 2],
+    templates: impl Fn(&Pixels) -> Templates,
 ) -> Result<Profile, AnalysisError> {
     let ([sample, open_beam], exposure) = paired(data)?;
     let c = exposure.ratio();
@@ -216,8 +220,8 @@ fn profile(
         .axis
         .detector_times(energy_scale(data.geometry, true)?)?;
     let n = times.len();
-    let [ho, hs] = templates(empty);
     let pixels = selected(empty);
+    let [ho, hs] = templates(&pixels);
     let pooled =
         |image: &Array3<f64>, i| pixels.iter().map(|&(y, x)| image[(i, y, x)]).sum::<f64>();
     let mut rows = Vec::new();
@@ -254,7 +258,7 @@ fn profile(
     let slope = wx.dot(&signal) / info;
     let residual = signal - contrast * slope;
     Ok(Profile {
-        shapes: templates(region),
+        shapes: templates(&selected(region)),
         mean_x: mean(&x),
         mean_y: mean(&y),
         info,
@@ -312,7 +316,9 @@ pub fn detector_background_regions(
                     )));
                 }
             }
-            let templates = projection(d, empty, region, pitch_mm, depth_mm, exponent, margin)?;
+            let templates = projection(
+                d, d.geometry, empty, region, pitch_mm, depth_mm, exponent, margin,
+            )?;
             profile(d, empty, region, templates)
         })
         .collect::<Result<Vec<_>, _>>()?;

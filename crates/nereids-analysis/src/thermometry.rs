@@ -1,7 +1,9 @@
 //! Temperature readings from one series of paired counts on a Debye solid.
+mod map;
 mod spectra;
 #[cfg(test)]
 pub(crate) mod tests;
+pub use map::{TemperatureMap, map};
 pub use spectra::{GeometrySettings, Pair, Spectrum, block_sums, spectra};
 
 use crate::{
@@ -325,6 +327,13 @@ fn temperature(fit: &FitReport) -> Result<f64> {
 }
 
 impl Calibration {
+    fn settings(&self, temperature: Param) -> crate::FitSettings {
+        let mut settings = defaults::fit(vec![], FitPath::Counts);
+        settings.spectrum.groups.push(self.group.clone());
+        settings.spectrum.temperature = Some(temperature);
+        settings
+    }
+
     fn convert(&self, t: f64) -> Result<SampleTemperature> {
         Ok(sample_temperature(t, self.debye_k, &self.lines)?)
     }
@@ -382,9 +391,7 @@ pub fn read<'a>(
         return Err(input("Supply a free effective temperature in kelvin.").into());
     }
     let control = control.into();
-    let mut settings = defaults::fit(vec![], FitPath::Counts);
-    settings.spectrum.groups.push(cal.group.clone());
-    settings.spectrum.temperature = Some(temperature_k);
+    let mut settings = cal.settings(temperature_k);
     let pixel = &Selection::Pixel(0, 0);
     reading(cal, |c, scale| {
         settings.background_shapes = run.scaled(scale);

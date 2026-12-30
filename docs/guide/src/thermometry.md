@@ -31,8 +31,9 @@ for run in runs:
     print(r.fit.statistic / r.fit.degrees_of_freedom)
 ```
 
-Each reading uses the geometry supplied to `spectra` and the material supplied
-to `calibrate`, even if you later edit the returned records.
+For a free flight path or time origin, `spectra` takes the starting value and
+readings use the value fitted by `calibrate`. Readings keep the material supplied
+to `calibrate` even if you later edit the returned records.
 
 - Set `path` (m) and `origin` (µs) with `a.Param.free(start, lower, upper)`
   or `a.Param.fixed(value)`. Match the resolution file to the flight distance.
@@ -57,6 +58,37 @@ to `calibrate`, even if you later edit the returned records.
   It fits one strength with separate levels and drifts. It omits scattering
   in the foil and capture gamma rays, which can matter a few centimetres
   from the detector. Check the separation yourself.
+
+## Map one run
+
+Pass the original pair and block size. Each square spans `side` blocks in
+each direction, so `block=8` and `side=4` give 32 × 32 pixels. Squares start at
+the detector origin. Only complete squares entirely inside the foil are fitted.
+
+```python
+m = th.map(runs[0], pairs[1], cal, block=b, side=4,
+           temperature=a.Param.free(start_k, lower_k, upper_k))
+print(m.spread_between_squares_k, m.median_counting_error_k, m.ratio)
+print(m.whole.effective_errors_k, m.whole.note)
+```
+
+Each square uses its own measured open beam and projected background.
+`sample_k`, `counting_error_k` and `scatter_error_k` are in sample kelvin.
+The two local errors use the slope of the Debye conversion. The second
+includes excess dip disagreement when available. The whole-foil reading
+`whole` supplies the shared calibration, reference and strength errors once.
+
+Spread between squares is the sample standard deviation of stationary
+temperatures. The ratio divides this spread by the median counting error
+of the same squares. An undefined summary is `None`.
+A spread larger than the counting error can reflect a real temperature
+gradient or model error that varies with position. On one tantalum foil
+the spread was two to four times the counting error with no resolved gradient.
+
+Check `status` for `stationary`, `masked`, `unvisited` or a failure message.
+Unavailable array values are NaN. Return true from `progress(done, total, statistic)`
+to cancel. During the whole-foil reading this stops with an error. During
+the square fits it returns the visited results with `complete=False`.
 
 ## If the moderator pulse is unknown
 
