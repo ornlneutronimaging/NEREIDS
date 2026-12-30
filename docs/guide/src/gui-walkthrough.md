@@ -54,6 +54,11 @@ The forward model and detectability tools start with no instrument response
 selected. Choose a **Pulse family** in each tool, including **None** for no
 instrument broadening.
 
+**Nuclear data library** starts at JENDL-5. Reopening a project or resuming
+a session restores its saved choice. A project with an empty library name
+uses JENDL-5 and keeps its embedded evaluations. The project format requires
+the `endf_library` attribute in `/config` even when the name is empty.
+
 Enter the **Flight path** in metres and **Time origin** in microseconds.
 The example uses 25 m and 2 µs. Choose **Add Isotope...**, select Fe and
 Fe-56, then choose **Add selected**. Open **Add isotope or element** and choose

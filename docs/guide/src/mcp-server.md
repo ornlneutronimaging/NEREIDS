@@ -78,7 +78,7 @@ Low-level physics tools operate on an in-memory isotope registry:
   invert both uncertainty interval endpoints. Flag intervals reaching or
   crossing the floor as lacking a positive lower bound.
 - `list_isotopes(z)` lists naturally occurring isotopes.
-- `load_endf(isotope, library="endf8.1")` loads resonance data such as
+- `load_endf(isotope, library="jendl5")` loads resonance data such as
   `"U-238"` or `"Fe-56"` into the registry.
 - `get_resonance_parameters(isotope)` returns loaded resonance metadata.
 - `compute_cross_sections(...)`, `compute_transmission(...)`,
@@ -149,7 +149,10 @@ Minimal single-spectrum manifest:
 ---
 ```
 
-Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Choose the evaluation with `library` on the isotope or in `analysis`. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
+The isotope’s `library` overrides `analysis.library`. If neither is set,
+the workflow uses JENDL-5. The example explicitly selects ENDF/B-VIII.1.
+
+Single-spectrum and map results include `results.provenance.endf_library` in the response and the saved JSON summary. Library-loaded isotopes carry their source. Only hand-built or unknown sources fall back to `analysis.endf_library`. A local file ignores that label and, alone, reports `null`.
 
 Fits, maps and calibrations require an instrument response. To choose no broadening explicitly, use this manifest setting.
 

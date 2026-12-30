@@ -15,7 +15,7 @@ pip install nereids numpy matplotlib
 import nereids
 import numpy as np
 
-# Load ENDF/B-VIII.1 resonance data for U-238
+# Load JENDL-5 resonance data for U-238
 u238 = nereids.load_endf(92, 238)
 print(f"U-238: {u238.n_resonances} resonances, AWR = {u238.awr:.1f}")
 

@@ -274,8 +274,8 @@ Resonance parameters are sourced from evaluated nuclear data libraries
 - Module: [`parser`](api/nereids_endf/parser/) -- parse ENDF-6 File 2
 - Module: [`resonance`](api/nereids_endf/resonance/) -- data structures
 
-Supported libraries: ENDF/B-VIII.0, ENDF/B-VIII.1, JEFF-3.3, JENDL-5,
-TENDL-2023, CENDL-3.2.
+The default is JENDL-5. Other choices are ENDF/B-VIII.0, ENDF/B-VIII.1,
+JEFF-3.3, TENDL-2023 and CENDL-3.2.
 
 File 2 must describe one isotope with ZAI=ZA and ABN=1.
 The parser warns about two exceptions to ENDF-102. A single

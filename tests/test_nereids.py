@@ -124,7 +124,10 @@ def test_load_endf(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="Unknown library"):
         nr.load_endf(26, 56, library="invalid")
     with pytest.raises(ValueError, match=r"Fe-60 .*ENDF/B-VIII.1.*JEFF-3.3, JENDL-5"):
-        nr.load_endf(26, 60)
+        nr.load_endf(26, 60, library="endf8.1")
+    for load in (lambda: nr.load_endf(47, 108), nr.IsotopeGroup.custom("Ag", [(47, 108, 1.)]).load_endf):
+        with pytest.raises(ValueError, match=r"Ag-108 .*JENDL-5.*ENDF/B-VIII.1"):
+            load()
     with pytest.raises(TypeError):
         nr.IsotopeGroup.subset(26, [54])
     with pytest.raises(ValueError, match="renormalized"):
