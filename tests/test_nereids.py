@@ -317,13 +317,13 @@ def test_cross_sections(iron):
     np.testing.assert_allclose(nr.cross_sections(E, iron)["total"], slbw(E), rtol=1e-6)
 
 
-def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5, levels=None):
+def _moderator_counts(slope, intercept, beta, fraction, *, edges=None, rate=1e5, levels=None, path=16., max_ev=1000.):
     if edges is None:
-        edges = 16 * 10.22 + 1.5 * np.arange(-4, 6)
+        edges = path * 10.22 + 1.5 * np.arange(-4, 6)
     flight = np.arange(.0025, edges[-1], .005)
-    flight = flight[flight > 16e6 / 299_792_458]
-    energy = energy_at(flight, 16.)
-    alpha = slope * np.sqrt(energy.clip(max=1000)) + intercept
+    flight = flight[flight > path * 1e6 / 299_792_458]
+    energy = energy_at(flight, path)
+    alpha = slope * np.sqrt(energy.clip(max=max_ev)) + intercept
 
     def cdf(edge):
         delay = np.maximum(edge - flight, 0.)

@@ -170,31 +170,38 @@ pub fn fit_counts_with_control(
     )
 }
 
-pub(crate) fn retry_storage(
-    mut fit: PoissonFit,
-    geometry: &[crate::Parameter],
-    storage: &mut Option<usize>,
-    solve: impl FnOnce(&[f64], usize) -> Result<PoissonFit, PoissonError>,
-) -> Result<PoissonFit, PoissonError> {
-    let Some(rate) = *storage else {
-        return Ok(fit);
+type CheckedFit<M> = (PoissonFit, M, Option<f64>, f64);
+
+pub(crate) fn retry_storage<M: Clone>(
+    mut first: CheckedFit<M>,
+    storage: Option<(usize, f64, crate::Parameter)>,
+    solve: impl FnOnce(M, Vec<f64>, usize) -> Result<CheckedFit<M>, CountsError>,
+) -> Result<CheckedFit<M>, CountsError> {
+    let Some((rate, initial, fraction)) = storage else {
+        return Ok(first);
     };
     let i = rate + 1;
-    let fraction = geometry[i];
+    let fit = &mut first.0;
     if !fraction.free() || fit.active_bounds[i].is_none() || fit.half_deviance == 0. {
-        return Ok(fit);
+        return Ok(first);
     }
-    *storage = None;
     // A large storage rate can hide the effect of moving the fraction off its bound.
     let mut start = fit.parameters.clone();
-    start[rate] = geometry[rate].initial;
+    start[rate] = initial;
     start[i] = fraction.lower.max(0.).midpoint(fraction.upper.min(1.));
-    let other = solve(&start, fit.iterations)?;
-    if other.half_deviance < fit.half_deviance {
-        return Ok(other);
+    match solve(first.1.clone(), start, fit.iterations) {
+        Ok(other) if other.0.half_deviance < fit.half_deviance => return Ok(other),
+        Ok(other) => fit.iterations = other.0.iterations,
+        Err(e @ CountsError::Resolution(Cancelled)) => return Err(e),
+        Err(CountsError::IterationLimit(s)) if s.cancelled => {
+            return Err(CountsError::IterationLimit(s));
+        }
+        Err(CountsError::IterationLimit(s) | CountsError::NoProgress(s)) => {
+            fit.iterations = s.iterations
+        }
+        Err(_) => {}
     }
-    fit.iterations = other.iterations;
-    Ok(fit)
+    Ok(first)
 }
 
 pub(crate) fn grid_shift(

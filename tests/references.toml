@@ -1087,7 +1087,7 @@ source = "A linear source spectrum with slope 0.005 per microsecond and mean mod
 ["tests/test_resolution.py::test_storage_fraction_restart"]
 tier = "slow"
 kind = "other-implementation"
-source = "Independent 5 ns midpoint integration of two SLBW lines at 47 and 53 eV with an Erlang-3 pulse and exponential storage. The generating fraction is 0.22. With only the fraction free, each bin ratio is a ratio of affine functions of the fraction, monotone toward the generating ratio. Intervals below and above 0.22 give opposite constrained optima."
+source = "Independent 5 ns midpoint integration of SLBW lines with an Erlang-3 pulse and exponential storage. For the 47 and 53 eV pair the generating fraction is 0.22. Each bin ratio is a ratio of affine functions of the fraction, monotone toward the generating ratio. For the 195 eV line generated at 0.049, all eleven conditional binomial scores are negative at 0.05. The first bin's mean exponential tail is 1.53213e-6 at 0.525 and 3.79384e-7 at 0.13."
 
 ["nereids-physics::resolution::tests::narrow_line_between_detector_samples"]
 kind = "closed-form"

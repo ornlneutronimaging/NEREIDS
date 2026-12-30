@@ -533,9 +533,10 @@ pub(crate) fn fit_reference(
     };
     let mut roles = vec![TimeZero, FlightPath];
     roles.extend_from_slice(widths);
-    let mut storage = roles
+    let storage = roles
         .windows(2)
-        .position(|pair| pair == [Beta, StorageFraction] && output.is_none());
+        .position(|pair| pair == [Beta, StorageFraction] && output.is_none())
+        .map(|r| (r, model.geometry[r].initial, model.geometry[r + 1]));
     let mut parameter_names: Vec<_> = roles.iter().map(ToString::to_string).collect();
     parameter_names.extend(crate::fit::counts_parameter_names(config, data));
     let observed = data.observed();
@@ -545,16 +546,14 @@ pub(crate) fn fit_reference(
         || parameter_names.clone(),
     )?;
     model.parameter_names = &parameter_names;
-    let mut offset = 0;
-    if let Some((fit, temperature)) = retry {
-        offset = fit.iterations;
+    let offset = retry.map_or(0, |(fit, temperature)| {
         fit.seed_temperature(&mut start[model.geometry.len()..], temperature);
-    }
+        fit.iterations
+    });
     let mut repeats = 0;
-    let (mut fit, max_grid_shift, fraction) = loop {
-        let solve = |p: &[f64], n| fit_poisson(&model, &observed, p, &bounds, control, n);
-        let result = solve(&start, offset)
-            .and_then(|fit| crate::fit::retry_storage(fit, &model.geometry, &mut storage, solve));
+    let mut solve = |mut model, mut start: Vec<_>, mut offset| loop {
+        let CalibrationModel { level, .. } = model;
+        let result = fit_poisson(&model, &observed, &start, &bounds, control, offset);
         let last = match &result {
             Ok(fit) | Err(PoissonError::IterationLimit(fit) | PoissonError::NoProgress(fit)) => {
                 Some(fit)
@@ -571,8 +570,7 @@ pub(crate) fn fit_reference(
             None
         };
         let named_error = |e| {
-            let mut error =
-                crate::fit::named_error(e, data, model.level, || parameter_names.clone());
+            let mut error = crate::fit::named_error(e, data, level, || parameter_names.clone());
             if let CountsError::IterationLimit(state) | CountsError::NoProgress(state) = &mut error
             {
                 state.omission = omission;
@@ -616,30 +614,32 @@ pub(crate) fn fit_reference(
         };
         repeats = 0;
         let fine = CalibrationModel {
-            level: model.level + 1,
-            sources: sources_at(model.level + 1)?,
+            level: level + 1,
+            sources: sources_at(level + 1)?,
             cache: Default::default(),
             layout: Default::default(),
             ..model.clone()
         };
         let shift = crate::fit::grid_shift(&model, &fine, &observed, &fit, data.exposure_ratio)?;
-        if shift.is_some_and(|s| s <= 0.1) || (model.level > 0 && shift.is_none()) {
-            break (fit, shift, fraction);
+        if shift.is_some_and(|s| s <= 0.1) || (level > 0 && shift.is_none()) {
+            break Ok((fit, model, shift, fraction));
         }
         if retry.is_some() {
             return Err(CountsError::InvalidInput(
                 "temperature retry requires a finer grid",
             ));
         }
-        if model.level == 3 {
-            let shift = shift.unwrap();
+        if level == 3 {
             return Err(CountsError::GridNotConverged {
-                max_grid_shift: shift,
+                max_grid_shift: shift.unwrap(),
             });
         }
         start = fit.parameters;
         model = fine;
     };
+    let first = solve(model, start, offset)?;
+    let (mut fit, model, max_grid_shift, fraction) =
+        crate::fit::retry_storage(first, storage, solve)?;
     let mut sensitivity =
         matches!(output, Some(Output::Spectrum)).then(|| sensitivity::estimate(data, &model, &fit));
     let mut result = reference.calibration(&fit.parameters)?;

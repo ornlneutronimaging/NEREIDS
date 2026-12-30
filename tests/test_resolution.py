@@ -41,3 +41,22 @@ def test_storage_fraction_restart():
         report = calibrate(0., 16., .8, .6, bounds, 1.)
         assert report.calibration.values == [optimum]
         assert report.bound_parameters == ["storage fraction"]
+
+    levels = [(195., .5, .3, 2.)]
+    iron = nereids.create_resonance_data(26, 56, 55., 1e-5, levels, formalism="slbw")
+    edges, sample, beam = _moderator_counts(
+        .48, .27, .1, .049, edges=127.8 + .16*np.arange(12), rate=1e7, levels=levels, path=25., max_ev=300.)
+
+    def early(start, upper, limit=200):
+        return nereids.analysis.calibrate(*cases.counts(
+            "calibrate", sample, beam, edges, [(iron, .00015)], c=1., temperature_k=0.,
+            t0_us=0., flight_path_m=25., family="moderator", grid=(5., 300., 3, 32),
+            shape=[.48, .27, .1, (start, .05, upper), 0., 0.], normalization=[1., 0., 0.],
+            nodes_per_bin=4, max_iter=limit))
+
+    with pytest.raises(nereids.AnalysisError, match="Too much of the pulse"):
+        early(.525, 1.)
+    for report in (early(.13, 1.), early(.13, .3, 1)):
+        assert report.calibration.values == [.05]
+        assert report.bound_parameters == ["storage fraction"]
+        assert report.grid.max_pre_origin_fraction <= 1e-6
