@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Python, MCP and the desktop use JENDL-5 when no library is selected.
+  To reproduce results from the previous default, select ENDF/B-VIII.1
+  (`library="endf8.1"`). Saved library choices are preserved. If an isotope
+  is absent, choose a listed alternative explicitly.
+
 ## [0.4.0] - 2026-12-29
 
 ### Fixed

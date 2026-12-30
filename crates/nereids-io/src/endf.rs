@@ -26,11 +26,11 @@ pub enum EndfLibrary {
     /// ENDF/B-VIII.0.
     EndfB8_0,
     /// ENDF/B-VIII.1.
-    #[default]
     EndfB8_1,
     /// Joint Evaluated Fission and Fusion File 3.3.
     Jeff3_3,
     /// Japanese Evaluated Nuclear Data Library 5.
+    #[default]
     Jendl5,
     /// TALYS-based Evaluated Nuclear Data Library 2023.
     Tendl2023,
