@@ -428,6 +428,7 @@ class MapReport(_Result):
 
 class CalibrationReport(_Record):
     def __init__(self, **fields):
+        fields.setdefault("reference_densities", [])
         self.calibration = Calibration.from_dict(fields.pop("calibration"))
         self.statistic_kind, self.statistic = next(iter(fields.pop("statistic").items()))
         super().__init__(**fields)

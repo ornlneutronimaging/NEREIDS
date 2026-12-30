@@ -730,8 +730,7 @@ pub fn calibrate_transmission_with_control(
     let resolution = config
         .layout
         .instrument
-        .build(&widths, scale.flight_path_m)
-        .map_err(TransmissionError::from)?;
+        .build(&widths, scale.flight_path_m)?;
     let mut result = Calibration::new(scale, resolution);
     use CalibrationRole::*;
     let widths = config.layout.instrument.roles();
@@ -774,6 +773,7 @@ pub fn calibrate_transmission_with_control(
     Ok((
         result,
         CalibrationStatistics {
+            reference_densities: vec![],
             opaque_floor: false,
             remaining_se: fit.remaining_se,
             bound_parameters: fit.bound_parameters().map(str::to_owned).collect(),

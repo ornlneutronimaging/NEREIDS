@@ -2230,4 +2230,4 @@ source = "Layer domain: nonempty composition, finite areal density and absolute 
 ["tests/test_foil_calibration.py::test_bounded_density"]
 tier = "slow"
 kind = "other-implementation"
-source = "The independent SciPy integration in crates/nereids-counts/src/model_tests/generate.py gives detector_counts.csv at density 0.00015 and zero time origin. Fitting density removes one residual degree of freedom and constraining it below the generated density activates the upper bound."
+source = "The independent SciPy integration in crates/nereids-counts/src/model_tests/generate.py gives detector_counts.csv at density 0.00015 and zero time origin. Fitting density removes one residual degree of freedom and constraining it below the generated density activates the upper bound. Quadrupling both Poisson arms quadruples Fisher information and halves the density standard error."

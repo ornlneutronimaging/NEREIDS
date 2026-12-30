@@ -27,13 +27,24 @@ def test_bounded_density():
         return a.calibrate(data, a.Selection.pixel(0, 0), [iron], settings)
 
     known = solve(.00015)
+    assert not known.reference_densities
     assert solve(a.Param.fixed(.00015)).calibration.as_dict() == known.calibration.as_dict()
     bounded = solve(a.Param.free(.0001, .00005, .0003))
     assert bounded.calibration.t0_us == pytest.approx(0., abs=.002)
     assert bounded.degrees_of_freedom == known.degrees_of_freedom - 1
     assert bounded.statistic < solve(.0001).statistic
     assert not bounded.bound_parameters
-    assert solve(a.Param.free(.0001, .00005, .00011)).bound_parameters
+    estimate, = bounded.reference_densities
+    assert estimate.value == pytest.approx(.00015, rel=1e-4)
+    assert estimate.standard_error > 0
+    limited = solve(a.Param.free(.0001, .00005, .00011))
+    upper, = limited.reference_densities
+    assert upper.name in limited.bound_parameters and upper.bound == "Upper"
+    assert upper.value == .00011 and upper.standard_error is None
+    data = a.Dataset.counts(4 * sample, 4 * beam, data.axis.values, exposure_ratio=1.3,
+                            flight_path_m=10., t0_us=.01, incident_flux=data.incident_flux)
+    more, = solve(a.Param.free(.0001, .00005, .0003)).reference_densities
+    assert more.standard_error == pytest.approx(estimate.standard_error / 2, rel=1e-4, abs=0.)
     for invalid in (a.Param.free(.0001, 0.), a.Param.free(.0001, -.001, .001)):
         with pytest.raises(a.AnalysisError, match="finite nonnegative bounds"):
             solve(invalid)

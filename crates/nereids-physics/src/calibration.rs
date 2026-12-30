@@ -85,6 +85,7 @@ pub enum FitStatistic {
 
 #[derive(Clone, Debug)]
 pub struct CalibrationStatistics {
+    pub reference_densities: Vec<nereids_core::records::Estimate>,
     pub opaque_floor: bool,
     /// Local distance in standard errors when the search exhausted its steps.
     pub remaining_se: Option<f64>,

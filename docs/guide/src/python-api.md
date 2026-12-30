@@ -466,8 +466,11 @@ and an independently bounded reference density, set
 Supply finite nonnegative bounds in atoms/barn. Use one entry per group.
 Numeric entries stay constant. The reference fit varies the bounded density
 jointly with the free geometry or pulse parameters. Their covariance
-includes that variation. Check `report.bound_parameters` before using the
-errors. A density on a bound makes the remaining errors conditional.
+includes that variation. Read `report.reference_densities` for the fitted
+groups in input order. Each entry gives the group `name`, `value` and
+`standard_error` in atoms/barn, and `bound`. A density on a bound has
+no standard error and appears in `report.bound_parameters`. The remaining
+errors are then conditional on its value.
 The calibration transfers only geometry and response to the sample.
 
 `Dataset.counts` detects dead and hot pixels before selecting regions. Set `detect_pixels=False` on the dataset to omit detection. Supplied masks remain active. Inspect `detected_count` and `exposure_source`. Supply both proton charges or an explicit `exposure_ratio`, which takes precedence. Use `exposure_ratio=1.` for equal exposures. Invalid charges raise `AnalysisError`. `CountsFitError` is an alias covering both paths.
