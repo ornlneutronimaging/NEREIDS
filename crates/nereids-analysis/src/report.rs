@@ -59,6 +59,16 @@ pub const STATIONARY: &str = "Stationary Poisson score";
 pub const STATISTICAL: &str = "Statistical convergence";
 pub const STEP_SIZE: &str = "Step-size convergence";
 
+pub fn termination_code(reason: &str) -> &str {
+    match reason {
+        STATISTICAL => "statistical",
+        STEP_SIZE => "step_size",
+        STATIONARY => "stationary",
+        ROUNDOFF | SEARCH_STOP => "roundoff",
+        other => other,
+    }
+}
+
 pub(crate) fn empty_map(input: &crate::run::Inputs<'_>, coords: &[(usize, usize)]) -> MapReport {
     let (_, h, w) = input.dataset.shape();
     let shape = (h, w);

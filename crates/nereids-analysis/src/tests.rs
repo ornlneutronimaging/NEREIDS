@@ -27,6 +27,7 @@ fn transmission() -> Dataset {
 
 #[test]
 fn detector_clock_and_selection() {
+    thermometry::tests::chunk_and_mask_sums();
     let scale = nereids_core::units::EnergyScale {
         t0_us: 3.,
         flight_path_m: 12.,
@@ -166,6 +167,7 @@ fn defaults_and_quality() {
 
 #[test]
 fn actionable_messages() {
+    thermometry::tests::failed_refits();
     adapters::error_details();
     let mut cases = vec![
         AnalysisError::Input("Supply an uncertainty for every observation.".into()),
@@ -268,10 +270,7 @@ fn embedded_project_matches_library_calls() {
     let (mut project, d, isotopes) = adapters::single_pixel(&copy);
     let rd = isotopes[&(26, 56)].clone();
     let edges = d.axis.values.clone();
-    let times = edges
-        .windows(2)
-        .map(|w| w[0].midpoint(w[1]))
-        .collect::<Vec<_>>();
+    let times: Vec<_> = edges.windows(2).map(|w| w[0].midpoint(w[1])).collect();
     let t = &project.transmission;
     let c = &project.counts;
     adapters::descending_spectra(&d, &isotopes, t, &times);
@@ -585,6 +584,7 @@ fn embedded_project_matches_library_calls() {
         reference_energy_ev: tf.reference_energy_ev,
         errors_scaled_by_residual_variance: false,
     });
+    thermometry::tests::probes_and_interval(&project.reports, &cf);
     let mut tiled = d.clone();
     let Measurement::Counts {
         sample, open_beam, ..

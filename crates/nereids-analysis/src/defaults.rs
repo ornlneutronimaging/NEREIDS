@@ -143,6 +143,11 @@ pub fn fit(mut groups: Vec<FitGroup>, path: FitPath) -> FitSettings {
 
 type Bounds = (Option<f64>, Option<f64>);
 const GAUSSIAN_TIME: Bounds = (Some(0.), Some(20.));
+pub const IMAGE_INPUT: &str = "Supply unmasked count images divisible into whole square blocks.";
+pub const COUNTS_INPUT: &str =
+    "Supply finite nonnegative whole counts that sum exactly in double precision.";
+pub const SHAPE_INPUT: &str = "Check the image shape, block masks and time edges for each pair.";
+pub const BLOCK_INPUT: &str = "Supply a positive integer block width.";
 pub const GAUSSIAN_INPUT: &str = "Supply starting Gaussian widths using delta_t_us (µs), delta_l_m (m) or delta_e_us (µs). At least one must be positive.";
 pub const MODERATOR_INPUT: &str = "Supply moderator shape as alpha_sqrt (µs⁻¹ eV⁻½), alpha_constant (µs⁻¹), beta (µs⁻¹), storage_fraction (dimensionless), burst_sigma_us (µs) and channel_fwhm_us (µs), in that order.";
 const TABLE_BOUNDS: [Bounds; 2] = [(Some(0.1), Some(10.)), (Some(-1.), Some(1.))];
