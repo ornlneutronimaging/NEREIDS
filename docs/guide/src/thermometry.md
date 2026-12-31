@@ -49,15 +49,17 @@ to `calibrate` even if you later edit the returned records.
   masks and redraw them when the foil moves. A stale mask can shift temperature
   by far more than its stated error. Overlapping masks or any block with
   no open counts over the run raise an error. Empty areas need contrast
-  and at least four bins with counts in both arms. Check the counts of
-  clear blocks and individual strengths. Even with matching grids, a changed
+  and at least four bins in the window with counts in both arms. Check clear
+  block counts and individual strengths. Even with matching grids, a changed
   setup needs a new `spectra` call and reference.
 - Supply the [detector return](python-api.md#estimate-detector-background-from-images)
   depth in mm, energy exponent and extra (rows, columns) in blocks per side.
   The delayed inverse-square model repeats the edge through the margins.
-  It fits one strength with separate levels and drifts. It omits scattering
-  in the foil and capture gamma rays, which can matter a few centimetres
-  from the detector. Check the separation yourself.
+  Only bins in the window enter the fit of the shared strength and each
+  pair's level and drift. Keep earlier frames for interpolation of delayed
+  returns at the window edge. The returned templates cover the window.
+  The model omits scattering in the foil and capture gamma rays, which can
+  matter a few centimetres from the detector. Check the separation yourself.
 
 ## Map one run
 

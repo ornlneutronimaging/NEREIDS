@@ -70,7 +70,12 @@ def _pairs(pairs, block, flight_path_m, t0_us):
         _native.require_matching_edges(edges, open_edges)
         if not data:
             axis = np.ascontiguousarray(edges, dtype=float).copy()
-        _native.require_matching_edges(axis, edges)
+        try:
+            _native.require_matching_edges(axis, edges)
+        except _native.EdgeMismatchError:
+            raise _native.EdgeMismatchError(
+                f"Pair {len(data) + 1} has different time edges from pair 1. Supply matching time edges."
+            ) from None
         empty, region = np.asanyarray(empty), np.asanyarray(region)
         if (empty.ndim != 2 or region.shape != empty.shape or not empty.size or
                 (masks and masks[0][0].shape != empty.shape) or sample.shape != beam.shape or
