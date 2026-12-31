@@ -60,14 +60,7 @@ def _blocks(image, block):
     return out
 
 
-def spectra(pairs, *, block, pixel_pitch_mm, margin, depth_mm, energy_exponent,
-            flight_path_m, t0_us, window_ev):
-    """Pool a detector return across runs and sum one foil spectrum per pair.
-
-    Each pair supplies sample, open, sample edges, open edges, exposure ratio,
-    empty mask and foil mask. Use boolean block masks, margins in blocks, pixel pitch
-    before summing, and Param values for flight path and time origin.
-    """
+def _pairs(pairs, block, flight_path_m, t0_us):
     if not isinstance(block, (int, np.integer)) or isinstance(block, bool) or block < 1:
         raise a._input(a._policy["block_input"])
     block = int(block)
@@ -89,6 +82,18 @@ def spectra(pairs, *, block, pixel_pitch_mm, margin, depth_mm, energy_exponent,
                                      exposure_ratio=ratio, detect_pixels=False, **geometry)._data)
         ratios.append(ratio)
         masks.append((empty.copy(), region.copy()))
+    return data, masks, ratios, geometry
+
+
+def spectra(pairs, *, block, pixel_pitch_mm, margin, depth_mm, energy_exponent,
+            flight_path_m, t0_us, window_ev):
+    """Pool a detector return across runs and sum one foil spectrum per pair.
+
+    Each pair supplies sample, open, sample edges, open edges, exposure ratio,
+    empty mask and foil mask. Use boolean block masks, margins in blocks, pixel pitch
+    before summing, and Param values for flight path and time origin.
+    """
+    data, masks, ratios, geometry = _pairs(pairs, block, flight_path_m, t0_us)
     model = (pixel_pitch_mm * block, tuple(margin), depth_mm, energy_exponent)
     window_ev = tuple(window_ev)
     bg, runs = _native._thermometry_spectra(
@@ -130,10 +135,40 @@ def read(run, calibration, *, temperature):
     effective error components and note. A missing interval means the
     combined error could not be estimated.
     """
-    error, interval, note, report, conversion, errors = calibration._thermometer.read(
-        run._run, a._json(temperature))
+    return _reading(calibration._thermometer.read(run._run, a._json(temperature)))
+
+
+def _reading(result):
+    error, interval, note, report, conversion, errors = result
     fit = a.FitReport(**report)
     for dip in fit.counts.sensitivity.dip_temperatures:
         dip.energy_ev = float(fit.energies_ev[dip.bin])
     conversion = a._wrap(conversion)
     return Reading(conversion.sample_k, error, interval, note, fit, conversion, errors)
+
+
+@dataclass(frozen=True)
+class TemperatureMap:
+    whole: Reading
+    sample_k: np.ndarray
+    counting_error_k: np.ndarray
+    scatter_error_k: np.ndarray
+    status: np.ndarray
+    complete: bool
+    spread_between_squares_k: float | None
+    rms_counting_error_k: float | None
+    ratio: float | None
+
+
+def map(run, pair, calibration, *, block, side, temperature, progress=None):
+    """Fit full squares of side blocks using the original pair and block size.
+
+    Local errors are in sample kelvin. Shared errors are in whole.effective_errors_k.
+    Return true from progress(done, total, None) to stop.
+    """
+    if not isinstance(side, (int, np.integer)) or isinstance(side, bool) or side < 1:
+        raise a._input("Supply a positive square side in blocks.")
+    data, masks, _, _ = _pairs([pair], block, run.flight_path_m, run.t0_us)
+    whole, sample, counting, scatter, status, *summary = calibration._thermometer.map(
+        run._run, (data[0], masks[0]), int(side), a._json(temperature), progress)
+    return TemperatureMap(_reading(whole), sample, counting, scatter, np.asarray(status), *summary)

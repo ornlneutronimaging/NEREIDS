@@ -44,6 +44,10 @@ def _means(k, column):
     beam = np.full((len(EDGES) - 1, 3, 4), 1e6)
     foil = np.zeros(beam.shape[1:], bool)
     foil[1, column:column + 2] = True
+    return _illuminate(k, beam, foil)
+
+
+def _illuminate(k, beam, foil):
     primary = RATIO * (beam - _return(beam, EDGES))
     primary[:, foil] *= _transmission(k)[:, None]
     sample = primary
@@ -228,3 +232,81 @@ def test_series_coverage():
         lo, hi = result.interval_k
         covered += lo <= 550. <= hi
     assert covered >= 35, covered
+
+
+@pytest.mark.server(tier="slow", reason="Whole-foil probes and independent single-square fits")
+def test_temperature_map():
+    pairs = []
+    for col, k in enumerate((300., 550.)):
+        beam = np.full((len(EDGES) - 1, 5, 9), 1e6)
+        beam[:, :, 6:] *= np.linspace(.4, .9, len(beam))[:, None, None]
+        foil = np.zeros((5, 9), bool)
+        foil[2:4, 2 * col:2 * col + 6] = True
+        foil[4, 4] = True
+        sample, _, _ = _illuminate(k, beam, foil)
+        pairs.append((np.rint(sample), np.rint(beam), EDGES, EDGES, RATIO, ~foil, foil))
+    ref, run = _spectra(pairs)
+    cal = _calibrate(ref)
+    pair = pairs[1]
+    sample, beam, edges, _, ratio, empty, foil = pair
+    temp = FREE(400., 150., 1000.)
+
+    def measure(p=pair, side=2, progress=None):
+        return th.map(run, p, cal, block=1, side=side, temperature=temp, progress=progress)
+
+    for p in [
+        pairs[0],
+        (sample + foil, beam, *pair[2:]),
+        (sample, beam + foil, *pair[2:]),
+        (sample, beam, edges + 1., edges + 1., *pair[4:]),
+        (*pair[:4], ratio * 2, empty, foil),
+        (*pair[:5], empty & False, foil),
+        (sample.transpose(0, 2, 1), beam.transpose(0, 2, 1), edges, edges, ratio, empty.T, foil.T),
+    ]:
+        with pytest.raises(a.AnalysisError, match="original pair"):
+            measure(p)
+    with pytest.raises(a.AnalysisError, match="positive square"):
+        measure(side=0)
+
+    result = measure()
+    assert result.complete
+    valid = np.zeros((3, 5), bool)
+    valid[1, 1:4] = True
+    np.testing.assert_equal(result.status, np.where(valid, "stationary", "masked"))
+    assert np.isnan(result.sample_k[~valid]).all()
+    np.testing.assert_allclose(result.sample_k[valid], 550., atol=.05)
+    assert result.whole.effective_errors_k == _read(run, cal).effective_errors_k
+    for key in zip(*np.where(valid)):
+        mask = np.zeros_like(foil)
+        y, x = key
+        mask[2 * y:2 * y + 2, 2 * x:2 * x + 2] = True
+        square, = _spectra([(*pair[:-1], mask)])
+        cfg = a.defaults.fit(square.data, cal.material)
+        cfg.spectrum.temperature = temp
+        cfg.background_shapes = square.shapes * (run.background.strength / square.background.strength)
+        fit = a.fit(square.data, a.Selection.pixel(0, 0), cal.material, cfg,
+                    calibration=cal.report.calibration)
+        estimate = next(e for e in fit.estimates if e.name == "temperature")
+        k = result.sample_k[key]
+        slope = .2 / (_effective(k + .1) - _effective(k - .1))
+        assert _effective(k) == pytest.approx(estimate.value)
+        assert result.counting_error_k[key] == pytest.approx(estimate.standard_error * slope)
+        scatter = fit.counts.sensitivity.temperature_error_with_scatter
+        assert result.scatter_error_k[key] == pytest.approx(scatter * slope)
+    spread = result.sample_k[valid].std(ddof=1)
+    errors = result.counting_error_k[valid]
+    rms = np.sqrt(np.mean(errors**2))
+    assert np.median(errors) != pytest.approx(errors.mean())
+    assert rms != pytest.approx(errors.mean())
+    assert rms != pytest.approx(np.median(errors))
+    assert result.spread_between_squares_k == pytest.approx(spread)
+    assert result.rms_counting_error_k == pytest.approx(rms)
+    assert result.ratio == pytest.approx(spread / rms)
+
+    partial = measure(progress=lambda done, total, statistic: done == 1)
+    assert not partial.complete and partial.status[1, 2] == "unvisited"
+    assert partial.spread_between_squares_k is None and partial.ratio is None
+    assert partial.rms_counting_error_k == result.counting_error_k[1, 1]
+    masked = measure(side=4)
+    assert masked.complete and (masked.status == "masked").all()
+    assert masked.status.shape == (2, 3) and masked.rms_counting_error_k is None

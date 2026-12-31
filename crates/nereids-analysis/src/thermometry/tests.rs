@@ -54,12 +54,20 @@ fn series() -> Vec<Spectrum> {
     let pairs = [pair(0), pair(1)];
     let runs = spectra(&pairs, &geometry).unwrap();
     let run = &runs[0];
-    let left = run
-        .templates(&pairs[0], &arr2(&[[true, false, false]]))
-        .unwrap();
-    let right = run
-        .templates(&pairs[0], &arr2(&[[false, true, false]]))
-        .unwrap();
+    let (left, right) = {
+        let project = run.projector(&pairs[0]).unwrap();
+        (project(&[(0, 0)]), project(&[(0, 1)]))
+    };
+    let original = run.templates(&pairs[0], &pairs[0].foil).unwrap();
+    assert_eq!(original, run.shapes);
+    let mut swapped = pair(0);
+    if let Measurement::Counts { open_beam, .. } = &mut swapped.data.measurement {
+        Arc::make_mut(open_beam)[[0, 0, 1]] += 1.;
+    }
+    assert!(run.projector(&swapped).is_err());
+    let mut shifted = pair(0);
+    shifted.data.axis.values[0] -= 1.;
+    assert!(run.projector(&shifted).is_err());
     for arm in 0..2 {
         for (i, value) in run.shapes[arm].iter().enumerate() {
             assert!((left[arm][i] + right[arm][i] - value).abs() < 1e-12 * value);
