@@ -2142,7 +2142,7 @@ source = "GUI design section 3.2: input, geometry, model, convergence and file e
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"
 fixture = "apps/gui/tests/data/single-pixel.h5"
-generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. Four times [[1, 1/2], [1/2, 5/2]] factors as L Lᵀ with columns (2, 1) and (0, 3). The thermometry guide requires stationary probes and complete covariance for a combined interval."
+generator = "apps/gui/tests/data/generate_project.py, 50 and 100 counts per detector bin with a constant 1 barn cross section; direct fitting library calls under the same configuration. Four times [[1, 1/2], [1/2, 5/2]] factors as L Lᵀ with columns (2, 1) and (0, 3). The thermometry guide requires stationary probes and complete covariance for a combined interval. Each refit starts at the nominal time, path, free pulse parameters and density, keeping fixed values and bounds."
 version = "h5py 3.16.0 and NumPy 2.5.5"
 
 ["nereids-gui::walkthrough_equivalence::seeded_walkthrough_fits"]
