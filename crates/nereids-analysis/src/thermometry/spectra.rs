@@ -1,13 +1,12 @@
 use crate::Measurement::Counts;
 use crate::{
     AnalysisError, Dataset, DetectorBackground, Geometry, Param,
-    background::{input, paired, projection, selected},
+    background::{fit_regions, input, paired, projection, selected},
     defaults::{BLOCK_INPUT, COUNTS_INPUT, IMAGE_INPUT, SHAPE_INPUT},
-    detector_background_regions,
+    display_energies, energy_scale,
 };
 use ndarray::{Array1, Array2, Array3, ArrayView3, ArrayViewMut3, Axis, s};
 use nereids_io::reduce::{pool_signal_masked, require_matching_edges};
-use nereids_io::tof::{BeamlineParams, tof_edges_to_energy_centers};
 use std::sync::Arc;
 
 fn check_counts(image: ArrayView3<'_, f64>) -> Result<(), AnalysisError> {
@@ -95,6 +94,7 @@ impl Spectrum {
             &data,
             &pair.empty,
             target,
+            self.bins.clone(),
             g.pixel_pitch_mm,
             g.depth_mm,
             g.energy_exponent,
@@ -102,7 +102,7 @@ impl Spectrum {
         )?;
         let size = target.iter().filter(|&&v| v).count() as f64;
         let scale = |x: &f64| x * self.background.strength * size;
-        Ok(project(target).map(|arm| arm[self.bins.clone()].iter().map(scale).collect()))
+        Ok(project(target).map(|arm| arm.iter().map(scale).collect()))
     }
 
     pub(super) fn scaled(&self, scale: f64) -> [Option<Vec<f64>>; 2] {
@@ -112,7 +112,7 @@ impl Spectrum {
     }
 }
 
-/// Pool the detector return before cutting all spectra to the same measured bins.
+/// Fit the detector return and sum the foil counts over the same measured bins.
 pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, AnalysisError> {
     let first = pairs
         .first()
@@ -150,25 +150,19 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
         images.push(data);
         masks.push((&pair.empty, &pair.foil));
     }
-    let beam = BeamlineParams {
-        flight_path_m: path,
-        delay_us: origin,
-    };
-    let energy = tof_edges_to_energy_centers(axis, &beam)?;
+    let scale = energy_scale(images[0].geometry, true)?;
+    let energy = display_energies(&first.data.axis, scale)?;
     let (lo, hi) = g.window_ev;
     let in_window = |e: &f64| lo > 0. && hi.is_finite() && (lo..=hi).contains(e);
-    let mut bins = energy
-        .iter()
-        .rev()
-        .enumerate()
-        .filter(|(_, e)| in_window(e));
+    let mut bins = energy.iter().enumerate().filter(|(_, e)| in_window(e));
     let (start, _) = bins
         .next()
         .ok_or_else(|| input("Supply a positive energy window containing measured bins."))?;
     let stop = bins.next_back().map_or(start, |(i, _)| i) + 1;
-    let background = Arc::new(detector_background_regions(
+    let background = Arc::new(fit_regions(
         &images.iter().collect::<Vec<_>>(),
         &masks,
+        Some(start..stop),
         g.pixel_pitch_mm,
         g.depth_mm,
         g.energy_exponent,
@@ -193,7 +187,7 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
         let size = pixels.len() as f64;
         let shapes = background.background_shapes[index]
             .each_ref()
-            .map(|v| v[start..stop].iter().map(|x| x * size).collect());
+            .map(|v| v.iter().map(|x| x * size).collect());
         result.push(Spectrum {
             data,
             index,

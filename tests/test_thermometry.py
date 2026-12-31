@@ -75,10 +75,26 @@ def _read(run, cal):
 
 
 def test_one_dip():
-    ref, run = _spectra(_pairs(), (48., 52.))
-    result = _read(run, _calibrate(ref, error=0., density=a.Param.fixed(DENSITY)))
+    def reading(pairs):
+        ref, run = _spectra(pairs, (48., 52.))
+        return _read(run, _calibrate(ref, error=0., density=a.Param.fixed(DENSITY)))
+
+    result = reading(_pairs())
     assert result.sample_k == pytest.approx(550., abs=.02)
     assert result.interval_k is None and "dips" in result.note
+
+    def full(start):
+        prefix = np.arange(start, EDGES[0], .25)
+        edges = np.r_[prefix, EDGES]
+        for s, o, _, _, c, empty, foil in _pairs():
+            beam = np.full((len(prefix), *foil.shape), 1e6)
+            beam[0] *= 100
+            sample = c * beam
+            sample[0, foil] /= 2
+            yield np.vstack((sample, s)), np.vstack((beam, o)), edges, edges, c, empty, foil
+
+    for start in (3., 1.):
+        assert reading(full(start)).sample_k == pytest.approx(result.sample_k, abs=.1)
 
 
 def _detector_pairs():

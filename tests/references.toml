@@ -2233,7 +2233,7 @@ source = "The independent SciPy integration in crates/nereids-counts/src/model_t
 
 ["tests/test_thermometry.py::test_one_dip"]
 kind = "other-implementation"
-source = "Direct detector return and independent Debye and SLBW integration at 550 K. A single dip cannot determine scatter."
+source = "Direct detector return and independent Debye and SLBW integration at 550 K. A single dip cannot determine scatter. The 48–52 eV midpoints and their interpolation neighbours lie inside the original stack, so the earlier flash cannot contribute."
 
 ["tests/test_thermometry.py::test_thermometry"]
 tier = "slow"

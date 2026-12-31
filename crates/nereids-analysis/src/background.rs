@@ -2,6 +2,7 @@ use crate::{AnalysisError, Dataset, Exposure, Measurement, SpectrumUnit, energy_
 use ndarray::{Array1, Array2, Array3, Axis};
 use nereids_io::reduce::{combine_masks, detect_dead_pixels};
 use std::f64::consts::PI;
+use std::ops::Range;
 
 #[derive(Clone)]
 pub struct DetectorBackground {
@@ -112,6 +113,7 @@ pub(super) fn projection<'a>(
     data: &'a Dataset,
     empty: &'a Array2<bool>,
     region: &Array2<bool>,
+    bins: Range<usize>,
     pixel_pitch_mm: f64,
     depth_mm: f64,
     energy_exponent: f64,
@@ -125,13 +127,20 @@ pub(super) fn projection<'a>(
     if edges.len() != n + 1
         || data.axis.unit != SpectrumUnit::TofMicroseconds
         || !data.axis.increasing_time_edges()
+        || edges.iter().any(|t| !t.is_finite())
     {
         return Err(input(
             "Supply increasing detector time edges in microseconds.",
         ));
     }
     let scale = energy_scale(data.geometry, true)?;
-    let times = data.axis.detector_times(scale)?;
+    let axis = crate::Axis {
+        values: edges[bins.start..=bins.end].to_vec(),
+        ..data.axis
+    };
+    let targets = axis.detector_times(scale)?;
+    // Only delayed source interpolation may reach outside the fitted bins.
+    let times: Vec<_> = edges.windows(2).map(|e| e[0].midpoint(e[1])).collect();
     let widths: Vec<_> = edges.windows(2).map(|e| e[1] - e[0]).collect();
     if [empty, region]
         .iter()
@@ -177,12 +186,12 @@ pub(super) fn projection<'a>(
         let (matrix, step) = weights(target, pixel_pitch_mm, depth_mm, margin);
         let arm = |counts, ratio| {
             let rates = project(counts, open_beam, empty, ratio, &matrix);
-            let mut shape = vec![0.; n];
+            let mut shape = vec![0.; bins.len()];
             for (k, spectrum) in rates.columns().into_iter().enumerate() {
                 let stretch =
                     1. + (2. * depth_mm + k as f64 * step) / (1000. * scale.flight_path_m);
                 let mut j = 0;
-                for (i, &t) in times.iter().enumerate() {
+                for (i, &t) in targets.iter().enumerate() {
                     let u = scale.t0_us + (t - scale.t0_us) / stretch;
                     while j + 1 < n && times[j + 1] <= u {
                         j += 1;
@@ -196,7 +205,8 @@ pub(super) fn projection<'a>(
                 }
             }
             for (i, v) in shape.iter_mut().enumerate() {
-                *v *= widths[i] * (scale.energy_ev(times[i]) / 20.).powf(energy_exponent);
+                *v *= widths[bins.start + i]
+                    * (scale.energy_ev(targets[i]) / 20.).powf(energy_exponent);
             }
             shape
         };
@@ -208,27 +218,25 @@ fn profile(
     data: &Dataset,
     empty: &Array2<bool>,
     region: &Array2<bool>,
+    bins: Range<usize>,
     templates: impl Fn(&Array2<bool>) -> [Vec<f64>; 2],
 ) -> Result<Profile, AnalysisError> {
     let ([sample, open_beam], exposure) = paired(data)?;
     let c = exposure.ratio();
-    let times = data
-        .axis
-        .detector_times(energy_scale(data.geometry, true)?)?;
-    let n = times.len();
+    let edges = &data.axis.values;
     let [ho, hs] = templates(empty);
     let pixels = selected(empty);
     let pooled =
         |image: &Array3<f64>, i| pixels.iter().map(|&(y, x)| image[(i, y, x)]).sum::<f64>();
     let mut rows = Vec::new();
-    for i in 0..n {
+    for (j, i) in bins.enumerate() {
         let o = pooled(open_beam, i);
         let s = pooled(sample, i);
         if o > 0. && s > 0. {
             let y = s / (c * o);
             let w = 1. / (y * y * (1. / s + 1. / o));
-            let x = (hs[i] / c - ho[i]) * pixels.len() as f64 / o;
-            rows.push([w, times[i], x, y]);
+            let x = (hs[j] / c - ho[j]) * pixels.len() as f64 / o;
+            rows.push([w, edges[i].midpoint(edges[i + 1]), x, y]);
         }
     }
     if rows.len() < 4 {
@@ -293,6 +301,18 @@ pub fn detector_background_regions(
     exponent: f64,
     margin: (usize, usize),
 ) -> Result<DetectorBackground, AnalysisError> {
+    fit_regions(pairs, regions, None, pitch_mm, depth_mm, exponent, margin)
+}
+
+pub(super) fn fit_regions(
+    pairs: &[&Dataset],
+    regions: &[(&Array2<bool>, &Array2<bool>)],
+    window: Option<Range<usize>>,
+    pitch_mm: f64,
+    depth_mm: f64,
+    exponent: f64,
+    margin: (usize, usize),
+) -> Result<DetectorBackground, AnalysisError> {
     if pairs.is_empty() || pairs.len() != regions.len() {
         return Err(input(
             "Supply at least one sample and open pair and one region per pair.",
@@ -312,8 +332,18 @@ pub fn detector_background_regions(
                     )));
                 }
             }
-            let templates = projection(d, empty, region, pitch_mm, depth_mm, exponent, margin)?;
-            profile(d, empty, region, templates)
+            let bins = window.clone().unwrap_or_else(|| 0..d.shape().0);
+            let templates = projection(
+                d,
+                empty,
+                region,
+                bins.clone(),
+                pitch_mm,
+                depth_mm,
+                exponent,
+                margin,
+            )?;
+            profile(d, empty, region, bins, templates)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let info = fits.iter().map(|p| p.info).sum::<f64>();
