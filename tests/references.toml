@@ -133,6 +133,7 @@
 "nereids-transmission::lm::tests::nearly_parallel_columns" = { kind = "closed-form", source = "For x=(-1,0,1), y=(1,-2,1)+0.01x and f=a+b(1+1e-6x), orthogonality gives b=10000, a=-b and RSS=6. Independent unit slopes clip to ±1 while a second slope fits 0.5. A cubic rise at the bound exceeds the linear gain but decreases on a sufficiently short step. A jump of two at zero gives no decrease on (0,1]." }
 "nereids-transmission::lm::tests::logarithm_domain" = { kind = "closed-form", source = "The real solution of log(p)=-10 is p=exp(-10)." }
 ["nereids-io::endf::tests::fe56_distribution_names"]
+mirror = "https://github.com/IAEA-NRDCNetwork/ENDF-PENDF-File/blob/4d1efecd8fa94a174a55a364b182f3aeb4080d4b/JENDL-5/n/n-H1-0125.enf.zip"
 generator = "crates/endf-mat/scripts/neutron_tables.py"
 version = "2026-12-12"
 indexes = ["https://www-nds.iaea.org/public/download-endf/ENDF-B-VIII.1/n/", "https://www-nds.iaea.org/public/download-endf/JEFF-3.3/n/", "https://www-nds.iaea.org/public/download-endf/JENDL-5/n/"]

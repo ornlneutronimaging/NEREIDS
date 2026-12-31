@@ -206,7 +206,15 @@ impl EndfRetriever {
         let url = format!("{IAEA_BASE_URL}/{}/{}", library.url_path(), zip_filename);
         let bytes = self
             .fetch_bytes(&url, true)
-            .map_err(|err| err.into_retrieval_error(isotope, library))?;
+            .map_err(|err| err.into_retrieval_error(isotope, library))
+            .or_else(|err| {
+                if library != EndfLibrary::Jendl5 || !err.is_remote_access_blocked() {
+                    return Err(err);
+                }
+                // Keep the refusal so a failed mirror stops the remaining batch.
+                self.fetch_bytes(&jendl_mirror_url(isotope, mat), false)
+                    .map_err(|_| err)
+            })?;
         extract_endf_from_zip(&bytes)
     }
 
@@ -607,6 +615,12 @@ fn nndc_endf_url(isotope: &Isotope, library: EndfLibrary) -> Option<String> {
     ))
 }
 
+fn jendl_mirror_url(isotope: &Isotope, mat: u32) -> String {
+    const BASE: &str = "https://raw.githubusercontent.com/IAEA-NRDCNetwork/ENDF-PENDF-File/4d1efecd8fa94a174a55a364b182f3aeb4080d4b/JENDL-5/n";
+    let sym = isotope.element_symbol().unwrap_or("X");
+    format!("{BASE}/n-{sym}{}-{mat:04}.enf.zip", isotope.a())
+}
+
 fn is_access_block_status(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::FORBIDDEN || status == reqwest::StatusCode::TOO_MANY_REQUESTS
 }
@@ -736,6 +750,8 @@ mod tests {
         assert!(!has_endf_evaluation_for(4, 10, EndfB8_1));
         let url = nndc_endf_url(&fe, lib).unwrap();
         assert_eq!(url.rsplit('/').next(), Some("n-026_Fe_056.endf"));
+        let h = Isotope::new(1, 1).unwrap();
+        assert!(jendl_mirror_url(&h, 125).ends_with("/JENDL-5/n/n-H1-0125.enf.zip"));
         assert_eq!(
             lib.zip_filename(&fe, mat_number(&fe, lib).unwrap()),
             "n_2631_26-Fe-56.zip"
