@@ -276,6 +276,7 @@ Resonance parameters are sourced from evaluated nuclear data libraries
 
 The default is JENDL-5. Other choices are ENDF/B-VIII.0, ENDF/B-VIII.1,
 JEFF-3.3, TENDL-2023 and CENDL-3.2.
+If IAEA refuses a JENDL-5 download, NEREIDS tries the [NRDC archive on GitHub](https://github.com/IAEA-NRDCNetwork/ENDF-PENDF-File). For JENDL-5, cite [O. Iwamoto et al., J. Nucl. Sci. Technol. 60, 1–60 (2023)](https://doi.org/10.1080/00223131.2022.2141903).
 
 File 2 must describe one isotope with ZAI=ZA and ABN=1.
 The parser warns about two exceptions to ENDF-102. A single
