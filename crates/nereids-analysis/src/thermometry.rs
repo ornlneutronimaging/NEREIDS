@@ -1,13 +1,16 @@
 //! Temperature readings from one series of paired counts on a Debye solid.
+mod map;
 mod spectra;
 #[cfg(test)]
 pub(crate) mod tests;
+pub use map::{TemperatureMap, map};
 pub use spectra::{GeometrySettings, Pair, Spectrum, block_sums, spectra};
 
 use crate::{
-    AnalysisError, CalibrationReport, EstimateRole, FitGroup, FitPath, FitReport, Isotopes, Param,
-    ReferenceValues, RunControl, SavedCalibration, SavedLaw, SavedResolution, Selection,
-    TransmissionInstrument, background::input, calibration, defaults, termination_code,
+    AnalysisError, CalibrationReport, Dataset, EstimateRole, FitGroup, FitPath, FitReport,
+    FitSettings, Isotopes, Param, ReferenceValues, RunControl, SavedCalibration, SavedLaw,
+    SavedResolution, Selection, TransmissionInstrument, background::input, calibration, defaults,
+    termination_code,
 };
 use nereids_physics::{
     calibration::Calibration as Instrument,
@@ -237,6 +240,38 @@ fn failure(error: Error) -> Result<String> {
     ))
 }
 
+fn start_probes(data: &mut Dataset, settings: &mut FitSettings, report: &CalibrationReport) {
+    use TransmissionInstrument::{Gaussian, Moderator, Tabulated};
+    let cal = &report.calibration;
+    data.geometry.time_zero_us = Some(cal.time_zero_us);
+    data.geometry.flight_path_m = Some(cal.flight_path_m);
+    let pulse: &mut [Param] = match &mut settings.instrument {
+        Some(Gaussian(p)) => p,
+        Some(Moderator { shape, .. }) => shape,
+        Some(Tabulated { width, .. }) => width,
+        _ => &mut [],
+    };
+    // Counts reports free parameters in this order, omitting equal bounds.
+    let starts = settings
+        .time_zero_us
+        .iter_mut()
+        .chain(&mut settings.flight_path_m)
+        .chain(pulse)
+        .chain(settings.spectrum.groups.iter_mut().map(|g| &mut g.density))
+        .filter_map(|p| match p {
+            Param::Free {
+                start,
+                lower,
+                upper,
+            } if lower.is_none() || lower != upper => Some(start),
+            _ => None,
+        });
+    let densities = report.reference_densities.iter().map(|d| &d.value);
+    for (start, &value) in starts.zip(cal.values.iter().chain(densities)) {
+        *start = value;
+    }
+}
+
 /// Fit a reference and prepare shared uncertainty probes for its series.
 pub fn calibrate<'a>(
     reference: &Spectrum,
@@ -274,14 +309,19 @@ pub fn calibrate<'a>(
     settings.flight_path_m = Some(reference.geometry.flight_path_m);
     settings.instrument = Some(instrument.clone());
     let pixel = &Selection::Pixel(0, 0);
+    let mut data = reference.data.clone();
     let mut solve = |t, scale, probe: Option<&str>| {
         settings.reference = Some(ReferenceValues {
             temperature_k: Some(effective(t)?),
-            densities: vec![Some(group.density.start())],
+            densities: vec![Some(settings.spectrum.groups[0].density.start())],
         });
         settings.background_shapes = reference.scaled(scale);
-        calibration::calibrate_foil(&reference.data, pixel, &isotopes, &settings, control)
-            .map_err(|e| calibration_error(e, &instrument, probe))
+        let report = calibration::calibrate_foil(&data, pixel, &isotopes, &settings, control)
+            .map_err(|e| calibration_error(e, &instrument, probe))?;
+        if probe.is_none() {
+            start_probes(&mut data, &mut settings, &report);
+        }
+        Ok(report)
     };
     let report = solve(reference_k, 1., None)?;
     let bg = &reference.background;
@@ -325,6 +365,13 @@ fn temperature(fit: &FitReport) -> Result<f64> {
 }
 
 impl Calibration {
+    fn settings(&self, temperature: Param) -> crate::FitSettings {
+        let mut settings = defaults::fit(vec![], FitPath::Counts);
+        settings.spectrum.groups.push(self.group.clone());
+        settings.spectrum.temperature = Some(temperature);
+        settings
+    }
+
     fn convert(&self, t: f64) -> Result<SampleTemperature> {
         Ok(sample_temperature(t, self.debye_k, &self.lines)?)
     }
@@ -382,9 +429,7 @@ pub fn read<'a>(
         return Err(input("Supply a free effective temperature in kelvin.").into());
     }
     let control = control.into();
-    let mut settings = defaults::fit(vec![], FitPath::Counts);
-    settings.spectrum.groups.push(cal.group.clone());
-    settings.spectrum.temperature = Some(temperature_k);
+    let mut settings = cal.settings(temperature_k);
     let pixel = &Selection::Pixel(0, 0);
     reading(cal, |c, scale| {
         settings.background_shapes = run.scaled(scale);

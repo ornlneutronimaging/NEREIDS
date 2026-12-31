@@ -1,7 +1,7 @@
 use crate::Measurement::Counts;
 use crate::{
     AnalysisError, Dataset, DetectorBackground, Geometry, Param,
-    background::{fit_regions, input, paired, projection, selected},
+    background::{Pixels, Templates, fit_regions, input, paired, projection, selected},
     defaults::{BLOCK_INPUT, COUNTS_INPUT, IMAGE_INPUT, SHAPE_INPUT},
     display_energies, energy_scale,
 };
@@ -72,7 +72,10 @@ pub struct Spectrum {
     pub index: usize,
     pub shapes: [Vec<f64>; 2],
     pub geometry: GeometrySettings,
-    bins: std::ops::Range<usize>,
+    pub(super) bins: std::ops::Range<usize>,
+    edges: Vec<f64>,
+    empty: Array2<bool>,
+    foil: Array2<bool>,
 }
 
 impl Spectrum {
@@ -83,26 +86,55 @@ impl Spectrum {
         pair: &Pair,
         target: &Array2<bool>,
     ) -> Result<[Vec<f64>; 2], AnalysisError> {
-        let g = self.geometry;
-        let mut data = pair.data.clone();
-        data.geometry = self.data.geometry;
-        if data.axis.values.get(self.bins.start..=self.bins.end) != Some(&self.data.axis.values[..])
-        {
+        if target.dim() != self.foil.dim() || !target.iter().any(|&v| v) {
             return Err(input(SHAPE_INPUT));
         }
+        Ok(self.projector(pair)?(&selected(target)))
+    }
+
+    pub(super) fn projector<'a>(
+        &'a self,
+        pair: &'a Pair,
+    ) -> Result<impl Fn(&Pixels) -> Templates + 'a, AnalysisError> {
+        let g = self.geometry;
+        let (arms, exposure) = paired(&pair.data)?;
+        let (sums, original) = paired(&self.data)?;
+        let pixels = selected(&self.foil);
+        let mismatch = || input("Supply the original pair used for this spectrum.");
+        if pair.foil != self.foil
+            || pair.empty != self.empty
+            || pair.data.axis.values != self.edges
+            || self.data.axis.values != self.edges[self.bins.start..=self.bins.end]
+            || exposure.ratio() != original.ratio()
+        {
+            return Err(mismatch());
+        }
+        let (rows, cols) = self.foil.dim();
+        for (arm, sum) in arms.into_iter().zip(sums) {
+            if arm.dim() != (self.edges.len() - 1, rows, cols) {
+                return Err(mismatch());
+            }
+            check_counts(arm.view())?;
+            let counts =
+                pool_signal_masked(arm.slice(s![self.bins.clone(), .., ..]), &pixels, &[])?;
+            if counts.iter().ne(sum.iter()) {
+                return Err(mismatch());
+            }
+        }
         let project = projection(
-            &data,
-            &pair.empty,
-            target,
+            &pair.data,
+            self.data.geometry,
+            (&pair.empty, &pair.foil),
             self.bins.clone(),
             g.pixel_pitch_mm,
             g.depth_mm,
             g.energy_exponent,
             g.margin,
         )?;
-        let size = target.iter().filter(|&&v| v).count() as f64;
-        let scale = |x: &f64| x * self.background.strength * size;
-        Ok(project(target).map(|arm| arm.iter().map(scale).collect()))
+        Ok(move |target: &Pixels| {
+            let scale = |x: &f64| x * self.background.strength * target.len() as f64;
+            project(target).map(|arm| arm.iter().map(scale).collect())
+        })
     }
 
     pub(super) fn scaled(&self, scale: f64) -> [Option<Vec<f64>>; 2] {
@@ -169,7 +201,7 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
         g.margin,
     )?);
     let mut result = Vec::new();
-    for (index, (mut data, (_, foil))) in images.into_iter().zip(masks).enumerate() {
+    for (index, (mut data, (empty, foil))) in images.into_iter().zip(masks).enumerate() {
         let ([sample, open_beam], exposure) = paired(&data)?;
         let pixels = selected(foil);
         let sum = |cube: &Array3<f64>| -> Result<_, AnalysisError> {
@@ -182,7 +214,7 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
             open_beam: sum(open_beam)?,
             exposure,
         };
-        data.axis.values = axis[start..=stop].to_vec();
+        let edges = std::mem::replace(&mut data.axis.values, axis[start..=stop].to_vec());
         data.pixel_mask = None;
         let size = pixels.len() as f64;
         let shapes = background.background_shapes[index]
@@ -195,6 +227,9 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
             shapes,
             geometry: *g,
             bins: start..stop,
+            edges,
+            empty: empty.clone(),
+            foil: foil.clone(),
         });
     }
     Ok(result)
