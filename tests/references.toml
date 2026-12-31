@@ -2137,7 +2137,7 @@ source = "GUI design section 4, docs/guide/src/defaults.md. Reduced chi-square a
 
 ["nereids-analysis::tests::actionable_messages"]
 kind = "consistency"
-source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound. Both moderator widths must be finite and nonnegative. The Python thermometry contract distinguishes initial calibration failures from uncertainty refits and preserves cancellation."
+source = "GUI design section 3.2: input, geometry, model, convergence and file errors give a next action in at most two sentences. A normalized grid change can come from a predicted bin alone, including when every parameter is at a bound. Both moderator widths must be finite and nonnegative. For nonconvergence or the pre-origin limit, initial calibration advises checking masks and, for a free pulse, its starting values. A failed reference refit removes the interval. Cancellation propagates."
 
 ["nereids-analysis::tests::embedded_project_matches_library_calls"]
 kind = "other-implementation"
@@ -2238,12 +2238,12 @@ source = "Direct detector return and independent Debye and SLBW integration at 5
 ["tests/test_thermometry.py::test_thermometry"]
 tier = "slow"
 kind = "other-implementation"
-source = "Gauss-Legendre integration of the Debye coth integral and the detector bins, Gauss-Hermite integration of free-gas SLBW profiles, direct delayed inverse-square return with replicated edges, and explicit paired fits with each input shifted separately. Summing the same counts in square blocks preserves the foil spectrum. The twice-reference diagnostic leaves readings and intervals unchanged."
+source = "Gauss-Legendre integration of the Debye coth integral and the detector bins, Gauss-Hermite integration of free-gas SLBW profiles, direct delayed inverse-square return with replicated edges, and explicit paired fits with each input shifted separately. Summing the same counts in square blocks preserves the foil spectrum. Copies retain the saved inputs, so editing the report leaves the reading, interval and note unchanged. A perturbed sample exceeds twice the reference deviance per degree of freedom."
 
 ["tests/test_thermometry.py::test_missing_interval"]
 tier = "slow"
 kind = "closed-form"
-source = "The generated density and time origin exceed the imposed upper limits. A binding constraint, missing covariance or a probe without stationary convergence leaves no two-sided calibration error."
+source = "The generated density and time origin exceed the imposed upper limits. The lower reference probe is 300 K minus 310 K, outside the positive temperature domain. A binding constraint or failed probe leaves no combined interval. Reading requires another pair from the same series and a free effective temperature."
 
 ["tests/test_thermometry.py::test_series_coverage"]
 tier = "slow"

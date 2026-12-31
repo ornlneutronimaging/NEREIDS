@@ -77,7 +77,8 @@ pub struct Spectrum {
 }
 
 impl Spectrum {
-    /// Project summed templates for another target in the original blocked pair without refitting the background.
+    /// Supply this spectrum's original blocked pair to project summed templates
+    /// for another target without refitting the background.
     pub fn templates(
         &self,
         pair: &Pair,

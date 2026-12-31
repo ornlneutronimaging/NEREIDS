@@ -28,5 +28,5 @@ testing purposes is permitted.
 
 Fixtures here are intentionally small (one isotope per formalism). If
 you need more comprehensive ENDF coverage during development, use
-`pixi run python -c "import nereids; nereids.load_endf(z, a)"` which
+`pixi run python -c "import nereids; nereids.load_endf(72, 177, library='endf8.1')"` which
 auto-fetches to `~/Library/Caches/nereids/endf/…`.

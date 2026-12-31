@@ -1,3 +1,4 @@
+mod thermometry;
 use super::{PyResonanceData, physics::PyCalibration};
 use analysis::{
     Axis, Dataset, FitSettings, Geometry, Isotopes, Measurement, Selection, SpectrumUnit,
@@ -37,10 +38,15 @@ fn warn<'a>(py: Python<'_>, messages: impl IntoIterator<Item = &'a str>) -> PyRe
 }
 
 pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
+    error_message(e, None)
+}
+
+fn error_message(e: analysis::AnalysisError, message: Option<String>) -> PyErr {
     Python::attach(|py| -> PyResult<PyErr> {
-        let summary = e.summary();
-        let detail = e.detail();
-        let text = e.explanation();
+        let (summary, detail, text) = match message {
+            Some(m) => (m.clone(), m.clone(), m),
+            None => (e.summary(), e.detail(), e.explanation()),
+        };
         let special = match &e {
             analysis::AnalysisError::Model { context, .. } => {
                 context.pre_origin_stop.map(|p| match p {
@@ -48,23 +54,16 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
                     analysis::FitPath::Transmission => "TransmissionPreOriginLimitError",
                 })
             }
+            analysis::AnalysisError::Convergence { last, .. } => Some(match last.statistic {
+                Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
+                Some(analysis::Statistic::ChiSquare(_)) => "TransmissionDidNotConverge",
+                None => "FitDidNotConverge",
+            }),
             _ => None,
         };
         let exc = if let Some(class) = special {
             let ty = py.import("nereids.solver_errors")?.getattr(class)?;
             PyErr::from_value(ty.call1((text,))?)
-        } else if let analysis::AnalysisError::Convergence { last, .. } = &e {
-            let class = match last.statistic {
-                Some(analysis::Statistic::Deviance(_)) => "CountsDidNotConverge",
-                Some(analysis::Statistic::ChiSquare(_)) => "TransmissionDidNotConverge",
-                None => "FitDidNotConverge",
-            };
-            let ty = py.import("nereids.solver_errors")?.getattr(class)?;
-            let err = PyErr::from_value(ty.call1((text,))?);
-            if let Some(cause) = &last.cause {
-                err.set_cause(py, Some(AnalysisError::new_err(cause.clone())));
-            }
-            err
         } else {
             AnalysisError::new_err(text)
         };
@@ -82,6 +81,9 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
             }
         }
         if let analysis::AnalysisError::Convergence { last, .. } = &e {
+            if let Some(cause) = &last.cause {
+                exc.set_cause(py, Some(AnalysisError::new_err(cause.clone())));
+            }
             if last.cancelled {
                 value.setattr("kind", "Cancelled")?;
             }
@@ -122,6 +124,35 @@ pub(super) fn error(e: analysis::AnalysisError) -> PyErr {
         Ok(exc)
     })
     .unwrap_or_else(|err| err)
+}
+
+fn material(
+    data: Vec<PyResonanceData>,
+    groups: &[analysis::FitGroup],
+) -> PyResult<(Isotopes, Option<String>)> {
+    let mut libraries = std::collections::BTreeSet::new();
+    let mut isotopes = Isotopes::new();
+    let invalid = |_| input("Check the resonance data.");
+    for d in data {
+        let (z, a) = (d.inner.isotope.z(), d.inner.isotope.a());
+        let mut members = groups.iter().flat_map(|g| &g.members);
+        if let Some(name) = d.endf_library()
+            && members.any(|&(x, y, _)| (x, y) == (z, a))
+        {
+            libraries.insert(name);
+        }
+        if let Some(previous) = isotopes.insert((z, a), d.inner.clone())
+            && !std::sync::Arc::ptr_eq(&previous, &d.inner)
+            && serde_json::to_vec(previous.as_ref()).map_err(invalid)?
+                != serde_json::to_vec(d.inner.as_ref()).map_err(invalid)?
+        {
+            let msg = format!("Duplicate resonance data for Z={z}, A={a}.");
+            return Err(input(&msg));
+        }
+    }
+    let library =
+        (!libraries.is_empty()).then(|| libraries.into_iter().collect::<Vec<_>>().join(", "));
+    Ok((isotopes, library))
 }
 
 fn input(message: &str) -> PyErr {
@@ -444,40 +475,13 @@ impl _Dataset {
         prediction: Option<(Vec<f64>, usize)>,
     ) -> PyResult<Py<PyAny>> {
         let settings: FitSettings = parse(settings)?;
-        let mut libraries = std::collections::BTreeSet::new();
-        let mut isotopes = Isotopes::new();
-        for d in data {
-            let key = (d.inner.isotope.z(), d.inner.isotope.a());
-            if let Some(name) = d.endf_library()
-                && settings
-                    .spectrum
-                    .groups
-                    .iter()
-                    .flat_map(|g| &g.members)
-                    .any(|&(z, a, _)| (z, a) == key)
-            {
-                libraries.insert(name);
-            }
-            if let Some(previous) = isotopes.insert(key, d.inner.clone())
-                && !std::sync::Arc::ptr_eq(&previous, &d.inner)
-                && serde_json::to_vec(previous.as_ref())
-                    .map_err(|_| input("Check the resonance data."))?
-                    != serde_json::to_vec(d.inner.as_ref())
-                        .map_err(|_| input("Check the resonance data."))?
-            {
-                return Err(input(&format!(
-                    "Duplicate resonance data for Z={}, A={}.",
-                    key.0, key.1
-                )));
-            }
-        }
+        let (isotopes, library) = material(data, &settings.spectrum.groups)?;
         let selection: Selection = parse(selection)?;
         let mut dataset = std::borrow::Cow::Borrowed(&self.0);
-        if !libraries.is_empty() {
-            let name = libraries.into_iter().collect::<Vec<_>>().join(", ");
-            if dataset.endf_library.as_ref() != Some(&name) {
-                dataset.to_mut().endf_library = Some(name);
-            }
+        if let Some(name) = library
+            && dataset.endf_library.as_ref() != Some(&name)
+        {
+            dataset.to_mut().endf_library = Some(name);
         }
         let dataset = dataset.as_ref();
         let cal = calibration.as_ref().map(|c| &c.inner);
@@ -785,6 +789,7 @@ fn _compare_libraries<'py>(
 }
 
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    thermometry::register(m)?;
     m.add_function(wrap_pyfunction!(_compare_libraries, m)?)?;
     m.add("AnalysisError", m.py().get_type::<AnalysisError>())?;
     m.add_class::<_Dataset>()?;
