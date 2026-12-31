@@ -125,10 +125,15 @@ def _detector_pairs():
         np.testing.assert_equal(single.data.open_beam[:, 0, 0], o[:, foil].sum(1))
         direct = [_return(beam, EDGES)[:, foil].sum(1) for beam in (o, np.where(foil, s, RATIO * o))]
         np.testing.assert_allclose(spectrum.shapes, direct, rtol=1e-4)
-    with pytest.raises(nereids.EdgeMismatchError):
+    with pytest.raises(nereids.EdgeMismatchError, match="sample.*open beam"):
         _spectra([(s, o, EDGES, EDGES + 1, RATIO, clear, foil)])
-    with pytest.raises(nereids.EdgeMismatchError):
+    with pytest.raises(nereids.EdgeMismatchError, match="Pair 2.*time edges.*pair 1"):
         _spectra([pairs[0], (s, o, EDGES + 1, EDGES + 1, RATIO, clear, foil)])
+    sparse = s.copy()
+    sparse[3:-1, clear] = 0
+    reason = r"Pair 2.*four empty-area bins.*45\.5–52 eV.*wider window.*larger empty area"
+    with pytest.raises(a.AnalysisError, match=reason):
+        _spectra([pairs[0], (sparse, *pairs[1][1:])], (45.5, 52.))
     for sample, beam, empty, reason in [
         (s, o, clear | foil, "2 locations in both masks"),
         (s, o, clear & foil, "Pair 1 has no blocks in the empty mask"),

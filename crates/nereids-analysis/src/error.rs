@@ -90,6 +90,8 @@ pub enum AnalysisError {
 #[error("{message}")]
 pub struct IoFailure {
     message: String,
+    #[serde(skip)]
+    summary: Option<&'static str>,
     #[source]
     #[serde(skip)]
     pub source: Option<std::sync::Arc<nereids_io::error::IoError>>,
@@ -105,6 +107,7 @@ impl From<String> for IoFailure {
     fn from(message: String) -> Self {
         Self {
             message,
+            summary: None,
             source: None,
         }
     }
@@ -171,6 +174,7 @@ impl From<nereids_io::error::IoError> for AnalysisError {
         };
         Self::Io(IoFailure {
             message,
+            summary: Some(error.summary()),
             source: Some(std::sync::Arc::new(error)),
         })
     }
@@ -295,10 +299,7 @@ impl AnalysisError {
 
     pub fn summary(&self) -> String {
         match self {
-            Self::Io(io) => io
-                .source
-                .as_ref()
-                .map_or_else(|| io.message.clone(), |e| e.summary().into()),
+            Self::Io(io) => io.summary.unwrap_or(&io.message).to_owned(),
             _ => self.to_string(),
         }
     }

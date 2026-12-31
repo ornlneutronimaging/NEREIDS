@@ -68,6 +68,12 @@ fn series() -> Vec<Spectrum> {
     let mut shifted = pair(0);
     shifted.data.axis.values[0] -= 1.;
     assert!(run.projector(&shifted).is_err());
+    let error = spectra(&[pair(0), shifted], &geometry).err().unwrap();
+    assert!(
+        error
+            .explanation()
+            .contains("Pair 2 has different time edges from pair 1")
+    );
     for arm in 0..2 {
         for (i, value) in run.shapes[arm].iter().enumerate() {
             assert!((left[arm][i] + right[arm][i] - value).abs() < 1e-12 * value);

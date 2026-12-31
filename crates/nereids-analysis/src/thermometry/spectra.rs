@@ -155,7 +155,14 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
     let mut images = Vec::new();
     let mut masks = Vec::new();
     for (i, pair) in pairs.iter().enumerate() {
-        require_matching_edges(axis, &pair.data.axis.values)?;
+        require_matching_edges(axis, &pair.data.axis.values).map_err(|error| {
+            let mut failure = crate::IoFailure::from(format!(
+                "Pair {} has different time edges from pair 1. Supply matching time edges.",
+                i + 1
+            ));
+            failure.source = Some(Arc::new(error));
+            AnalysisError::Io(failure)
+        })?;
         let (n, rows, cols) = pair.data.shape();
         if pair.empty.dim() != first.empty.dim() || axis.len() != n + 1 {
             return Err(input(SHAPE_INPUT));
@@ -194,7 +201,7 @@ pub fn spectra(pairs: &[Pair], g: &GeometrySettings) -> Result<Vec<Spectrum>, An
     let background = Arc::new(fit_regions(
         &images.iter().collect::<Vec<_>>(),
         &masks,
-        Some(start..stop),
+        Some((start..stop, g.window_ev)),
         g.pixel_pitch_mm,
         g.depth_mm,
         g.energy_exponent,

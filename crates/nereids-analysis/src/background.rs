@@ -222,6 +222,7 @@ fn profile(
     region: &Array2<bool>,
     bins: Range<usize>,
     templates: impl Fn(&Pixels) -> Templates,
+    window: Option<(usize, (f64, f64))>,
 ) -> Result<Profile, AnalysisError> {
     let ([sample, open_beam], exposure) = paired(data)?;
     let c = exposure.ratio();
@@ -242,9 +243,12 @@ fn profile(
         }
     }
     if rows.len() < 4 {
-        return Err(input(
-            "Supply at least four empty-area bins with counts in both arms.",
-        ));
+        return Err(match window {
+            Some((pair, (lo, hi))) => input(&format!(
+                "Pair {pair} has fewer than four empty-area bins with counts in both arms in the {lo}–{hi} eV window. Try a wider window or a larger empty area."
+            )),
+            None => input("Supply at least four empty-area bins with counts in both arms."),
+        });
     }
     let [w, time, x, y] = [0, 1, 2, 3].map(|i| Array1::from_iter(rows.iter().map(|r| r[i])));
     let mean = |a: &Array1<f64>| w.dot(a) / w.sum();
@@ -309,7 +313,7 @@ pub fn detector_background_regions(
 pub(super) fn fit_regions(
     pairs: &[&Dataset],
     regions: &[(&Array2<bool>, &Array2<bool>)],
-    window: Option<Range<usize>>,
+    window: Option<(Range<usize>, (f64, f64))>,
     pitch_mm: f64,
     depth_mm: f64,
     exponent: f64,
@@ -334,7 +338,10 @@ pub(super) fn fit_regions(
                     )));
                 }
             }
-            let bins = window.clone().unwrap_or_else(|| 0..d.shape().0);
+            let (bins, context) = match &window {
+                Some((bins, ev)) => (bins.clone(), Some((i + 1, *ev))),
+                None => (0..d.shape().0, None),
+            };
             let templates = projection(
                 d,
                 d.geometry,
@@ -345,7 +352,7 @@ pub(super) fn fit_regions(
                 exponent,
                 margin,
             )?;
-            profile(d, empty, region, bins, templates)
+            profile(d, empty, region, bins, templates, context)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let info = fits.iter().map(|p| p.info).sum::<f64>();
