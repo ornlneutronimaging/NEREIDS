@@ -144,6 +144,37 @@ pub(crate) fn failed_refits() {
     ));
 }
 
+fn probe_starts(mut data: Dataset, mut report: CalibrationReport, fit: &FitReport) {
+    let path = |x| defaults::free(x, Some(8.), Some(12.));
+    let free = |x| defaults::free(x, Some(0.), Some(1.));
+    let fixed = Param::Fixed(0.6);
+    let pinned = defaults::free(0., Some(0.), Some(0.));
+    let pulse = |rate, fraction| TransmissionInstrument::Moderator {
+        energy_bounds: [1., 100.],
+        grid_shape: [16, 64],
+        shape: [fixed, pinned, free(rate), free(fraction), pinned, pinned],
+    };
+    let mut settings = fit.provenance.settings.clone();
+    settings.time_zero_us = Some(defaults::free(1., None, None));
+    settings.flight_path_m = Some(path(9.));
+    settings.spectrum.groups[0].density = free(0.1);
+    settings.instrument = Some(pulse(0.3, 0.4));
+    let saved = &mut report.calibration;
+    saved
+        .roles
+        .extend(["Beta".into(), "StorageFraction".into()]);
+    saved.values.extend([0.2, 0.999]);
+    report.reference_densities = vec![fit.estimates[0].clone()];
+    report.reference_densities[0].value = 0.05;
+    start_probes(&mut data, &mut settings, &report);
+    assert_eq!(data.geometry.time_zero_us, Some(2.));
+    assert_eq!(data.geometry.flight_path_m, Some(10.));
+    assert_eq!(settings.time_zero_us, Some(defaults::free(2., None, None)));
+    assert_eq!(settings.flight_path_m, Some(path(10.)));
+    assert_eq!(settings.instrument, Some(pulse(0.2, 0.999)));
+    assert_eq!(settings.spectrum.groups[0].density, free(0.05));
+}
+
 pub(crate) fn probes_and_interval(reports: &nereids_io::project::ProjectReports, fit: &FitReport) {
     let mut report = reports.calibration.clone().unwrap();
     let mut fit = fit.clone();
@@ -159,6 +190,7 @@ pub(crate) fn probes_and_interval(reports: &nereids_io::project::ProjectReports,
     saved.covariance = vec![vec![Some(1.), Some(0.5)], vec![Some(0.5), Some(2.5)]];
     assert_eq!(directions(&report).unwrap(), [vec![2., 1.], vec![0., 3.]]);
     let runs = series();
+    probe_starts(runs[0].data.clone(), report.clone(), &fit);
     let bg = &runs[0].background;
     let err = probes(&report, bg, 300., 2., |_, _, _| Ok(report.clone())).unwrap_err();
     let note = failure(err).unwrap();
