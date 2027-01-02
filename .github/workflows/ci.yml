@@ -31,6 +31,7 @@ jobs:
       - run: python scripts/check_python_api_drift.py
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
           cache-on-failure: true
       - run: python3 scripts/check_graph.py
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
@@ -83,6 +84,7 @@ jobs:
       - run: python3 scripts/check_comments.py
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
           cache-on-failure: true
       - run: cargo check -p nereids-python -j 4
       - run: cargo check -p nereids-gui -j 4
@@ -99,6 +101,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
           cache-on-failure: true
       - run: cargo test --workspace --all-targets --no-run -j 4
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
@@ -123,6 +126,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
           cache-on-failure: true
       - run: cargo test -p nereids-gui --bin nereids-gui --no-run -j 4
       - run: python3 scripts/check_gui.py
@@ -143,6 +147,7 @@ jobs:
         run: echo "version=${ImageVersion:?}" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event.pull_request.user.login != 'dependabot[bot]' }}
           cache-targets: ${{ runner.os != 'Windows' }}
           key: ${{ matrix.os }}-${{ steps.image.outputs.version }}
       - run: cargo build --workspace --exclude nereids-python --locked -j 4
